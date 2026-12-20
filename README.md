@@ -1,0 +1,95 @@
+# Time Bomb Night
+
+A night shift of AI agents that moves the clock forward on real test suites, finds what will break on a future date, has Tirion fix it, and merges only when SonarQube agrees.
+
+## Why
+
+Some tests and code break on a date nobody wrote down: a test certificate that expires, a date written without a year, a week number 53. They sit quietly until New Year's Day or a leap day, and then CI turns red for everyone at once. This crew finds them while there is still time, and fixes them in plain code.
+
+## Results
+
+<!-- numbers:start -->
+The numbers appear here after the first real night (`npm run numbers`).
+<!-- numbers:end -->
+
+## The crew
+
+Each repo is one Omega workflow (`defineWorkflow` from @future-agi/omega-core), one step per role.
+
+| Role | What it does | Omega piece | Hands off to |
+| --- | --- | --- | --- |
+| Scout | Reads fleet.json and our fork's SonarQube issues about dates and time, and puts the riskiest repos and test files first. | agent step (LLM + code) | Time Traveller |
+| Time Traveller | Clones the repo, installs with the real clock, runs the suite today and at 2027-01-01, the 2027 European DST switch, 2028-02-29 and 2038-01-19 under libfaketime. A test that passes today and fails at a future date, twice out of two runs, is a time bomb. | tool step (code) | Bisector |
+| Bisector | Finds the first day each bomb fails, by binary search between today and the failing date. | tool step (code) | Diagnoser |
+| Diagnoser | Reads the failing test, its output and the source it touches, and writes a short diagnosis: cause, file and line, what a real fix looks like. | agent step (LLM) | Fixer |
+| Fixer (Tirion) | Fixes the bomb in a git worktree on branch `timebomb/<repo>/<test>`. | tool step running Tirion through `CommandSubagentRunner` | Gatekeeper |
+| Gatekeeper | Accepts a fix only if the whole suite passes on every date, the fix policy passes and the pull request's SonarQube quality gate is OK; then squash-merges it in our fork. Otherwise it sends the reason back to the Fixer once, then refuses. | tool step (code, no LLM) | Reporter |
+| Reporter | At the deadline writes `runs/morning-report.md` and `runs/report.json`: found, fixed, refused and why, what broke during the night. It may not claim a number the ledger does not hold. | LLM call + code, after the workflows | the morning |
+
+## Tirion and SonarQube
+
+- Every change goes through Tirion. It runs headless (`tirion --prompt ... --format result-json`) as an Omega command-line worker, one task per bomb.
+- Before it edits, Tirion reads the fork's open SonarQube issues through Sonar's hosted SonarQube MCP server. It reaches that server through a local proxy (`/mcp/sonarqube` in `src/server.ts`) that adds the token, so Tirion holds no token.
+- Nothing merges until the pull request's SonarQube quality gate passes. If the gate fails, its issues go back to Tirion once; a second failure is a refusal.
+- The fix policy is plain code (`src/policy.ts`, unit-tested). It refuses a diff that freezes or mocks the clock, only bumps a date or year further into the future, skips, deletes or weakens tests, or touches files outside the source and test folders. Every refusal names the rule and the line.
+
+This reaches the "Best" level of the brief: Tirion fixes, and SonarQube decides what merges.
+
+## Pull the plug
+
+- After every step, a checkpoint is written to `state/<repo>.checkpoint.json` (write to a temporary file, then rename). A restart resumes each unfinished repo from its checkpoint and skips finished ones.
+- Omega's durable journal records each step. On restart, claims left by a crashed process are released, so a cut-off step runs again cleanly.
+- Every unit of work (install, suite run at a date, confirmation run, bisect probe, gate run) is saved in the ledger when it ends. A resume reads it back instead of running it again. Forks, branches, pull requests and merges are keyed and checked first, so a resume never opens a second pull request or merges twice.
+- The night watchman (`--chaos N`) kills the crew with SIGKILL N times at random moments during the night and starts it again. The log shows each stop and where the crew picked up; `replay-check` fails if any finished step was repeated.
+
+Try it yourself in two minutes on `examples/bomb-repo`, a tiny repo with a time bomb in it. It needs libfaketime (`apt install faketime`). Without `OMEGA_BASE_URL` the agents talk to a local fake model.
+
+```sh
+sudo apt install faketime
+npm install
+npm run try                  # stop it at any moment: Ctrl+C or kill -9
+npm run try                  # it picks up from the last saved step
+npm run try -- --chaos 2     # let the watchman kill it twice
+npm run try -- --fresh       # start over
+```
+
+The log and the report are in `.try/runs/`.
+
+## Run it
+
+You need Node 22.18 or newer, libfaketime and git (and the `gh` CLI and `sonar-scanner` for pull requests and analysis). Copy `.env.example` to `.env` and fill it in; it lists every variable.
+
+```sh
+npm install
+npm test
+node src/cli.ts night --fleet fleet.json --until 2026-12-22T07:24:00Z [--chaos N]
+node src/cli.ts status        # where every repo stands
+node src/cli.ts report        # write the morning report now
+node src/cli.ts replay-check  # fail if a finished step was repeated
+npm run numbers               # fill the results section of this README
+```
+
+Run the same `night` command again after any crash; it resumes.
+
+Docker and Fly: the image (`Dockerfile`) starts `scripts/start.sh`, which serves the page and then runs the night under the watchman. Set `NIGHT_FROM` and `NIGHT_UNTIL`; while `NIGHT_FROM` is ahead, the page is up and the crew waits for it. The real night is `NIGHT_FROM=2026-12-21T13:13:00Z` (sunset in Helsinki, 15:13 local) to `NIGHT_UNTIL=2026-12-22T07:24:00Z` (sunrise, 09:24 local). On Fly (`fly.toml`), state lives on the volume `night_data` mounted at `/data`; set the keys with `fly secrets set` and deploy with `fly deploy`.
+
+## Safety
+
+- Other people's code (installs and test suites) runs as an unprivileged user, `runner`, with no keys.
+- Tirion runs as another unprivileged user, `night`, and holds no keys: it reaches the model through a local shim and SonarQube through the local proxy.
+- Pull requests and merges happen only on our own forks, never upstream.
+
+## Limits
+
+- One machine with one shared CPU, so a night covers a handful of repos.
+- The clock is moved with libfaketime. Code that reads the time another way (a static binary, a network time source) can hide a bomb from us.
+- Fixes are capped per repo per night (`MAX_FIXES_PER_REPO`, nearest bombs first); the rest are reported as found, not fixed.
+
+## Built with
+
+- Tirion, the main tool: it wrote this code from prompts, session by session, and it is the crew's Fixer.
+- Omega: @future-agi/omega-core, @future-agi/omega-sdk, @future-agi/omega-memory.
+- SonarQube Cloud: the quality gate on every pull request, and the MCP server Tirion reads issues from.
+- Other AI tools used: Claude (Anthropic), to write SPEC.md and the prompts given to Tirion.
+
+Built by Touko Ursin with AI agents (Claude).

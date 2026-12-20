@@ -64,11 +64,22 @@ node "$APP_DIR/src/server.ts" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' INT TERM
 
-night_ahead() {
-  [ -n "${NIGHT_UNTIL:-}" ] && node -e 'process.exit(Date.parse(process.argv[1]) > Date.now() ? 0 : 1)' "$NIGHT_UNTIL"
+# True when $1 is an ISO time still in the future (false when empty or not a time).
+in_future() {
+  [ -n "$1" ] && node -e 'process.exit(Date.parse(process.argv[1]) > Date.now() ? 0 : 1)' "$1"
 }
 
-if night_ahead; then
+# Sleep until the ISO time $1, in steps no longer than setTimeout's limit (about 24 days).
+sleep_until() {
+  node -e 'const at = Date.parse(process.argv[1]); const tick = () => { const ms = at - Date.now(); if (ms > 0) setTimeout(tick, Math.min(ms, 2 ** 31 - 1)); }; tick();' "$1"
+}
+
+if in_future "${NIGHT_UNTIL:-}"; then
+  # NIGHT_FROM (sunset): the page is already up; the crew starts only when the night does.
+  if in_future "${NIGHT_FROM:-}"; then
+    echo "start.sh: waiting for sunset at $NIGHT_FROM"
+    sleep_until "$NIGHT_FROM"
+  fi
   # The watchman supervises the crew; a failed night still leaves the page up.
   node "$APP_DIR/src/cli.ts" night --fleet "${FLEET_FILE:-$APP_DIR/fleet.json}" --until "$NIGHT_UNTIL" --chaos "${NIGHT_CHAOS:-0}" \
     || echo "start.sh: the night ended with exit code $?"
