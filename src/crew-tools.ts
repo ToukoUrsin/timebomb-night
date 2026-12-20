@@ -4,9 +4,9 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, clockCommandLine, fileOf, clockMode, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, clockCommandLine, fileOf, clockMode, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import type { CrewTools, DatedGroup, FileChange, GateVerdict, RepoJob, TravelReport } from './crew.ts';
-import { detectSuite, isNodeSuite, type Detection, type SuitePlan } from './detect.ts';
+import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteProblems } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
@@ -118,12 +118,13 @@ const listed = (paths: string[]) => (paths.length > 3 ? `${paths.slice(0, 3).joi
 export function gateRun(diff: string, group: DatedGroup, fix: string): GateRun {
   const paths = diffStat(diff).map((file) => file.path);
   const others = paths.filter((path) => !isTestPath(path));
-  if (paths.length && !others.length) {
+  if (paths.length && !others.length && !group.suiteLevel) {
     const files = parseDiff(diff).flatMap((file) => file.newPath ?? []);
     const gatePath = `test files only: the fix changes only test files (${listed(paths)}), so those run at every date`;
     return { fix, files, mustPass: group.testIds.filter((id) => files.includes(fileOf(id))), gatePath };
   }
-  const why = others.length ? `the fix changes ${listed(others)}` : 'the fix changes no file';
+  const changes = others.length ? `the fix changes ${listed(others)}` : 'the fix changes no file';
+  const why = group.suiteLevel ? 'the group is suite-level (only the exit code is known)' : changes;
   return { fix, mustPass: group.testIds, gatePath: `full suite: ${why}, so the whole suite runs at every date` };
 }
 
@@ -173,8 +174,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   /** The whole suite, or only `files` (appended to the test command, as the confirmation run does). */
   const suite = (job: RepoJob, cwd: string, files?: string[]): SuiteSpec => {
-    const { test, format, resultFile } = plan(job);
-    const spec = { command: test, cwd, format, resultFile, clock: clockMode(isNodeSuite({ format }), env) };
+    const { test, format, resultFile, language } = plan(job);
+    const spec = { command: test, cwd, format, resultFile, clock: clockMode(isNodeSuite({ format, language }), env) };
     return files ? narrowSuite(spec, files) : spec;
   };
 
@@ -204,11 +205,45 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const note = say(role, job);
     note(`installing dependencies (${command.slice(0, 80)})`, { event: 'install.start' });
     const started = Date.now();
-    const installed = await runOthers({ command, shell: true, cwd: dir, timeoutMs: suiteTimeoutMs(env) });
+    const installed = await runOthers({ command, shell: true, cwd: dir, timeoutMs: installTimeoutMs(env) });
     const durationMs = Date.now() - started;
-    const done = installed.exitCode === 0 ? 'installed' : `install failed (exit ${installed.exitCode})`;
+    const failed = installed.timedOut ? `install timed out after ${installTimeoutMs(env) / 1000}s` : `install failed (exit ${installed.exitCode})`;
+    const done = installed.exitCode === 0 && !installed.timedOut ? 'installed' : failed;
     note(`${done} in ${duration(durationMs)}`, { event: 'install.finish', durationMs, exitCode: installed.exitCode });
-    if (installed.exitCode !== 0) throw new Error(`install failed: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
+    if (done !== 'installed') throw new Error(`${failed}: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
+    return true;
+  }
+
+  /** The Time Traveller's runs with the repo's current plan; a plan that came from a fallback keys its runs apart. */
+  function travelOnce(job: RepoJob, dir: string, commit: string) {
+    const step = plan(job).step;
+    const key = step ? `${commit}~${step}` : commit;
+    const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit: key }, work, { describe });
+    return timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job), once: suiteOnce });
+  }
+
+  /**
+   * Switch the repo's plan (in the ledger) to the first fallback that fits how the run today failed; for a missing
+   * Python module, install pytest and it first. False when no fallback fits.
+   */
+  async function fellBack(job: RepoJob, travel: Awaited<ReturnType<typeof timeTravel>>): Promise<boolean> {
+    const current = plan(job);
+    const today = travel.runs[0];
+    const output = [today.output, ...(today.failures ?? [])].join('\n');
+    const next = nextFallback(current, { results: Boolean(today.results), output });
+    if (!next) return false;
+    const { fallback, rest } = next;
+    say('traveller', job)(`the suite does not run here (${travel.cannotRun}); trying again with ${fallback.name}`, { event: 'suite.fallback', fallback: fallback.name });
+    let changed: Partial<SuitePlan>;
+    if (fallback.when === 'missing-module') {
+      const module = missingModule(output) ?? '';
+      await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', module]));
+      changed = { step: `${fallback.name} ${module}` };
+    } else {
+      const { test, format, resultFile } = fallback;
+      changed = { test, format, resultFile, step: fallback.name };
+    }
+    options.ledger.mark(`detect:${job.repo}`, { plan: { ...current, ...changed, fallbacks: rest } });
     return true;
   }
 
@@ -388,8 +423,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const dir = await checkout(job);
       if (typeof dir !== 'string') return cannotRun(dir.skipped);
       const commit = await commitOf(dir);
-      const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit }, work, { describe });
-      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job), once: suiteOnce });
+      let travel = await travelOnce(job, dir, commit);
+      while (travel.cannotRun && (await fellBack(job, travel))) travel = await travelOnce(job, dir, commit);
       if (travel.cannotRun) return cannotRun(travel.cannotRun);
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;

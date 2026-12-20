@@ -1,42 +1,45 @@
-# Candidate repos for the fleet (public, real). Gathered 2026-12-20 from GitHub code search for test files
-# that hardcode a date in late 2026 / 2027 (queries in docs/fleet.md), kept if >= 100 stars and not archived,
-# plus three repos with public reports of tests that break in 2027 (PKI.js #603, israeli-bank-scrapers #1315, py-rcsb_db #114).
-# A hardcoded date is only a signal: the crew decides by running the suite.
+# The fleet for the night of 21-22 December 2026 (public repositories; we only read them and push to our own forks).
+# Two sources, written down before the night:
+#  1. Signals: repos whose tests hardcode a date in late 2026 or 2027 (GitHub code search, 20 Dec 2026), plus repos with a
+#     public report of tests that break in 2027 (PKI.js PR #603, israeli-bank-scrapers PR #1315, py-rcsb_db PR #114).
+#  2. Popular libraries whose job is dates, times, schedules, certificates, tokens or cookies (where a date bomb hurts).
+# A signal is only a hint: the crew decides by running each suite at today's date and at four future dates.
 PeculiarVentures/PKI.js
+PeculiarVentures/x509
+digitalbazaar/forge
+iamkun/dayjs
+moment/luxon
+harrisiirak/cron-parser
+kelektiv/node-cron
+Hexagon/croner
+jkbrzt/rrule
+wanasit/chrono
+hustcc/timeago.js
+vercel/ms
+auth0/node-jsonwebtoken
+jfromaniello/selfsigned
+salesforce/tough-cookie
+sebbo2002/ical-generator
+commenthol/date-holidays
+node-schedule/node-schedule
+panva/jose
+jshttp/cookie
+expressjs/session
+dateutil/dateutil
+arrow-py/arrow
+python-pendulum/pendulum
+PyCalendar/icalendar
+vacanza/holidays
+jpadilla/pyjwt
+pallets/itsdangerous
+workalendar/workalendar
+python-humanize/humanize
+pallets-eco/croniter
 eshaham/israeli-bank-scrapers
 rcsb/py-rcsb_db
+zone-eu/wildduck
+tdurieux/anonymous_github
+sassanix/Warracker
+RamezIssac/django-slick-reporting
 garrytan/gstack
 OpenWhispr/openwhispr
-tdurieux/anonymous_github
-zone-eu/wildduck
-sassanix/Warracker
-c1overzz/dsh-bili-scroll
-abetusk/neatocal
-Storybloq/storybloq
-AnonCatalyst/Ominis-OSINT
-RamezIssac/django-slick-reporting
-Lumidarin/agy-capsule
-jsGanttImproved/jsgantt-improved
-agent-next/polymarket-paper-trader
-jin-zi-xuan/kaobuddy-pwa
-KaguraNanaga/kaogong-study-tracker
-3DStreet/3dstreet
-machina-sports/sports-skills
-Samin100/codex-ios-assistant
-fkguo/zotero-inspire
-jeffcaldwellca/mkcertWeb
-Suysker/Ctrip-Crawler
-zh667/TokenLedger
-bardesss/arr-mcp
-jonnymaserati/welleng
-Tthanh2k6/turbo-browser-mcp
-dev-mirzabicer/ticktick-sdk
-cg-zhou/holiday-calendar
-inbrainfun/inbrain
-WeCarbon/noddit
-jdum/odfdo
-s12v/hasher
-chen86860/surge-vless-bridge
-MIZHOUCL/MizTrace
-Defiabell/yixi
-B1Z0N/homelander

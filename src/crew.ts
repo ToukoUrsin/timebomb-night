@@ -125,6 +125,8 @@ export interface BombOutcome {
   testIds: string[];
   firstFailingDate: string;
   daysOfWarning: number;
+  /** Set for an exit-code suite's group: the whole test command is its one test. */
+  suiteLevel?: boolean;
   status: 'fixed' | 'refused';
   attempts: number;
   reason?: string;
@@ -284,11 +286,18 @@ export async function reporterOpening(facts: string, fallback: string, options: 
 
 // ---------- the Scout's queue (code) ----------
 
-/** The night's queue: repos with more date-risk signals go first; ties keep the fleet order. */
-export function scoutQueue(fleet: FleetEntry[], signals: Record<string, string[]>, dates: readonly string[]): RepoJob[] {
+/** True when the repo's suite ran here on an earlier run (its Time Traveller finished, flaky tests recorded). */
+export const suiteRanBefore = (ledger: Ledger, repo: string) => ledger.has(`flaky:${repo}`);
+
+/**
+ * The night's queue: repos whose suite ran here before go first (`ranBefore`), then repos with more date-risk signals;
+ * ties keep the fleet order.
+ */
+export function scoutQueue(fleet: FleetEntry[], signals: Record<string, string[]>, dates: readonly string[], ranBefore: (repo: string) => boolean = () => false): RepoJob[] {
+  const ran = (job: RepoJob) => (ranBefore(job.repo) ? 1 : 0);
   return fleet
     .map((entry) => ({ language: 'not known yet', ...entry, dates: [...dates], signals: signals[entry.repo] ?? [] }))
-    .sort((a, b) => b.signals.length - a.signals.length);
+    .sort((a, b) => ran(b) - ran(a) || b.signals.length - a.signals.length);
 }
 
 // ---------- the steps behind the tools ----------
@@ -316,8 +325,10 @@ async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport
   return travel;
 }
 
-const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonight }: DatedGroup): FoundGroup =>
-  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight });
+const suiteLevelOf = (group: Pick<BombGroup, 'suiteLevel'>) => (group.suiteLevel ? { suiteLevel: true } : {});
+
+const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...rest }: DatedGroup): FoundGroup =>
+  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...suiteLevelOf(rest) });
 
 /**
  * Bisect every bomb group, then order them by first failing day (nearest first): the first MAX_FIXES_PER_REPO get a
@@ -383,7 +394,7 @@ async function gateGroup(job: RepoJob, group: DatedGroup, travel: TravelReport, 
       const { action, ...rest } = verdict;
       const { id, testIds, firstFailingDate, daysOfWarning } = group;
       const status = action === 'merge' ? 'fixed' : 'refused';
-      return { repo: job.repo, group: id, testIds, firstFailingDate, daysOfWarning, status, attempts: attempt, ...rest };
+      return { repo: job.repo, group: id, testIds, firstFailingDate, daysOfWarning, status, attempts: attempt, ...suiteLevelOf(group), ...rest };
     }
     handBack = verdict.reason;
   }

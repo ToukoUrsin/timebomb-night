@@ -8,7 +8,10 @@ import { runProcess, type ProcessRunner } from './process.ts';
 
 export type Outcome = 'pass' | 'fail' | 'skip';
 export type TestResults = Record<string, Outcome>;
-export type ReportFormat = 'mocha' | 'jest' | 'vitest' | 'tap' | 'junit';
+/** 'exit': no per-test results, only the test command's exit code (the suite is one test, named after the command). */
+export type ReportFormat = 'mocha' | 'jest' | 'vitest' | 'tap' | 'junit' | 'exit';
+/** The formats with a machine reporter whose output is parsed per test. */
+export type ParsedFormat = Exclude<ReportFormat, 'exit'>;
 
 /** The label of runs at the real clock. */
 export const TODAY = 'today';
@@ -20,7 +23,10 @@ export const FUTURE_DATES = [
 ] as const;
 export const DEFAULT_FAKETIME_LIB = '/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1';
 const DEFAULT_TIMEOUT_S = 600;
+const DEFAULT_INSTALL_TIMEOUT_S = 600;
 const OUTPUT_TAIL = 4000;
+/** Lines of output an exit-code suite keeps as its failure (for the Diagnoser and the Fixer). */
+export const EXIT_TAIL_LINES = 60;
 /** Failure messages kept per run, and lines kept of each in a log line or a reason. */
 const FAILURE_MESSAGES = 3;
 const ERROR_LINES = 3;
@@ -216,7 +222,7 @@ export function parseJunitXml(text: string): TestResults {
   return results;
 }
 
-const PARSERS: Record<ReportFormat, (text: string, root?: string) => TestResults> = {
+const PARSERS: Record<ParsedFormat, (text: string, root?: string) => TestResults> = {
   mocha: parseMochaJson,
   jest: parseJestJson,
   vitest: parseJestJson,
@@ -259,7 +265,7 @@ function junitFailures(text: string): Failure[] {
   });
 }
 
-const FAILURE_PARSERS: Record<ReportFormat, (text: string, root?: string) => Failure[]> = {
+const FAILURE_PARSERS: Record<ParsedFormat, (text: string, root?: string) => Failure[]> = {
   mocha: mochaFailures,
   jest: jestFailures,
   vitest: jestFailures,
@@ -277,7 +283,7 @@ const clip = (text: string) => text.replace(ANSI_COLOR, '').split(/\r?\n/).slice
  * What a reporter output says about its failing tests (nothing when it cannot be read): the first failure messages,
  * for log lines, and the message and stack of each failing test (the first MAX_DETAILS), for the Diagnoser and the Fixer.
  */
-export function suiteFailures(format: ReportFormat, text: string, root?: string): { failures: string[]; details: FailureDetails } {
+export function suiteFailures(format: ParsedFormat, text: string, root?: string): { failures: string[]; details: FailureDetails } {
   let found: Failure[];
   try {
     found = FAILURE_PARSERS[format](text, root);
@@ -295,7 +301,7 @@ export function firstLines(text: string, count = ERROR_LINES): string {
 }
 
 /** Parse one reporter output; file paths become relative to `root`. Throws when it holds no test result. */
-export function parseResults(format: ReportFormat, text: string, root?: string): TestResults {
+export function parseResults(format: ParsedFormat, text: string, root?: string): TestResults {
   const results = PARSERS[format](text, root);
   if (Object.keys(results).length === 0) throw new Error(`no test results in the ${format} output`);
   return results;
@@ -402,9 +408,30 @@ export function clockCommandLine(command: string, at: Date, mode: ClockMode, env
   return `${vars.join(' ')} ${command}`;
 }
 
+/** The milliseconds of a positive number of seconds in `value`, else of `fallbackS`. */
+export function secondsMs(value: string | undefined, fallbackS: number): number {
+  const seconds = Number(value);
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : fallbackS) * 1000;
+}
+
 export function suiteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  const seconds = Number(env.SUITE_TIMEOUT_S);
-  return (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TIMEOUT_S) * 1000;
+  return secondsMs(env.SUITE_TIMEOUT_S, DEFAULT_TIMEOUT_S);
+}
+
+/** The hard limit of one install (INSTALL_TIMEOUT_S, 600 s by default): its whole process group is killed after it. */
+export function installTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return secondsMs(env.INSTALL_TIMEOUT_S, DEFAULT_INSTALL_TIMEOUT_S);
+}
+
+/**
+ * An exit-code suite as one test named after its command: it passes when the command exits 0. A failing run keeps the
+ * last EXIT_TAIL_LINES lines of its output as the failure.
+ */
+export function exitResults(command: string, exitCode: number, output: string): Pick<SuiteRun, 'results' | 'failures' | 'details'> {
+  if (exitCode === 0) return { results: { [command]: 'pass' }, failures: [], details: {} };
+  const tail = output.replace(ANSI_COLOR, '').trimEnd().split(/\r?\n/).slice(-EXIT_TAIL_LINES).join('\n');
+  const failure = tail || `exit code ${exitCode}`;
+  return { results: { [command]: 'fail' }, failures: [failure], details: { [command]: failure } };
 }
 
 /** Run the suite once, at the real clock when `at` is undefined, else with the clock moved to `at` (spec.clock's way). */
@@ -428,6 +455,7 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
     output: `${proc.stdout}${proc.stderr}`.slice(-OUTPUT_TAIL),
     ...(at ? { clock: CLOCK_NAMES[mode] } : {}),
   };
+  if (spec.format === 'exit') return { ...run, ...exitResults(spec.command, proc.exitCode, `${proc.stdout}${proc.stderr}`) };
   try {
     const text = resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout;
     return { ...run, results: parseResults(spec.format, text, root), ...suiteFailures(spec.format, text, root) };
@@ -444,6 +472,8 @@ export interface Bomb {
   dates: string[];
   /** The test's failure message and stack (DETAIL_LINES lines), else the output tail of its first failing run. */
   output: string;
+  /** Set when the "test" is the whole suite of an exit-code run (format 'exit'). */
+  suiteLevel?: boolean;
 }
 
 export interface Detection {
@@ -637,5 +667,7 @@ export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): 
     const label = `the ${suspects.length} new failure(s) at ${day} again to confirm them`;
     runs.push(await unitRun(confirm, label, today, () => confirmRun(spec, first, at, files, options), options));
   }
-  return { runs, ...detectBombs(runs) };
+  const found = detectBombs(runs);
+  const bombs = spec.format === 'exit' ? found.bombs.map((bomb) => ({ ...bomb, suiteLevel: true })) : found.bombs;
+  return { runs, ...found, bombs };
 }

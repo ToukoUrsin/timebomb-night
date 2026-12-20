@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
-import { CREW_STEPS, crewModel, resumePoint, runRepo, scoutQueue, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
+import { CREW_STEPS, crewModel, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
@@ -65,7 +65,7 @@ function beforeDeadline<T>(work: Promise<T>, until: Date, now: () => Date): Prom
 export async function runNight(options: NightOptions): Promise<NightResult> {
   const { deps, until } = options;
   const now = deps.now ?? (() => new Date());
-  const queue = scoutQueue(options.fleet, await scoutSignals(options), options.dates);
+  const queue = scoutQueue(options.fleet, await scoutSignals(options), options.dates, (repo) => suiteRanBefore(deps.ledger, repo));
   deps.log.write('crew', `night starts: ${queue.length} repo(s), deadline ${until.toISOString()}`, { event: 'night.start' });
   const results: Record<string, RepoResult> = {};
   let pending = queue;

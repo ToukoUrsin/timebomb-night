@@ -7,7 +7,7 @@ import type { ModelProvider } from '@future-agi/omega-core';
 import { runRepo } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
-import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, replayProblems, reportFacts, writeReport } from '../src/report.ts';
+import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, renderMarkdown, replayProblems, reportFacts, writeReport } from '../src/report.ts';
 import { FIX_FILES, GATE_PATH, JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const NOW = () => new Date('2026-12-21T07:24:00Z');
@@ -158,4 +158,14 @@ test('report.json of any shape reads as a report: missing parts are empty, unrea
   assert.equal(data.broke.stops, 0);
   assert.equal(data.unreadableRecords, 3);
   assert.equal(readReportJson(null).generatedAt, '');
+});
+
+test('an exit-code suite\'s group reads back as suite-level and is marked so in every table', () => {
+  const found = { repo: 'a/a', group: 'npm test@2027-01-01', testIds: ['npm test'], firstFailingDate: '2026-12-31T00:00:00.000Z', daysOfWarning: 10, suiteLevel: true };
+  const data = readReportJson({ generatedAt: '2026-12-21T07:24:00Z', found: [found], refused: [{ repo: 'a/a', group: 'npm test@2027-01-01', suiteLevel: true, rule: 'b policy' }] });
+  assert.equal(data.found[0].suiteLevel, true);
+  assert.equal(data.refused[0].suiteLevel, true);
+  const md = renderMarkdown(data, 'Opening.');
+  assert.ok(md.includes('| a/a | npm test@2027-01-01 (suite-level) | suite-level | 2026-12-31 | 10 |'));
+  assert.ok(md.includes('| a/a | npm test@2027-01-01 (suite-level) | b policy |'));
 });

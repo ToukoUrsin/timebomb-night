@@ -1,5 +1,5 @@
 // How to install and test a cloned repo with a machine-readable reporter, so a fleet entry needs only "repo".
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReportFormat } from './clock.ts';
 
@@ -7,16 +7,56 @@ import type { ReportFormat } from './clock.ts';
 export const RESULT_JSON = '../.timebomb-results.json';
 export const RESULT_XML = '../.timebomb-results.xml';
 const NPM_PLACEHOLDER = /no test specified/;
+/** The extras tried in this order; the first one the project declares that installs is used. */
 const PYTHON_EXTRAS = ['test', 'tests', 'testing', 'dev'];
+/** The repo's own test command, judged by its exit code alone. */
+export const NPM_TEST = 'npm test';
+const TYPE_ERROR = /TSError|Unable to compile TypeScript|error TS\d+/;
+const MISSING_MODULE = /ModuleNotFoundError: No module named '([\w.]+)'/;
+
+/**
+ * Another way to run a suite that did not run here today, tried once: when the run gave no per-test results
+ * ('no-results'), failed on TypeScript type errors ('type-errors') or on a Python module that is not installed
+ * ('missing-module': pytest and that module go into the venv, then the same tests run again).
+ */
+export type Fallback =
+  | { when: 'no-results' | 'type-errors'; name: string; test: string; format: ReportFormat; resultFile?: string }
+  | { when: 'missing-module'; name: string; venv: string };
+
+/** What a failed run today tells the fallbacks: whether it gave results, and its output. */
+export interface FailedToday {
+  results: boolean;
+  output: string;
+}
+
+/** The module a Python run missed (its top-level package), if it says so. */
+export const missingModule = (output: string) => MISSING_MODULE.exec(output)?.[1].split('.')[0];
+
+const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday) => boolean> = {
+  'no-results': (today) => !today.results,
+  'type-errors': (today) => TYPE_ERROR.test(today.output),
+  'missing-module': (today) => missingModule(today.output) !== undefined,
+};
+
+/** The first of the plan's fallbacks that fits how the run today failed, and the plan without it (and those before it). */
+export function nextFallback(plan: SuitePlan, today: FailedToday): { fallback: Fallback; rest: Fallback[] } | undefined {
+  const fallbacks = plan.fallbacks ?? [];
+  const i = fallbacks.findIndex((fallback) => FALLBACK_MATCHES[fallback.when](today));
+  return i < 0 ? undefined : { fallback: fallbacks[i], rest: fallbacks.slice(i + 1) };
+}
 
 export interface SuitePlan {
   language: string;
   /** Install command, run with the real clock. */
   install: string;
-  /** Test command with a machine reporter. */
+  /** Test command with a machine reporter, or the plain one judged by its exit code (format 'exit'). */
   test: string;
   format: ReportFormat;
   resultFile?: string;
+  /** The fallbacks not tried yet, in order. */
+  fallbacks?: Fallback[];
+  /** The fallback this plan came from; absent for the detected plan. */
+  step?: string;
 }
 
 export type Detection = { plan: SuitePlan; reason?: undefined } | { plan: null; reason: string };
@@ -26,8 +66,8 @@ export interface DetectOptions {
   venv?: string;
 }
 
-/** Every reporter but pytest's junit XML comes from a Node runner (mocha, jest, vitest, node --test, tape, tap, ava). */
-export const isNodeSuite = (plan: Pick<SuitePlan, 'format'>) => plan.format !== 'junit';
+/** Every reporter but pytest's junit XML comes from a Node runner; an exit-code suite is Node's in a JavaScript repo. */
+export const isNodeSuite = (plan: Pick<SuitePlan, 'format' | 'language'>) => (plan.format === 'exit' ? plan.language === 'javascript' : plan.format !== 'junit');
 
 /** Quote one word for sh. */
 export function shellQuote(word: string): string {
@@ -65,6 +105,29 @@ const TAP_RUNNERS = [
 const mentions = (script: string, name: string) => new RegExp(String.raw`(^|[\s/;&|(])${name}(\s|$|[;&|)])`).test(script);
 const npmTest = (args: string) => `npm test --silent${args ? ` -- ${args}` : ''}`;
 
+/** The repo's own test command judged by its exit code: the last way to run a Node suite. */
+const EXIT_PLAN = { test: NPM_TEST, format: 'exit' } as const;
+const EXIT_FALLBACK: Fallback = { when: 'no-results', name: 'exit code', ...EXIT_PLAN };
+/** Environment that makes ts-node skip type checking (and read the tsconfig's files). */
+const TRANSPILE_ONLY = 'TS_NODE_TRANSPILE_ONLY=true TS_NODE_FILES=true';
+/** A TypeScript loader named in the script ("-r ts-node/register", "--import=tsx") or installed. */
+const TS_LOADER = /\b(ts-node|tsx)\b/;
+/** `node` with its flags up to `--test` (not --test-reporter and the like). */
+const NODE_TEST = /\bnode(\s+-[^\s;&|]+(\s+[^-\s;&|][^\s;&|]*)?)*?\s+--test(?![-\w])/;
+
+/** A `node --test` script with its reporter flags replaced by TAP on stdout; every other flag stays. */
+export function tapScript(script: string): string {
+  const bare = script.replace(/\s+--test-reporter(-destination)?(=|\s+)\S+/g, '');
+  return bare.replace(NODE_TEST, '$& --test-reporter=tap');
+}
+
+/** The fallbacks of a parsed Node plan: transpile only for mocha with a TypeScript loader, then the exit code. */
+function nodeFallbacks(runner: string, test: string, script: string, deps: Record<string, string>): Fallback[] {
+  const typescript = runner === 'mocha' && (Object.keys(deps).some((name) => TS_LOADER.test(name)) || TS_LOADER.test(script));
+  const transpile: Fallback[] = typescript ? [{ when: 'type-errors', name: 'transpile only', test: `${TRANSPILE_ONLY} ${test}`, format: 'mocha' }] : [];
+  return [...transpile, ...(script ? [EXIT_FALLBACK] : [])];
+}
+
 export function nodeInstall(dir: string): string {
   const corepack = 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack';
   if (existsSync(join(dir, 'pnpm-lock.yaml'))) return `${corepack} pnpm install --frozen-lockfile`;
@@ -73,21 +136,34 @@ export function nodeInstall(dir: string): string {
   return 'npm install';
 }
 
-/** The test command and reporter of a package, or the reason there is none. */
-export function nodeTest(pkg: PackageJson): Omit<SuitePlan, 'language' | 'install'> | string {
-  const script = pkg.scripts?.test && !NPM_PLACEHOLDER.test(pkg.scripts.test) ? pkg.scripts.test : '';
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-  const plan = (runner: Runner, test: string) => ({ test, format: runner.format, ...(runner.resultFile ? { resultFile: runner.resultFile } : {}) });
+type NodeSuite = Omit<SuitePlan, 'language' | 'install'>;
+
+/** The parsed way to run a package's tests (runner name, command, format), if any. */
+function parsedNodeTest(script: string, deps: Record<string, string>): { runner: string; test: string; format: ReportFormat; resultFile?: string } | undefined {
+  const plan = (runner: Runner, test: string) => ({ runner: runner.name, test, format: runner.format, ...(runner.resultFile ? { resultFile: runner.resultFile } : {}) });
   const named = RUNNERS.find((r) => mentions(script, r.name));
   if (named) return plan(named, npmTest(named.args));
-  if (/\bnode\s+--test\b/.test(script)) {
-    return { test: `PATH="$PWD/node_modules/.bin:$PATH" ${script.replace(/\bnode\s+--test\b/, 'node --test --test-reporter=tap')}`, format: 'tap' };
-  }
+  if (NODE_TEST.test(script)) return { runner: 'node --test', test: `PATH="$PWD/node_modules/.bin:$PATH" ${tapScript(script)}`, format: 'tap' };
   const tap = TAP_RUNNERS.find((r) => mentions(script, r.name));
-  if (tap) return { test: npmTest(tap.args), format: 'tap' };
+  if (tap) return { runner: tap.name, test: npmTest(tap.args), format: 'tap' };
   const installed = RUNNERS.find((r) => Object.hasOwn(deps, r.name));
-  if (installed) return plan(installed, `npx --no-install ${installed.name} ${installed.args}`);
-  return script ? `the test script "${script}" uses no runner with a machine reporter (jest, vitest, mocha, node --test, TAP)` : 'package.json has no test script';
+  return installed && plan(installed, `npx --no-install ${installed.name} ${installed.args}`);
+}
+
+/**
+ * The test command and reporter of a package, with its fallbacks; a test script with no runner we parse runs as is,
+ * judged by its exit code. The reason when there is no test script.
+ */
+export function nodeTest(pkg: PackageJson): NodeSuite | string {
+  const script = pkg.scripts?.test && !NPM_PLACEHOLDER.test(pkg.scripts.test) ? pkg.scripts.test : '';
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const parsed = parsedNodeTest(script, deps);
+  if (parsed) {
+    const { runner, ...plan } = parsed;
+    const fallbacks = nodeFallbacks(runner, plan.test, script, deps);
+    return fallbacks.length ? { ...plan, fallbacks } : plan;
+  }
+  return script ? { ...EXIT_PLAN } : 'package.json has no test script';
 }
 
 function nodePlan(dir: string): Detection {
@@ -128,28 +204,49 @@ export function pythonExtras(dir: string): string[] {
   return PYTHON_EXTRAS.filter((extra) => declared.has(extra));
 }
 
+const sortNames = (names: string[]) => names.sort((a, b) => (a < b ? -1 : 1));
+
+/** The requirement files in the repo's root (requirements*.txt, test-requirements.txt, ...) and requirements/test*.txt. */
 export function requirementFiles(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((file) => /^(.*[-_])?requirements([-_.].*)?\.txt$/i.test(file))
-    .sort((a, b) => (a < b ? -1 : 1));
+  const root = readdirSync(dir).filter((file) => /^(.*[-_])?requirements([-_.].*)?\.txt$/i.test(file));
+  const folder = join(dir, 'requirements');
+  const tests = existsSync(folder) && statSync(folder).isDirectory() ? readdirSync(folder).filter((file) => /^test.*\.txt$/i.test(file)) : [];
+  return [...sortNames(root), ...sortNames(tests).map((file) => `requirements/${file}`)];
+}
+
+/**
+ * Make the venv (with uv when it is there, else python3 -m venv) and define `pipi`, which installs into it; the
+ * command after it can call `pipi <args>`.
+ */
+export function pipSetup(venv: string): string {
+  const python = shellQuote(`${venv}/bin/python`);
+  return [
+    `if command -v uv >/dev/null 2>&1; then uv venv -q --allow-existing ${shellQuote(venv)} && pipi() { uv pip install -q --python ${python} "$@"; };`,
+    `else python3 -m venv ${shellQuote(venv)} && pipi() { ${python} -m pip install -q "$@"; }; fi`,
+  ].join(' ');
+}
+
+/** Install these packages into the venv (the retry after a ModuleNotFoundError). */
+export const pipInstall = (venv: string, packages: string[]) => `${pipSetup(venv)} && pipi ${packages.map(shellQuote).join(' ')}`;
+
+/** The project itself, editable, with the first of its test extras that installs (then without extras). */
+function projectInstall(dir: string): string {
+  const targets = [...pythonExtras(dir).map((extra) => `.[${extra}]`), '.'];
+  return `{ ${targets.map((target) => `pipi -e ${shellQuote(target)}`).join(' || ')}; }`;
 }
 
 function pythonPlan(dir: string, venv: string): Detection {
   const isProject = ['pyproject.toml', 'setup.py', 'setup.cfg'].some((file) => existsSync(join(dir, file)));
   const requirements = requirementFiles(dir);
   if (!isProject && !requirements.length) return { plan: null, reason: 'no package.json, pyproject.toml, setup.py, setup.cfg or requirements*.txt' };
-  const extras = pythonExtras(dir);
-  const project = isProject ? ['-e', extras.length ? `.[${extras.join(',')}]` : '.'] : [];
-  const args = [...requirements.flatMap((file) => ['-r', file]), ...project, 'pytest'].map(shellQuote).join(' ');
-  const python = shellQuote(`${venv}/bin/python`);
-  const install = [
-    `if command -v uv >/dev/null 2>&1; then uv venv -q --allow-existing ${shellQuote(venv)} && uv pip install -q --python ${python} ${args};`,
-    `else python3 -m venv ${shellQuote(venv)} && ${python} -m pip install -q ${args}; fi`,
-  ].join(' ');
+  const args = [...requirements.flatMap((file) => ['-r', file]), 'pytest'].map(shellQuote).join(' ');
+  const install = [pipSetup(venv), `pipi ${args}`, ...(isProject ? [projectInstall(dir)] : [])].join(' && ');
   // The checkout's own code wins over the installed copy, so a fix in a worktree is what gets tested.
   const path = existsSync(join(dir, 'src')) ? 'PYTHONPATH=src ' : '';
-  const test = `${path}PYTHONDONTWRITEBYTECODE=1 ${python} -m pytest -q -p no:cacheprovider --junitxml=${RESULT_XML}`;
-  return { plan: { language: 'python', install, test, format: 'junit', resultFile: RESULT_XML } };
+  const python = shellQuote(`${venv}/bin/python`);
+  const test = `${path}PYTHONDONTWRITEBYTECODE=1 ${python} -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`;
+  const fallbacks: Fallback[] = [{ when: 'missing-module', name: 'missing module', venv }];
+  return { plan: { language: 'python', install, test, format: 'junit', resultFile: RESULT_XML, fallbacks } };
 }
 
 /** Detect how to install and test the repo cloned in `dir`; `plan` is null with a reason when it cannot tell. */

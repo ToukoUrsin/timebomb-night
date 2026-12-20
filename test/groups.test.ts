@@ -30,6 +30,12 @@ test('bombs are grouped by test file and first failing run date, nearest date fi
   assert.equal(groupLabel(groups[2]), 'the suite (1 test)');
 });
 
+test('an exit-code suite\'s bomb is its own suite-level group, named after its command', () => {
+  const [group] = groupBombs([{ ...bomb('npm test', Y2027), suiteLevel: true }], {});
+  assert.deepEqual([group.id, group.testIds, group.suiteLevel], ['npm test@2027-01-01', ['npm test'], true]);
+  assert.equal(groupLabel(group), 'npm test (suite-level)');
+});
+
 test('the traveller summary counts tests and files per date', () => {
   const bombs = [bomb('test/a.js::1', Y2027), bomb('test/a.js::2', Y2027), bomb('test/b.js::3', Y2038), bomb('test/c.js::4', Y2038)];
   assert.equal(travelSummary(groupBombs(bombs, {})), '2 test(s) in 1 file pass today and fail from 2027-01-01; 2 more in 2 files fail from 2038-01-19');

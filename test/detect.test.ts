@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RESULT_JSON, RESULT_XML, detectSuite, nodeTest, pythonExtras, requirementFiles, shellQuote } from '../src/detect.ts';
+import { NPM_TEST, RESULT_JSON, RESULT_XML, detectSuite, isNodeSuite, missingModule, nextFallback, nodeTest, pipInstall, pythonExtras, requirementFiles, shellQuote, tapScript, type SuitePlan } from '../src/detect.ts';
+
+const EXIT_FALLBACK = { when: 'no-results', name: 'exit code', test: NPM_TEST, format: 'exit' };
 
 function repo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'tbn-detect-'));
@@ -21,29 +23,81 @@ test('Node: the test script picks the runner and its machine reporter', () => {
     test: `npm test --silent -- --maxWorkers=2 --json --outputFile=${RESULT_JSON}`,
     format: 'jest',
     resultFile: RESULT_JSON,
+    fallbacks: [EXIT_FALLBACK],
   });
   assert.deepEqual(nodeTest({ scripts: { test: 'vitest run' } }), {
     test: `npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`,
     format: 'vitest',
     resultFile: RESULT_JSON,
+    fallbacks: [EXIT_FALLBACK],
   });
-  assert.deepEqual(nodeTest({ scripts: { test: 'npm run build && mocha test/*.js' } }), { test: 'npm test --silent -- --reporter json', format: 'mocha' });
+  assert.deepEqual(nodeTest({ scripts: { test: 'npm run build && mocha test/*.js' } }), {
+    test: 'npm test --silent -- --reporter json',
+    format: 'mocha',
+    fallbacks: [EXIT_FALLBACK],
+  });
   assert.deepEqual(nodeTest({ scripts: { test: 'node --test test/' } }), {
     test: 'PATH="$PWD/node_modules/.bin:$PATH" node --test --test-reporter=tap test/',
     format: 'tap',
+    fallbacks: [EXIT_FALLBACK],
   });
-  assert.deepEqual(nodeTest({ scripts: { test: 'tape test/*.js' } }), { test: 'npm test --silent', format: 'tap' });
+  assert.deepEqual(nodeTest({ scripts: { test: 'tape test/*.js' } }), { test: 'npm test --silent', format: 'tap', fallbacks: [EXIT_FALLBACK] });
 });
 
-test('Node: a runner in devDependencies is used when the script does not name one; otherwise a reason', () => {
+test('Node: node --test keeps its other flags and gets TAP instead of its own reporters', () => {
+  assert.equal(
+    tapScript('node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter junit --test-reporter-destination out.xml test/'),
+    'node --import tsx --test --test-reporter=tap test/',
+  );
+  assert.equal(tapScript('node --test --experimental-test-coverage test/*.test.js'), 'node --test --test-reporter=tap --experimental-test-coverage test/*.test.js');
+  assert.deepEqual(nodeTest({ scripts: { test: 'node build.js --test' } }), { test: NPM_TEST, format: 'exit' }, 'a script argument named --test is not node --test');
+});
+
+test('Node: a runner in devDependencies is used when the script does not name one; any other script runs by exit code', () => {
   assert.deepEqual(nodeTest({ scripts: { test: 'make test' }, devDependencies: { mocha: '^10' } }), {
     test: 'npx --no-install mocha --reporter json',
     format: 'mocha',
+    fallbacks: [EXIT_FALLBACK],
   });
-  assert.match(String(nodeTest({ scripts: { test: 'make test' } })), /uses no runner with a machine reporter/);
+  assert.deepEqual(nodeTest({ scripts: { test: 'node test/index.test.js local' } }), { test: NPM_TEST, format: 'exit' });
+  assert.deepEqual(nodeTest({ scripts: { test: 'jester' } }), { test: NPM_TEST, format: 'exit' }, 'a word that only contains a runner name is not that runner');
   assert.equal(nodeTest({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }), 'package.json has no test script');
   assert.equal(nodeTest({}), 'package.json has no test script');
-  assert.equal(typeof nodeTest({ scripts: { test: 'jester' } }), 'string', 'a word that only contains a runner name is not that runner');
+  assert.deepEqual(nodeTest({ devDependencies: { jest: '^29' } }), {
+    test: `npx --no-install jest --maxWorkers=2 --json --outputFile=${RESULT_JSON}`,
+    format: 'jest',
+    resultFile: RESULT_JSON,
+  }, 'no script: no exit-code fallback');
+});
+
+test('Node: mocha with ts-node or tsx tries once more without type checks, then by exit code', () => {
+  const plan = nodeTest({ scripts: { test: 'mocha -r ts-node/register test/**/*.ts' }, devDependencies: { 'ts-node': '^10' } });
+  assert.equal(typeof plan, 'object');
+  const fallbacks = (plan as SuitePlan).fallbacks;
+  assert.deepEqual(fallbacks?.map((f) => f.name), ['transpile only', 'exit code']);
+  assert.deepEqual(fallbacks?.[0], { when: 'type-errors', name: 'transpile only', test: 'TS_NODE_TRANSPILE_ONLY=true TS_NODE_FILES=true npm test --silent -- --reporter json', format: 'mocha' });
+  assert.deepEqual((nodeTest({ scripts: { test: 'mocha --import=tsx' } }) as SuitePlan).fallbacks?.map((f) => f.name), ['transpile only', 'exit code']);
+  assert.deepEqual((nodeTest({ scripts: { test: 'jest' }, devDependencies: { 'ts-node': '^10' } }) as SuitePlan).fallbacks?.map((f) => f.name), ['exit code']);
+});
+
+test('the fallback fitting how the run today failed is next; the ones before it are dropped', () => {
+  const plan = { language: 'javascript', install: '', format: 'mocha', ...(nodeTest({ scripts: { test: 'mocha' }, devDependencies: { tsx: '^4' } }) as SuitePlan) } as SuitePlan;
+  assert.equal(nextFallback(plan, { results: true, output: '0 passing, 3 failing' }), undefined);
+  const typed = nextFallback(plan, { results: false, output: 'TSError: ⨯ Unable to compile TypeScript:\nerror TS2322' });
+  assert.equal(typed?.fallback.name, 'transpile only');
+  assert.deepEqual(typed?.rest.map((f) => f.name), ['exit code']);
+  const crashed = nextFallback(plan, { results: false, output: 'SyntaxError' });
+  assert.equal(crashed?.fallback.name, 'exit code');
+  assert.deepEqual(crashed?.rest, []);
+  assert.equal(missingModule("E   ModuleNotFoundError: No module named 'dateutil.tz'"), 'dateutil');
+  assert.equal(missingModule('2 errors during collection'), undefined);
+});
+
+test('an exit-code suite moves the clock like a Node suite only in a JavaScript repo', () => {
+  assert.equal(isNodeSuite({ format: 'exit', language: 'javascript' }), true);
+  assert.equal(isNodeSuite({ format: 'exit', language: 'unknown' }), false);
+  assert.equal(isNodeSuite({ format: 'tap', language: 'unknown' }), true);
+  assert.equal(isNodeSuite({ format: 'junit', language: 'python' }), false);
 });
 
 test('Node: the install command follows the lockfile', () => {
@@ -68,11 +122,26 @@ test('Python: test extras and requirements files, installed into a venv outside 
   assert.equal(plan?.format, 'junit');
   assert.equal(plan?.resultFile, RESULT_XML);
   assert.match(plan?.install ?? '', /^if command -v uv .*uv venv -q --allow-existing '\/data\/work\/venvs\/acme_x'/);
-  assert.match(plan?.install ?? '', /python3 -m venv '\/data\/work\/venvs\/acme_x' && '\/data\/work\/venvs\/acme_x\/bin\/python' -m pip install -q '-r' 'requirements-dev.txt' '-e' '\.\[test\]' 'pytest'; fi$/);
+  assert.match(plan?.install ?? '', /python3 -m venv '\/data\/work\/venvs\/acme_x' && pipi\(\) \{ '\/data\/work\/venvs\/acme_x\/bin\/python' -m pip install -q "\$@"; \}; fi/);
+  assert.match(plan?.install ?? '', / && pipi '-r' 'requirements-dev.txt' 'pytest' && \{ pipi -e '\.\[test\]' \|\| pipi -e '\.'; \}$/);
   assert.equal(
     plan?.test,
-    `PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/acme_x/bin/python' -m pytest -q -p no:cacheprovider --junitxml=${RESULT_XML}`,
+    `PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/acme_x/bin/python' -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`,
   );
+  assert.deepEqual(plan?.fallbacks, [{ when: 'missing-module', name: 'missing module', venv: '/data/work/venvs/acme_x' }]);
+});
+
+test('Python: extras are tried in order test, tests, dev; requirements/test*.txt is installed too', () => {
+  const dir = repo({
+    'setup.py': 'setup(extras_require={"dev": [], "tests": ["pytest"], "test": []})',
+    'requirements/test.txt': '',
+    'requirements/test-extra.txt': '',
+    'requirements/docs.txt': '',
+  });
+  assert.deepEqual(requirementFiles(dir), ['requirements/test-extra.txt', 'requirements/test.txt']);
+  const install = detectSuite(dir, { venv: '/v' }).plan?.install ?? '';
+  assert.match(install, /pipi '-r' 'requirements\/test-extra.txt' '-r' 'requirements\/test.txt' 'pytest' && \{ pipi -e '\.\[test\]' \|\| pipi -e '\.\[tests\]' \|\| pipi -e '\.\[dev\]' \|\| pipi -e '\.'; \}$/);
+  assert.match(pipInstall('/v', ['pytest', 'dateutil']), /fi && pipi 'pytest' 'dateutil'$/);
 });
 
 test('Python: extras from setup.cfg and setup.py, requirement file names, and a plain requirements project', () => {
@@ -81,8 +150,8 @@ test('Python: extras from setup.cfg and setup.py, requirement file names, and a 
   const dir = repo({ 'requirements.txt': '', 'test-requirements.txt': '', 'requirements_test.txt': '', 'notes.txt': '' });
   assert.deepEqual(requirementFiles(dir), ['requirements.txt', 'requirements_test.txt', 'test-requirements.txt']);
   const plan = detectSuite(dir).plan;
-  assert.match(plan?.install ?? '', /'-r' 'requirements\.txt' '-r' 'requirements_test\.txt' '-r' 'test-requirements\.txt' 'pytest'/);
-  assert.doesNotMatch(plan?.install ?? '', /'-e'/);
+  assert.match(plan?.install ?? '', /'-r' 'requirements\.txt' '-r' 'requirements_test\.txt' '-r' 'test-requirements\.txt' 'pytest'$/);
+  assert.doesNotMatch(plan?.install ?? '', /pipi -e/);
   assert.doesNotMatch(plan?.test ?? '', /PYTHONPATH/);
 });
 

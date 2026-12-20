@@ -189,6 +189,9 @@ test('scoutQueue puts repos with more date-risk signals first and keeps the flee
   const entry = (repo: string) => ({ ...JOB, repo });
   const queue = scoutQueue([entry('a/a'), entry('b/b'), entry('c/c')], { 'c/c': ['x', 'y'], 'b/b': ['z'] }, ['2027-01-01T00:00:05Z']);
   assert.deepEqual(queue.map((j) => [j.repo, j.signals.length]), [['c/c', 2], ['b/b', 1], ['a/a', 0]]);
+  const ranBefore = (repo: string) => repo === 'a/a';
+  const ordered = scoutQueue([entry('a/a'), entry('b/b'), entry('c/c')], { 'c/c': ['x', 'y'], 'b/b': ['z'] }, [], ranBefore);
+  assert.deepEqual(ordered.map((j) => j.repo), ['a/a', 'c/c', 'b/b'], 'a repo whose suite ran before goes first');
 });
 
 test('reporterOpening uses the Reporter agent and falls back to the code-written opening', async () => {

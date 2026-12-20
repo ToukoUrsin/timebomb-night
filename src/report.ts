@@ -18,11 +18,14 @@ export interface FoundBomb {
   daysOfWarning: number;
   /** False when it was past MAX_FIXES_PER_REPO: found, not fixed tonight. */
   tonight: boolean;
+  /** Set for an exit-code suite's group: the whole test command is its one test. */
+  suiteLevel?: boolean;
 }
 
 export interface FixedBomb {
   repo: string;
   group: string;
+  suiteLevel?: boolean;
   attempts: number;
   pr?: PullRequest;
   qualityGate?: string | null;
@@ -37,6 +40,7 @@ export interface FixedBomb {
 export interface RefusedBomb {
   repo: string;
   group: string;
+  suiteLevel?: boolean;
   attempts: number;
   rule?: string;
   reason?: string;
@@ -179,8 +183,11 @@ function readFound(item: unknown, repo: unknown = (item as Partial<FoundBomb> | 
   if (!isObject(item) || !isText(repo)) return undefined;
   const { group, testIds, firstFailingDate, daysOfWarning } = item;
   if (!isText(group) || !isText(firstFailingDate) || typeof daysOfWarning !== 'number') return undefined;
-  return { repo, group, testIds: texts(testIds), firstFailingDate, daysOfWarning, tonight: item.tonight !== false };
+  return { repo, group, testIds: texts(testIds), firstFailingDate, daysOfWarning, tonight: item.tonight !== false, ...suiteLevel(item) };
 }
+
+/** `{ suiteLevel: true }` for a record of an exit-code suite's group, else nothing. */
+const suiteLevel = (item: Record<string, unknown>) => (item.suiteLevel === true ? { suiteLevel: true } : {});
 
 type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'>;
 
@@ -200,6 +207,7 @@ function readDecision(item: unknown): Decision | undefined {
     sonarProject: optionalText(item.sonarProject),
     files: Array.isArray(item.files) ? item.files.flatMap(readFileChange) : undefined,
     gatePath: optionalText(item.gatePath),
+    ...suiteLevel(item),
   };
 }
 
@@ -208,10 +216,10 @@ function readFileChange(item: unknown): FileChange[] {
   return [{ path: item.path, added: amount(item.added), removed: amount(item.removed) }];
 }
 
-const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath }: Decision): FixedBomb =>
-  ({ repo, group, attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }) });
-const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject, gatePath }: Decision): RefusedBomb =>
-  ({ repo, group, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
+const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath, ...rest }: Decision): FixedBomb =>
+  ({ repo, group, ...suiteLevel(rest), attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }) });
+const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject, gatePath, ...rest }: Decision): RefusedBomb =>
+  ({ repo, group, ...suiteLevel(rest), attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
 
 const readCannotRun = (item: unknown) => (isObject(item) && isText(item.repo) ? { repo: item.repo, reason: String(item.reason ?? '') } : undefined);
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
@@ -375,7 +383,10 @@ const CLOCK_SECTION = [
 /** "src/a.js +3 -1, test/a.js +1 -1", or "not recorded" for an older outcome. */
 const filesChanged = (files?: FileChange[]) => (files ? files.map((f) => `${f.path} +${f.added} -${f.removed}`).join(', ') || 'none' : 'not recorded');
 
-const foundRow = (b: FoundBomb) => [b.repo, b.group, b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
+/** The group's id, marked "(suite-level)" for an exit-code suite's group. */
+const groupCell = (b: { group: string; suiteLevel?: boolean }) => (b.suiteLevel ? `${b.group} (suite-level)` : b.group);
+
+const foundRow = (b: FoundBomb) => [b.repo, groupCell(b), b.suiteLevel ? 'suite-level' : b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
 
 export function renderMarkdown(data: ReportData, opening: string): string {
   const { cost } = data;
@@ -388,9 +399,9 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     '',
     ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'], data.found.map(foundRow), 'No time bombs found.'),
     ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project', 'Files changed', 'Gate path'],
-      data.fixed.map((b) => [b.repo, b.group, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
+      data.fixed.map((b) => [b.repo, groupCell(b), b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
     ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project', 'Gate path'],
-      data.refused.map((b) => [b.repo, b.group, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none', b.gatePath ?? 'not recorded']), 'Nothing was refused.'),
+      data.refused.map((b) => [b.repo, groupCell(b), b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none', b.gatePath ?? 'not recorded']), 'Nothing was refused.'),
     ...table('Found, not fixed tonight', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
       data.notTonight.map(foundRow), 'Every group found was worked on tonight.'),
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],

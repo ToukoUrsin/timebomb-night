@@ -9,7 +9,7 @@ import { realTools, refusalRule } from '../src/crew-tools.ts';
 import { groupBombs } from '../src/groups.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
-import type { ProcessRequest, ProcessRunner } from '../src/process.ts';
+import type { ProcessRequest, ProcessResult, ProcessRunner } from '../src/process.ts';
 import { collectReport, readEvents, replayProblems } from '../src/report.ts';
 import { sonarProjectKey } from '../src/sonar.ts';
 import type { FixerRunner } from '../src/tirion.ts';
@@ -50,7 +50,8 @@ function tools(seen: ProcessRequest[]) {
   return { job, log, tools: realTools({ ...options, now: () => new Date('2026-12-20T00:00:00Z') }) };
 }
 
-function detectingTools(seen: ProcessRequest[], files: Record<string, string>) {
+/** `answer` replaces the fake process's result for the requests it answers. */
+function detectingTools(seen: ProcessRequest[], files: Record<string, string>, answer: (request: ProcessRequest) => ProcessResult | undefined = () => undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'tbn-detect-tools-'));
   const fake = fakeRunner(seen);
   const run: ProcessRunner = async (request) => {
@@ -59,7 +60,9 @@ function detectingTools(seen: ProcessRequest[], files: Record<string, string>) {
       mkdirSync(target, { recursive: true });
       for (const [name, text] of Object.entries(files)) writeFileSync(join(target, name), text);
     }
-    return fake(request);
+    const answered = answer(request);
+    if (answered) seen.push(request);
+    return answered ?? fake(request);
   };
   const ledger = new Ledger({ dir: join(dir, 'state') });
   return { ledger, tools: realTools({ ledger, workDir: join(dir, 'work'), run, env: {} }) };
@@ -75,6 +78,19 @@ test('a fleet entry with only "repo": the traveller clones from GitHub, detects 
   assert.match(seen[3].command, /node --test --test-reporter=tap/);
   assert.deepEqual(travel.bombs.map((b) => b.testId), ['cert valid']);
   assert.equal((ledger.get('detect:acme/pki.js') as { plan: { format: string } }).plan.format, 'tap');
+});
+
+test('a suite with no per-test results falls back to its exit code once; the plan and a suite-level bomb are kept', async () => {
+  const seen: ProcessRequest[] = [];
+  const pretty = (request: ProcessRequest) => (request.command === 'npm test --silent' ? { exitCode: 0, stdout: '✔ cert valid', stderr: '', timedOut: false } : undefined);
+  const { ledger, tools } = detectingTools(seen, { 'package.json': '{"scripts":{"test":"tape test/*.js | tap-spec"}}', 'package-lock.json': '{}' }, pretty);
+  const travel = await tools.traveller({ repo: 'acme/tape', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  const suites = seen.filter((r) => r.shell && r.command.startsWith('npm test'));
+  assert.equal(suites[0].command, 'npm test --silent', 'the TAP run first');
+  assert.ok(suites.slice(1).every((r) => r.command === 'npm test'), 'then the repo\'s own command');
+  assert.deepEqual(travel.bombs.map((b) => [b.testId, b.suiteLevel]), [['npm test', true]]);
+  const plan = (ledger.get('detect:acme/tape') as { plan: { format: string; step: string; fallbacks: unknown[] } }).plan;
+  assert.deepEqual([plan.format, plan.step, plan.fallbacks], ['exit', 'exit code', []]);
 });
 
 test('a repo the crew cannot tell how to test is a suite that does not run here, with the reason', async () => {

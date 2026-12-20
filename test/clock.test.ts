@@ -9,6 +9,9 @@ import {
   TODAY,
   cannotRunReason,
   detectBombs,
+  EXIT_TAIL_LINES,
+  exitResults,
+  installTimeoutMs,
   suiteFailures,
   DATE_OFFSET_SHIM,
   clockCommandLine,
@@ -169,6 +172,35 @@ test('suiteTimeoutMs reads SUITE_TIMEOUT_S with a 600 s default', () => {
   assert.equal(suiteTimeoutMs({}), 600_000);
   assert.equal(suiteTimeoutMs({ SUITE_TIMEOUT_S: '30' }), 30_000);
   assert.equal(suiteTimeoutMs({ SUITE_TIMEOUT_S: 'soon' }), 600_000);
+});
+
+test('installTimeoutMs reads INSTALL_TIMEOUT_S with a 600 s default', () => {
+  assert.equal(installTimeoutMs({}), 600_000);
+  assert.equal(installTimeoutMs({ INSTALL_TIMEOUT_S: '90' }), 90_000);
+  assert.equal(installTimeoutMs({ INSTALL_TIMEOUT_S: '-1' }), 600_000);
+});
+
+test('exitResults: an exit-code suite is one test named after its command, failing with its last output lines', () => {
+  assert.deepEqual(exitResults('npm test', 0, 'all good'), { results: { 'npm test': 'pass' }, failures: [], details: {} });
+  const output = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join('\n');
+  const failed = exitResults('npm test', 1, `\u001b[31m${output}\u001b[0m\n`);
+  assert.deepEqual(failed.results, { 'npm test': 'fail' });
+  const lines = failed.details?.['npm test'].split('\n') ?? [];
+  assert.equal(lines.length, EXIT_TAIL_LINES);
+  assert.equal(lines[0], `line ${100 - EXIT_TAIL_LINES + 1}`);
+  assert.equal(lines.at(-1), 'line 100');
+  assert.deepEqual(exitResults('npm test', 2, '').failures, ['exit code 2']);
+});
+
+test('timeTravel on an exit-code suite: exit 0 today and non-zero at a date twice is one suite-level bomb', async () => {
+  const run = async (request: ProcessRequest) => ({ exitCode: request.env?.FAKETIME ? 1 : 0, stdout: request.env?.FAKETIME ? 'Error: cert expired' : 'ok', stderr: '', timedOut: false });
+  const exitSpec = { command: 'npm test', cwd: '/w/repo', format: 'exit' as const };
+  const travel = await timeTravel(exitSpec, { run, env: {}, dates: ['2027-01-01T00:00:05Z'] });
+  assert.deepEqual(travel.bombs, [{ testId: 'npm test', dates: ['2027-01-01T00:00:05.000Z'], output: 'Error: cert expired', suiteLevel: true }]);
+  assert.equal(travel.runs.length, 3, 'today, the date, and the confirmation run of the whole command');
+
+  const red = await timeTravel(exitSpec, { run: async () => ({ exitCode: 1, stdout: 'boom', stderr: '', timedOut: false }), env: {}, dates: ['2027-01-01T00:00:05Z'] });
+  assert.match(red.cannotRun ?? '', /^no test passes today \(0 passed, 1 failed\): boom/);
 });
 
 // ---------- runner with a fake process ----------

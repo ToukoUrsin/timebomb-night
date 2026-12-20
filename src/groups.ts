@@ -17,6 +17,8 @@ export interface BombGroup {
   passesAt: string;
   /** Failure output of one test of the group. */
   output: string;
+  /** Set for the one group of an exit-code suite: its only "test" is the whole test command (e.g. "npm test"). */
+  suiteLevel?: boolean;
 }
 
 /** MAX_FIXES_PER_REPO: how many groups of a repo get a fix tonight. */
@@ -40,8 +42,9 @@ export function groupBombs(bombs: Bomb[], before: Record<string, TestResults>): 
   for (const bomb of bombs) {
     const failsAt = [...bomb.dates].sort(byTime)[0];
     const file = fileOf(bomb.testId);
-    const id = `${file || 'suite'}@${day(failsAt)}`;
-    const group = groups.get(id) ?? { id, file, testIds: [], failsAt, passesAt: TODAY, output: bomb.output };
+    const id = `${bomb.suiteLevel ? bomb.testId : file || 'suite'}@${day(failsAt)}`;
+    const kind = bomb.suiteLevel ? { suiteLevel: true } : {};
+    const group = groups.get(id) ?? { id, file, testIds: [], failsAt, passesAt: TODAY, output: bomb.output, ...kind };
     group.testIds.push(bomb.testId);
     groups.set(id, group);
   }
@@ -66,8 +69,9 @@ export function travelSummary(groups: BombGroup[]): string {
     .join('; ');
 }
 
-/** How the report and the log name a group: "test/cert.spec.ts (4 tests)". */
-export function groupLabel(group: Pick<BombGroup, 'file' | 'testIds'>): string {
+/** How the report and the log name a group: "test/cert.spec.ts (4 tests)", or "npm test (suite-level)". */
+export function groupLabel(group: Pick<BombGroup, 'file' | 'testIds' | 'suiteLevel'>): string {
+  if (group.suiteLevel) return `${group.testIds[0]} (suite-level)`;
   const n = group.testIds.length;
   return `${group.file || 'the suite'} (${n} ${n === 1 ? 'test' : 'tests'})`;
 }
