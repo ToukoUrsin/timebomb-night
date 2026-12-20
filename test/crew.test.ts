@@ -13,6 +13,7 @@ import {
   runRepo,
   scoutQueue,
   stepNumber,
+  stepTimeoutMs,
   withFallback,
   type CrewDeps,
 } from '../src/crew.ts';
@@ -95,6 +96,48 @@ test('a crew killed mid-workflow resumes from its checkpoint and never re-runs a
   assert.deepEqual(finished, [...CREW_STEPS]);
   assert.ok(events(dir).some((e) => e.data?.event === 'resume' && e.data.step === 6));
   assert.equal(resumePoint(join(dir, 'state')), undefined);
+});
+
+test('a crew killed inside a tool step releases the dead claim on restart and runs that step again exactly once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-claim-'));
+  const killed = spawnSync(process.execPath, ['--no-warnings', CHILD, dir, 'crash-traveller'], { encoding: 'utf8' });
+  assert.equal(killed.signal, 'SIGKILL');
+  const journal = readFileSync(join(dir, 'state', 'acme_pki.js.journal.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(journal.some((r) => r.status === 'started' && r.metadata?.journalClaimId), 'the traveller left a started record with its claim');
+  assert.deepEqual(calls(join(dir, 'calls.txt')), ['model scout']);
+
+  const started = Date.now();
+  const resumed = spawnSync(process.execPath, ['--no-warnings', CHILD, dir], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(resumed.stdout.trim(), 'done', resumed.stderr);
+  assert.ok(Date.now() - started < 15_000, 'the resume does not wait on the dead claim');
+  // The scout finished before the crash and is not asked again; the traveller runs once, then everything else once.
+  assert.deepEqual(calls(join(dir, 'calls.txt')), [
+    'model scout', 'traveller', 'bisect t1', 'bisect t2', 'model diagnoser', 'fix t1', 'fix t2',
+    'gate t1 1', 'gate t2 1', 'fix t2 handback', 'gate t2 2',
+  ]);
+  assert.ok(events(dir).some((e) => e.data?.event === 'claims.released' && e.data.released === 1));
+});
+
+test('the Scout keeps the fleet order without calling the model when a repo has no SonarQube signals', async () => {
+  const deps = setup();
+  deps.model = fakeModel(deps.callsFile);
+  assert.equal(await runRepo({ ...JOB, signals: [] }, deps), 'done');
+  assert.ok(!calls(deps.callsFile).includes('model scout'));
+  assert.ok(calls(deps.callsFile).includes('model diagnoser'));
+  assert.match(readFileSync(deps.log.humanPath, 'utf8'), /scout acme\/pki\.js: no SonarQube date\/time issues yet, keeping fleet order/);
+});
+
+test('a step that outlives the step timeout is stopped, logged, and its repo marked failed', async () => {
+  const deps = setup();
+  // A slow step holds a handle (like a running suite), far longer than the 50 ms limit.
+  deps.tools.traveller = () => new Promise((resolve) => setTimeout(resolve, 2_000));
+  deps.stepTimeoutMs = 50;
+  assert.equal(await runRepo(JOB, deps), 'failed');
+  assert.equal(deps.ledger.job(JOB.repo)?.status, 'failed');
+  assert.ok(events(deps.dir).some((e) => e.role === 'traveller' && e.data?.event === 'timeout'));
+  assert.equal(stepTimeoutMs({}), 45 * 60_000);
+  assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: '2' }), 120_000);
+  assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: 'x' }), 45 * 60_000);
 });
 
 test('stepNumber counts crew steps from the next node of a checkpoint', () => {

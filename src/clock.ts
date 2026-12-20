@@ -1,6 +1,8 @@
 // The Time Traveller's tools: per-test result parsers, the libfaketime suite runner and time-bomb detection.
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { shellQuote } from './detect.ts';
+import { duration } from './log.ts';
 import { runProcess, type ProcessRunner } from './process.ts';
 
 export type Outcome = 'pass' | 'fail' | 'skip';
@@ -285,7 +287,8 @@ export interface Detection {
 
 export interface TravelOptions extends ClockOptions {
   dates?: readonly string[];
-  repeat?: number;
+  /** Told when each suite run starts and finishes, for the night's log. */
+  progress?: (message: string, data: Record<string, unknown>) => void;
 }
 
 /** A test missing from a parsed run counts as failed: it vanished at that date. */
@@ -335,13 +338,69 @@ export function detectBombs(runs: SuiteRun[]): Detection {
   return { bombs, flaky: [...flaky].sort((a, b) => a.localeCompare(b)), brokenDates };
 }
 
-/** Run the suite `repeat` times today and at every future date, then detect the time bombs. */
+/** Tests that pass in the run today and fail (or vanished) in `run`. */
+function newFailures(today: SuiteRun, run: SuiteRun): string[] {
+  if (!today.results || !run.results) return [];
+  return Object.entries(today.results).filter(([id, outcome]) => outcome === 'pass' && outcomeIn(run, id) === 'fail').map(([id]) => id);
+}
+
+/** The test files of these "file::title" ids, when every one names a file in cwd; else undefined. */
+function testFiles(ids: string[], cwd: string): string[] | undefined {
+  const files = new Set<string>();
+  for (const id of ids) {
+    const file = id.includes('::') ? id.slice(0, id.indexOf('::')) : '';
+    if (!file || !existsSync(resolve(cwd, file))) return undefined;
+    files.add(file);
+  }
+  return [...files].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Run only the files of the new failures at `at` once more; the other tests keep their first result. When a test id
+ * names no file, or the narrowed run gives no results, the whole suite runs again instead.
+ */
+async function confirmRun(spec: SuiteSpec, first: SuiteRun, at: Date, suspects: string[], options: ClockOptions): Promise<SuiteRun> {
+  const files = testFiles(suspects, spec.cwd);
+  if (files) {
+    const rerun = await runSuite({ ...spec, command: `${spec.command} ${files.map(shellQuote).join(' ')}` }, at, options);
+    if (rerun.results) return { ...rerun, results: { ...first.results, ...rerun.results } };
+  }
+  return runSuite(spec, at, options);
+}
+
+/** One suite run with a log line when it starts and one with its duration and counts when it finishes. */
+async function loggedRun(label: string, today: SuiteRun | undefined, work: () => Promise<SuiteRun>, options: TravelOptions): Promise<SuiteRun> {
+  const say = options.progress ?? (() => {});
+  say(`running ${label}`, { event: 'suite.start', label });
+  const started = Date.now();
+  const run = await work();
+  const durationMs = Date.now() - started;
+  const outcomes = Object.values(run.results ?? {});
+  const passed = outcomes.filter((o) => o === 'pass').length;
+  const failed = outcomes.filter((o) => o === 'fail').length;
+  const fresh = today ? newFailures(today, run).length : 0;
+  const counts = run.results ? `${passed} passed, ${failed} failed${today ? `, ${fresh} new failures vs today` : ''}` : `no results (${run.error})`;
+  say(`${label} finished in ${duration(durationMs)}: ${counts}`, { event: 'suite.finish', label, at: run.at, durationMs, passed, failed, newFailures: fresh, ...(run.error ? { error: run.error } : {}) });
+  return run;
+}
+
+/**
+ * Run the suite once today and once at every future date; only where new failures appear, run just their test files
+ * once more to confirm them (a test that passes the second time is flaky and dropped). Then detect the time bombs.
+ */
 export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): Promise<Detection & { runs: SuiteRun[] }> {
-  const dates = options.dates ?? FUTURE_DATES;
-  const repeat = options.repeat ?? 2;
-  const runs: SuiteRun[] = [];
-  for (const at of [undefined, ...dates.map((d) => new Date(d))]) {
-    for (let i = 0; i < repeat; i++) runs.push(await runSuite(spec, at, options));
+  const dates = (options.dates ?? FUTURE_DATES).map((d) => new Date(d));
+  const total = dates.length + 1;
+  const today = await loggedRun(`the suite today (1/${total})`, undefined, () => runSuite(spec, undefined, options), options);
+  const runs = [today];
+  for (const [i, at] of dates.entries()) {
+    const day = at.toISOString().slice(0, 10);
+    const first = await loggedRun(`the suite at ${day} (${i + 2}/${total})`, today, () => runSuite(spec, at, options), options);
+    runs.push(first);
+    const suspects = newFailures(today, first);
+    if (suspects.length === 0) continue;
+    const label = `the ${suspects.length} new failure(s) at ${day} again to confirm them`;
+    runs.push(await loggedRun(label, today, () => confirmRun(spec, first, at, suspects, options), options));
   }
   return { runs, ...detectBombs(runs) };
 }

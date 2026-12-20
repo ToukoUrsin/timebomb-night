@@ -9,6 +9,7 @@ import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
 import { decide, policyProblems, suiteProblems } from './gatekeeper.ts';
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
+import { duration, type RunLog } from './log.ts';
 import { checkPolicy } from './policy.ts';
 import { runProcess, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand } from './sonar.ts';
@@ -23,6 +24,8 @@ export interface RealToolsOptions {
   github?: GitHub;
   sonar?: SonarClient;
   fixer?: FixerRunner;
+  /** Gets one line per install and per suite run of the Time Traveller. */
+  log?: RunLog;
   now?: () => Date;
 }
 
@@ -51,6 +54,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
   const workDir = resolve(options.workDir ?? 'work');
   const repoDir = (job: RepoJob) => join(workDir, safeName(job.repo));
   const worktree = (job: RepoJob, testId: string) => join(workDir, 'fixes', safeName(job.repo), testSlug(testId));
+  const say = (role: string, job: RepoJob) => (message: string, data: Record<string, unknown>) =>
+    options.log?.write(role, `${job.repo}: ${message}`, { repo: job.repo, ...data });
 
   /** The fleet entry's own suite, else the detected one; kept in the ledger so every step and resume uses the same. */
   function detection(job: RepoJob): Detection {
@@ -80,10 +85,16 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** Install with the real clock and the scrubbed environment (other people's code never sees our secrets). */
-  async function install(job: RepoJob, dir: string): Promise<void> {
+  async function install(job: RepoJob, dir: string, role: string): Promise<void> {
     const command = plan(job).install;
     if (!command) return;
+    const note = say(role, job);
+    note(`installing dependencies (${command.slice(0, 80)})`, { event: 'install.start' });
+    const started = Date.now();
     const installed = await run({ command, shell: true, cwd: dir, timeoutMs: suiteTimeoutMs(env) });
+    const durationMs = Date.now() - started;
+    const done = installed.exitCode === 0 ? 'installed' : `install failed (exit ${installed.exitCode})`;
+    note(`${done} in ${duration(durationMs)}`, { event: 'install.finish', durationMs, exitCode: installed.exitCode });
     if (installed.exitCode !== 0) throw new Error(`install failed: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
   }
 
@@ -93,7 +104,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     if (!existsSync(dir)) await sh('git', ['clone', '--depth', '1', job.cloneUrl ?? `https://github.com/${job.repo}.git`, dir]);
     const detected = detection(job);
     if (!detected.plan) return { skipped: detected.reason };
-    await install(job, dir);
+    await install(job, dir, 'traveller');
     return dir;
   }
 
@@ -139,7 +150,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       if (typeof dir !== 'string') {
         return { bombs: [], flaky: [], brokenDates: [], before: {}, summary: `skipped: ${dir.skipped}`, error: dir.skipped };
       }
-      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates });
+      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job) });
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
       const failing = travel.bombs.length;
@@ -158,7 +169,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, bomb.testId), run);
       const installed = `installed:${job.repo}:${testSlug(bomb.testId)}`;
       if (!options.ledger.has(installed)) {
-        await install(job, dir);
+        await install(job, dir, 'fixer');
         options.ledger.mark(installed);
       }
       const task = fixerTask({

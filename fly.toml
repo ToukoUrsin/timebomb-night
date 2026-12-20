@@ -1,4 +1,5 @@
 app = "hk-night-shift-2026"
+primary_region = "fra"
 
 [build]
   dockerfile = "Dockerfile"

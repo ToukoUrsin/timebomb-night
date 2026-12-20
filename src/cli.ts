@@ -164,12 +164,12 @@ function forkSignals(sonar: SonarClient | undefined, github: GitHub | undefined)
   };
 }
 
-function crewSetup(ctx: CliContext, ledger: Ledger) {
+function crewSetup(ctx: CliContext, ledger: Ledger, log: RunLog) {
   const { env } = ctx;
   const github = env.GITHUB_TOKEN ? new GitHub({ ledger }) : undefined;
   const sonar = env.SONAR_TOKEN && env.SONAR_ORG ? new SonarClient(sonarConfigFromEnv(env)) : undefined;
   return {
-    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, workDir: join(ctx.root, 'work'), now: ctx.now }),
+    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, log, workDir: join(ctx.root, 'work'), now: ctx.now }),
     signals: ctx.signals ?? forkSignals(sonar, github),
     model: ctx.model ?? crewModel(env),
   };
@@ -193,7 +193,7 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   const log = nightLog(ctx, ledger, until);
   if (values.chaos !== undefined) return chaosNight(values, fleetPath, until, log, ctx);
 
-  const { tools, signals, model } = crewSetup(ctx, ledger);
+  const { tools, signals, model } = crewSetup(ctx, ledger, log);
   const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now };
   const result = await runNight({ fleet, until, dates, deps, signals });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TODAY } from '../src/clock.ts';
 import { realTools, refusalRule, sonarProjectKey } from '../src/crew-tools.ts';
 import { Ledger } from '../src/ledger.ts';
+import { createRunLog } from '../src/log.ts';
 import type { ProcessRequest, ProcessRunner } from '../src/process.ts';
 import { JOB } from './fixtures/fake-crew.ts';
 
@@ -33,8 +34,9 @@ function fakeRunner(seen: ProcessRequest[]): ProcessRunner {
 function tools(seen: ProcessRequest[]) {
   const dir = mkdtempSync(join(tmpdir(), 'tbn-tools-'));
   const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
-  const options = { ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run: fakeRunner(seen), env: {} };
-  return { job, tools: realTools({ ...options, now: () => new Date('2026-12-20T00:00:00Z') }) };
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
+  const options = { ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run: fakeRunner(seen), env: {}, log };
+  return { job, log, tools: realTools({ ...options, now: () => new Date('2026-12-20T00:00:00Z') }) };
 }
 
 function detectingTools(seen: ProcessRequest[], files: Record<string, string>) {
@@ -72,9 +74,9 @@ test('a repo the crew cannot tell how to test is skipped with the reason', async
   assert.equal(seen.length, 1, 'nothing runs after the clone');
 });
 
-test('the traveller clones, installs with the real clock and finds the bomb in 2 of 2 runs', async () => {
+test('the traveller clones, installs with the real clock and finds the bomb in 2 of 2 runs, logging every run', async () => {
   const seen: ProcessRequest[] = [];
-  const { job, tools: t } = tools(seen);
+  const { job, log, tools: t } = tools(seen);
   const travel = await t.traveller(job);
   assert.deepEqual(travel.bombs.map((b) => b.testId), ['cert valid']);
   assert.deepEqual(Object.keys(travel.before), [TODAY, '2027-01-01T00:00:05.000Z']);
@@ -82,6 +84,17 @@ test('the traveller clones, installs with the real clock and finds the bomb in 2
   assert.deepEqual(seen[0].args?.slice(0, 3), ['clone', '--depth', '1']);
   assert.equal(seen[1].command, 'npm ci');
   assert.equal(seen[1].env, undefined); // installs never get the fake clock
+  const lines = readFileSync(log.humanPath, 'utf8').trim().split('\n').map((line) => line.slice(6));
+  assert.deepEqual(lines.map((line) => line.replace(/\d+s/, 'Ns')), [
+    'traveller acme/pki.js: installing dependencies (npm ci)',
+    'traveller acme/pki.js: installed in Ns',
+    'traveller acme/pki.js: running the suite today (1/2)',
+    'traveller acme/pki.js: the suite today (1/2) finished in Ns: 2 passed, 0 failed',
+    'traveller acme/pki.js: running the suite at 2027-01-01 (2/2)',
+    'traveller acme/pki.js: the suite at 2027-01-01 (2/2) finished in Ns: 1 passed, 1 failed, 1 new failures vs today',
+    'traveller acme/pki.js: running the 1 new failure(s) at 2027-01-01 again to confirm them',
+    'traveller acme/pki.js: the 1 new failure(s) at 2027-01-01 again to confirm them finished in Ns: 1 passed, 1 failed, 1 new failures vs today',
+  ]);
 });
 
 test('the bisect finds the first failing day through faked suite runs', async () => {

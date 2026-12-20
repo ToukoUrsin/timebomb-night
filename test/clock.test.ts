@@ -259,14 +259,38 @@ test('detectBombs finds nothing when today did not produce results', () => {
   assert.deepEqual(detectBombs([run(TODAY), run(D1, { a: 'fail' })]), { bombs: [], flaky: [], brokenDates: [] });
 });
 
-test('timeTravel runs today and every date twice, then detects bombs', async () => {
+test('timeTravel runs today and every date once, and runs again only where new failures appear', async () => {
   const { calls, run: fake } = fakeRunner((faketime) => (faketime?.startsWith('@2038') ? 'not ok 1 - y2038' : 'ok 1 - y2038'));
-  const result = await timeTravel(spec, { run: fake, env: {} });
-  assert.equal(calls.length, 10);
+  const lines: string[] = [];
+  const result = await timeTravel(spec, { run: fake, env: {}, progress: (message) => lines.push(message) });
+  // TAP ids name no file, so the confirmation is a whole-suite run.
   assert.deepEqual(
     calls.map((c) => c.env?.FAKETIME ?? TODAY),
-    [TODAY, TODAY, '@2027-01-01 00:00:05', '@2027-01-01 00:00:05', '@2027-03-28 01:00:05', '@2027-03-28 01:00:05',
-      '@2028-02-29 12:00:00', '@2028-02-29 12:00:00', '@2038-01-19 03:14:10', '@2038-01-19 03:14:10'],
+    [TODAY, '@2027-01-01 00:00:05', '@2027-03-28 01:00:05', '@2028-02-29 12:00:00', '@2038-01-19 03:14:10', '@2038-01-19 03:14:10'],
   );
+  assert.ok(calls.every((c) => c.command === spec.command));
   assert.deepEqual(result.bombs.map((b) => [b.testId, b.dates]), [['y2038', [D2]]]);
+  assert.equal(lines.length, 12);
+  assert.equal(lines[0], 'running the suite today (1/5)');
+  assert.match(lines[1], /^the suite today \(1\/5\) finished in \d+s: 1 passed, 0 failed$/);
+  assert.equal(lines[2], 'running the suite at 2027-01-01 (2/5)');
+  assert.match(lines[9], /^the suite at 2038-01-19 \(5\/5\) finished in \d+s: 0 passed, 1 failed, 1 new failures vs today$/);
+  assert.equal(lines[10], 'running the 1 new failure(s) at 2038-01-19 again to confirm them');
+});
+
+test('timeTravel re-runs just the files of new failures and drops a test that passes the second time', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'tbn-travel-'));
+  for (const file of ['a.js', 'b.js', 'c.js']) writeFileSync(join(cwd, file), '');
+  const mocha = (passes: string[], failures: string[]) =>
+    JSON.stringify({ passes: passes.map((t) => ({ fullTitle: t, file: `${t}.js` })), failures: failures.map((t) => ({ fullTitle: t, file: `${t}.js` })) });
+  const { calls, run: fake } = fakeRunner(() => '');
+  const outputs = [mocha(['a', 'b', 'c'], []), mocha(['c'], ['a', 'b']), mocha(['b'], ['a'])];
+  const run = async (request: ProcessRequest) => ({ ...(await fake(request)), stdout: outputs[calls.length - 1] });
+  const events: Array<Record<string, unknown>> = [];
+  const result = await timeTravel({ command: 'npx mocha', cwd, format: 'mocha' }, { run, env: {}, dates: [D1], progress: (_m, data) => events.push(data) });
+  assert.deepEqual(calls.map((c) => c.command), ['npx mocha', 'npx mocha', "npx mocha 'a.js' 'b.js'"]);
+  assert.deepEqual(result.bombs.map((b) => [b.testId, b.dates]), [['a.js::a', [D1]]]);
+  assert.deepEqual(result.flaky, ['b.js::b']);
+  const finished = events.filter((e) => e.event === 'suite.finish').map((e) => [e.passed, e.failed, e.newFailures]);
+  assert.deepEqual(finished, [[3, 0, 0], [1, 2, 2], [2, 1, 1]]);
 });

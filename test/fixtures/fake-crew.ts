@@ -20,6 +20,8 @@ export function calls(file: string): string[] {
 export interface FakeOptions {
   /** Kill this process (SIGKILL) inside the gate of "t2", attempt 2. */
   crashInGate?: boolean;
+  /** Kill this process (SIGKILL) inside the traveller, after Omega wrote its "started" journal record. */
+  crashInTraveller?: boolean;
 }
 
 /** Two bombs: t1 is fixed at the first attempt, t2 is handed back once and then refused. */
@@ -27,6 +29,7 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
   const note = (entry: string) => appendFileSync(callsFile, `${entry}\n`);
   return {
     async traveller() {
+      if (options.crashInTraveller) process.kill(process.pid, 'SIGKILL');
       note('traveller');
       return {
         bombs: [

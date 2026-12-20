@@ -25,7 +25,7 @@ RUN npm ci --omit=dev
 COPY --chown=night:night src ./src
 COPY --chown=night:night web ./web
 COPY --chown=night:night scripts ./scripts
-COPY --chown=night:night fleet.json ./
+COPY --chown=night:night fleet.json fleet-dry.json ./
 
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080 \
     npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv

@@ -14,11 +14,16 @@ cat > "$TIRION_HOME/config/user-settings.toml" <<EOF
 [provider_profiles.shim]
 service = "openai_compatible"
 base_url = "http://127.0.0.1:${PORT:-8080}/v1"
-wire_api = "chat"
+authentication = { primary = { source = "none" } }
+
+[model_profiles.night]
+provider_profile = "shim"
+base_model = "${OMEGA_MODEL:-gpt-6-luna}"
+max_output_tokens = 8000
 
 [roles]
-build = "profile:shim/${OMEGA_MODEL:-}"
-utility = "profile:shim/${OMEGA_MODEL:-}"
+build = "night"
+utility = "night"
 
 [telemetry]
 enabled = false
@@ -37,7 +42,7 @@ night_ahead() {
 
 if night_ahead; then
   # The watchman supervises the crew; a failed night still leaves the page up.
-  node "$APP_DIR/src/cli.ts" night --fleet "$APP_DIR/fleet.json" --until "$NIGHT_UNTIL" --chaos "${NIGHT_CHAOS:-0}" \
+  node "$APP_DIR/src/cli.ts" night --fleet "${FLEET_FILE:-$APP_DIR/fleet.json}" --until "$NIGHT_UNTIL" --chaos "${NIGHT_CHAOS:-0}" \
     || echo "start.sh: the night ended with exit code $?"
 else
   echo "start.sh: no night ahead (NIGHT_UNTIL=${NIGHT_UNTIL:-unset}); serving the page only"

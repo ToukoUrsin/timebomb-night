@@ -1,6 +1,6 @@
 // The Omega crew: Scout, Diagnoser and Reporter agents plus one durable workflow per repo
 // (scout -> traveller -> bisect -> diagnose -> fix -> gate -> record), checkpointed after every step.
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AgentWorkflowRunner,
@@ -42,6 +42,7 @@ const ROLE: Record<CrewStep, string> = {
   record: 'recorder',
 };
 export const MODEL_TIMEOUT_MS = 120_000;
+const DEFAULT_STEP_TIMEOUT_MIN = 45;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SUMMARY_CHARS = 160;
 
@@ -127,7 +128,15 @@ export interface CrewDeps {
   /** The LLM; without one every agent answers with its fallback. */
   model?: ModelProvider;
   modelTimeoutMs?: number;
+  /** A crew step running longer is stopped and its repo marked failed (STEP_TIMEOUT_MIN, 45 minutes by default). */
+  stepTimeoutMs?: number;
   now?: () => Date;
+}
+
+/** STEP_TIMEOUT_MIN in milliseconds; 45 minutes when unset or not a positive number. */
+export function stepTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const minutes = Number(env.STEP_TIMEOUT_MIN);
+  return (Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_STEP_TIMEOUT_MIN) * 60_000;
 }
 
 // ---------- agents with a fallback for every LLM call ----------
@@ -212,11 +221,22 @@ export const REPORTER = agentSpec(
 const SCOUT_FALLBACK = 'No scout notes: the Time Traveller checks every test.';
 const DIAGNOSER_FALLBACK = NO_DIAGNOSIS;
 
-function crewProviders(deps: CrewDeps): ProviderRegistry {
+/** The Scout without SonarQube signals has nothing to read: it keeps the fleet order and never calls the model. */
+function quietScout(job: RepoJob, log: RunLog): ModelProvider {
+  return {
+    id: 'scout-model',
+    supports: ['text'],
+    async generate() {
+      log.write('scout', `${job.repo}: no SonarQube date/time issues yet, keeping fleet order`, { repo: job.repo, agent: 'scout', skipped: true });
+      return { content: SCOUT_FALLBACK };
+    },
+  };
+}
+
+function crewProviders(job: RepoJob, deps: CrewDeps): ProviderRegistry {
   const options = { log: deps.log, timeoutMs: deps.modelTimeoutMs };
-  return new ProviderRegistry()
-    .register(withFallback('scout', deps.model, SCOUT_FALLBACK, options))
-    .register(withFallback('diagnoser', deps.model, DIAGNOSER_FALLBACK, options));
+  const scout = job.signals.length ? withFallback('scout', deps.model, SCOUT_FALLBACK, options) : quietScout(job, deps.log);
+  return new ProviderRegistry().register(scout).register(withFallback('diagnoser', deps.model, DIAGNOSER_FALLBACK, options));
 }
 
 /** The Reporter's opening: the model's three sentences, or `fallback` when the model cannot answer. */
@@ -350,9 +370,11 @@ type Args = Record<string, unknown>;
  * A tool step. Each is idempotent through the ledger (every bisect, Fixer run, gate verdict, bomb outcome,
  * fork, push, pull request and merge is keyed and checked first), so it is declared idempotent: Omega's
  * durable tool journal replays a finished call and may safely re-run one that was cut off mid-way.
- * An error becomes the step's summary so one broken repo never stops the night.
+ * An error becomes the step's summary so one broken repo never stops the night; a step that outlives the step
+ * timeout is logged and fails the workflow, so the repo is marked failed instead of blocking the night.
  */
-function crewTool(name: CrewStep, run: (args: Args) => Promise<object> | object) {
+function crewTool(name: CrewStep, deps: CrewDeps, run: (args: Args) => Promise<object> | object) {
+  const limitMs = deps.stepTimeoutMs ?? stepTimeoutMs();
   return tool({
     name,
     description: `The ${ROLE[name]} step of Time Bomb Night`,
@@ -360,12 +382,27 @@ function crewTool(name: CrewStep, run: (args: Args) => Promise<object> | object)
     annotations: { idempotent: true },
     execute: async (args: Args) => {
       try {
-        return await run(args);
+        return await withStepTimeout(Promise.resolve().then(() => run(args)), limitMs);
       } catch (error) {
-        return { summary: `failed: ${message(error)}`, error: message(error) };
+        if (!(error instanceof StepTimeoutError)) return { summary: `failed: ${message(error)}`, error: message(error) };
+        const repo = (args.job as RepoJob).repo;
+        deps.log.write(ROLE[name], `${repo}: ${error.message}; the repo is marked failed`, { repo, step: name, event: 'timeout' });
+        throw error;
       }
     },
   });
+}
+
+class StepTimeoutError extends Error {}
+
+function withStepTimeout<T>(work: Promise<T>, limitMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    const minutes = Math.round((limitMs / 60_000) * 100) / 100;
+    // unref: the watchdog alone never keeps the process alive (a step abandoned at the deadline must not block exit).
+    timer = setTimeout(() => reject(new StepTimeoutError(`step stopped after ${minutes} min (STEP_TIMEOUT_MIN)`)), limitMs).unref();
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
 function crewTools(deps: CrewDeps): ToolRegistry {
@@ -374,11 +411,11 @@ function crewTools(deps: CrewDeps): ToolRegistry {
   const bombs = (args: Args) => (args.bisect as { bombs?: DatedBomb[] }).bombs ?? [];
   const diagnosis = (args: Args) => String(args.diagnosis ?? DIAGNOSER_FALLBACK);
   const registry = new ToolRegistry();
-  registry.register(crewTool('traveller', (a) => travellerStep(job(a), deps)));
-  registry.register(crewTool('bisect', (a) => bisectStep(job(a), travel(a), deps)));
-  registry.register(crewTool('fix', (a) => fixStep(job(a), bombs(a), diagnosis(a), deps)));
-  registry.register(crewTool('gate', (a) => gateStep(job(a), travel(a), bombs(a), diagnosis(a), deps)));
-  registry.register(crewTool('record', (a) => recordStep(job(a), (a.gate as { outcomes?: BombOutcome[] }).outcomes ?? [], deps)));
+  registry.register(crewTool('traveller', deps, (a) => travellerStep(job(a), deps)));
+  registry.register(crewTool('bisect', deps, (a) => bisectStep(job(a), travel(a), deps)));
+  registry.register(crewTool('fix', deps, (a) => fixStep(job(a), bombs(a), diagnosis(a), deps)));
+  registry.register(crewTool('gate', deps, (a) => gateStep(job(a), travel(a), bombs(a), diagnosis(a), deps)));
+  registry.register(crewTool('record', deps, (a) => recordStep(job(a), (a.gate as { outcomes?: BombOutcome[] }).outcomes ?? [], deps)));
   return registry;
 }
 
@@ -462,10 +499,30 @@ function checkpointHandler(job: RepoJob, path: string, deps: CrewDeps, saved?: S
   };
 }
 
-function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?: SavedCheckpoint): AgentWorkflowRunner {
-  const runtime = new OmegaRuntime({ tools: crewTools(deps), providers: crewProviders(deps) });
+const journalPath = (stateDir: string, repo: string) => join(stateDir, `${safeName(repo)}.journal.jsonl`);
+
+/**
+ * Only one crew process runs at a time (the watchman makes sure), so at startup every claim an earlier process left
+ * is stale: its journal file lock is removed, and each "started" tool record (a step cut off by a crash, still
+ * holding the dead process's journalClaimId) is closed as failed, the legal started -> failed transition. Crew
+ * tools are idempotent, so Omega then runs that step again exactly once; succeeded records still replay.
+ */
+export async function releaseStaleClaims(store: FileOmegaDurableTaskJournalStore, path: string): Promise<number> {
+  rmSync(`${path}.lock`, { recursive: true, force: true });
+  const stale = await store.list({ status: 'started' });
+  for (const { taskId, epochId, stepId, idempotencyKey, stepKind, input, metadata } of stale) {
+    const error = 'Stopped mid-step: the process that claimed it is gone.';
+    await store.save({ taskId, epochId, stepId, idempotencyKey, stepKind, input, metadata, status: 'failed', error });
+  }
+  return stale.length;
+}
+
+async function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?: SavedCheckpoint): Promise<AgentWorkflowRunner> {
+  const runtime = new OmegaRuntime({ tools: crewTools(deps), providers: crewProviders(job, deps) });
   // Omega's durable tool journal: a tool call that finished before a crash is replayed from it, not run again.
-  const store = new FileOmegaDurableTaskJournalStore(join(stateDir, `${safeName(job.repo)}.journal.jsonl`));
+  const store = new FileOmegaDurableTaskJournalStore(journalPath(stateDir, job.repo));
+  const released = await releaseStaleClaims(store, journalPath(stateDir, job.repo));
+  if (released) deps.log.write('crew', `${job.repo}: released ${released} stale step claim(s) of the stopped process`, { repo: job.repo, event: 'claims.released', released });
   return new AgentWorkflowRunner({
     runtime,
     journal: { store, runId: `night:${safeName(job.repo)}` },
@@ -482,13 +539,13 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
   const stateDir = deps.stateDir ?? deps.ledger.dir;
   const saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
   const step = saved ? stepNumber(saved) : 1;
-  const runner = crewRunner(job, deps, stateDir, saved);
   deps.ledger.saveJob(job.repo, { status: 'running', step });
   if (saved) {
     const data = { repo: job.repo, event: 'resume', step, of: CREW_STEPS.length };
     deps.log.write('crew', `resuming ${job.repo} from step ${step} of ${CREW_STEPS.length}`, data);
   }
   try {
+    const runner = await crewRunner(job, deps, stateDir, saved);
     const input = { input: job as unknown as Record<string, never> };
     const result = saved
       ? await runner.resume(crewWorkflow(), input, { checkpoint: saved as unknown as AgentWorkflowCheckpoint })

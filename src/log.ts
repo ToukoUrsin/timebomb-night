@@ -21,6 +21,12 @@ export interface RunLog {
   write(role: string, message: string, data?: Record<string, unknown>): LogEvent;
 }
 
+/** "2m 13s" (or "4s") for a log line. */
+export function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+}
+
 /** "HH:MM role message" in UTC, always on one line. */
 export function formatLine(event: LogEvent): string {
   const hhmm = event.ts.slice(11, 16);
