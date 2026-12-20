@@ -18,12 +18,12 @@ const pkg = (scripts: Record<string, string>, devDependencies: Record<string, st
 
 test('Node: the test script picks the runner and its machine reporter', () => {
   assert.deepEqual(nodeTest({ scripts: { test: 'jest --coverage' } }), {
-    test: `npm test --silent -- --json --outputFile=${RESULT_JSON}`,
+    test: `npm test --silent -- --maxWorkers=2 --json --outputFile=${RESULT_JSON}`,
     format: 'jest',
     resultFile: RESULT_JSON,
   });
   assert.deepEqual(nodeTest({ scripts: { test: 'vitest run' } }), {
-    test: `npm test --silent -- --reporter=json --outputFile=${RESULT_JSON}`,
+    test: `npm test --silent -- --maxWorkers=2 --minWorkers=1 --reporter=json --outputFile=${RESULT_JSON}`,
     format: 'vitest',
     resultFile: RESULT_JSON,
   });

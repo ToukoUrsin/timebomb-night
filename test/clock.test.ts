@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DEFAULT_FAKETIME_LIB,
+  DETAIL_LINES,
   TODAY,
   cannotRunReason,
   detectBombs,
-  failureMessages,
+  suiteFailures,
   DATE_OFFSET_SHIM,
   clockCommandLine,
   clockMode,
@@ -308,7 +309,9 @@ test('timeTravel runs today and every date once, and runs again only where new f
   assert.equal(lines[10], 'running the 1 new failure(s) at 2038-01-19 again to confirm them');
 });
 
-test('failureMessages reads the first three failure messages of every reporter format', () => {
+const failureMessages = (format: Parameters<typeof suiteFailures>[0], text: string) => suiteFailures(format, text).failures;
+
+test('suiteFailures reads the first three failure messages of every reporter format', () => {
   const mocha = JSON.stringify({ failures: [1, 2, 3, 4].map((n) => ({ fullTitle: `t${n}`, err: { message: `boom ${n}` } })) });
   assert.deepEqual(failureMessages('mocha', mocha), ['boom 1', 'boom 2', 'boom 3']);
   const jest = JSON.stringify({
@@ -322,7 +325,63 @@ test('failureMessages reads the first three failure messages of every reporter f
   assert.deepEqual(failureMessages('junit', junit), ['assert 1 < 0', 'failed']);
   const tap = "not ok 1 - a\n  ---\n  error: 'inline message'\n  ...\nnot ok 2 - b\n  ---\n  error: |-\n    block message\n    more\n  ...\n";
   assert.deepEqual(failureMessages('tap', tap), ['inline message', 'block message']);
-  assert.deepEqual(failureMessages('mocha', 'not json'), []);
+  assert.deepEqual(suiteFailures('mocha', 'not json'), { failures: [], details: {} });
+});
+
+test('suiteFailures gives each failing test its message and stack, cut to 40 lines', () => {
+  const stack = Array.from({ length: 60 }, (_, i) => `    at frame${i} (cert.js:${i})`).join('\n');
+  const mocha = JSON.stringify({
+    failures: [{ fullTitle: 'cert valid', file: '/w/repo/test/cert.js', err: { message: 'expected 2027', stack: `AssertionError: expected 2027\n${stack}` } }],
+  });
+  const detail = suiteFailures('mocha', mocha, '/w/repo').details['test/cert.js::cert valid'].split('\n');
+  assert.equal(detail.length, DETAIL_LINES);
+  assert.deepEqual(detail.slice(0, 2), ['AssertionError: expected 2027', '    at frame0 (cert.js:0)']);
+  const plain = JSON.stringify({ failures: [{ fullTitle: 't', err: { message: 'boom', stack: 'at x.js:1' } }] });
+  assert.deepEqual(suiteFailures('mocha', plain).details, { t: 'boom\nat x.js:1' });
+
+  const jest = JSON.stringify({
+    testResults: [
+      {
+        name: '/w/repo/src/date.test.ts',
+        message: '',
+        assertionResults: [{ title: 'leap', ancestorTitles: ['date'], status: 'failed', failureMessages: ['\u001b[31mError: expected 29\u001b[39m\n    at date.test.ts:4'] }],
+      },
+      { name: '/w/repo/src/broken.test.ts', status: 'failed', message: 'Cannot find module x', assertionResults: [] },
+    ],
+  });
+  assert.deepEqual(suiteFailures('vitest', jest, '/w/repo').details, {
+    'src/date.test.ts::date leap': 'Error: expected 29\n    at date.test.ts:4',
+    'src/broken.test.ts::(file)': 'Cannot find module x',
+  });
+
+  const junit = '<testcase classname="t" name="a"><failure message="assert 1 &lt; 0">def test_a():\n&gt;   assert 1 &lt; 0</failure></testcase><testcase classname="t" name="b"/>';
+  assert.deepEqual(suiteFailures('junit', junit).details, { 't::a': 'assert 1 < 0\ndef test_a():\n>   assert 1 < 0' });
+
+  const tap = [
+    '# Subtest: certs',
+    '    # Subtest: valid next year',
+    '    not ok 1 - valid next year',
+    '      ---',
+    "      error: 'expected 2027'",
+    '      stack: |-',
+    '        TestContext.<anonymous> (file:///w/cert.test.js:5:10)',
+    '      ...',
+    '    1..1',
+    'not ok 1 - certs',
+    '  ---',
+    "  error: '1 subtest failed'",
+    '  ...',
+  ].join('\n');
+  assert.deepEqual(suiteFailures('tap', tap), {
+    failures: ['expected 2027'],
+    details: { 'certs > valid next year': "error: 'expected 2027'\nstack: |-\n  TestContext.<anonymous> (file:///w/cert.test.js:5:10)" },
+  });
+});
+
+test('detectBombs hands on the failing test\'s own message and stack, not the output tail', () => {
+  const failed = { ...run(D1, { cert: 'fail' }), details: { cert: 'AssertionError: expected 2027\n    at cert.js:3' } };
+  const bombs = detectBombs([run(TODAY, { cert: 'pass' }), run(D1, { cert: 'fail' }), failed]).bombs;
+  assert.deepEqual(bombs, [{ testId: 'cert', dates: [D1], output: 'AssertionError: expected 2027\n    at cert.js:3' }]);
 });
 
 test('cannotRunReason: no test passing today, or no results at all, means the suite does not run here', () => {

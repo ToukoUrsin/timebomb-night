@@ -470,7 +470,7 @@ export function crewWorkflow(): AgentWorkflow {
       toolStep('traveller', 'traveller', { arguments: { job: JOB } }),
       toolStep('bisect', 'bisect', { arguments: { job: JOB, travel: TRAVEL } }),
       agentStep('diagnose', DIAGNOSER, {
-        input: `Time bomb groups to fix tonight in {{input.repo}} (test file, test ids, first failing date, failing output of one test): ${BISECT}\nScout notes: {{nodes.scout.content}}`,
+        input: `Time bomb groups to fix tonight in {{input.repo}} (test file, test ids, first failing date, failure message and stack of one test): ${BISECT}\nScout notes: {{nodes.scout.content}}`,
       }),
       toolStep('fix', 'fix', { arguments: { job: JOB, bisect: BISECT, diagnosis: DIAGNOSIS } }),
       toolStep('gate', 'gate', { arguments: { job: JOB, travel: TRAVEL, bisect: BISECT, diagnosis: DIAGNOSIS } }),

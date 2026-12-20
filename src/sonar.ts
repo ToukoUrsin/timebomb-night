@@ -199,17 +199,39 @@ export interface ScanTarget {
   organization: string;
   /** A pull request analysis; without it, the baseline analysis of the main branch. */
   pullRequest?: { key: string; branch: string; base: string };
+  /** Analyse only these files (the fix's files and the group's test file); every file when absent. */
+  inclusions?: string[];
   baseUrl?: string;
 }
 
-/** The sonar-scanner command line (from @sonar/scan). The token travels in SONAR_TOKEN, never in argv. */
-export function scannerCommand(scan: ScanTarget): { command: string; args: string[] } {
+/** The scanner's Java heap: with a suite or Tirion done, it still has to fit in 1 GB beside the crew. */
+export const SCANNER_JAVA_OPTS = '-Xmx384m';
+/** Lines of the scanner's output kept in the error when it fails. */
+const SCANNER_TAIL_LINES = 30;
+
+/**
+ * The sonar-scanner command line (from @sonar/scan) and the variables it adds to ours. The token travels in
+ * SONAR_TOKEN, never in argv.
+ */
+export function scannerCommand(scan: ScanTarget): { command: string; args: string[]; env: Record<string, string> } {
   const pr = scan.pullRequest;
+  const host = scan.baseUrl ?? SONAR_BASE_URL;
   const properties = {
     'sonar.projectKey': scan.projectKey,
     'sonar.organization': scan.organization,
-    'sonar.host.url': scan.baseUrl ?? SONAR_BASE_URL,
+    'sonar.host.url': host,
     ...(pr ? { 'sonar.pullrequest.key': pr.key, 'sonar.pullrequest.branch': pr.branch, 'sonar.pullrequest.base': pr.base } : {}),
+    ...(scan.inclusions?.length ? { 'sonar.inclusions': scan.inclusions.join(',') } : {}),
   };
-  return { command: 'sonar-scanner', args: Object.entries(properties).map(([name, value]) => `-D${name}=${value}`) };
+  return {
+    command: 'sonar-scanner',
+    args: Object.entries(properties).map(([name, value]) => `-D${name}=${value}`),
+    env: { SONAR_SCANNER_JAVA_OPTS: SCANNER_JAVA_OPTS, SONAR_HOST_URL: host },
+  };
+}
+
+/** Why a scanner run failed: its exit code and the last lines it printed (stdout and stderr), on one line. */
+export function scannerFailure(exitCode: number, output: string): string {
+  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-SCANNER_TAIL_LINES);
+  return `sonar-scanner failed (exit ${exitCode}): ${lines.join(' | ') || 'no output'}`;
 }

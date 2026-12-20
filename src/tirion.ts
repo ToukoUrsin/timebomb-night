@@ -61,7 +61,7 @@ export function fixerTask(input: FixerTaskInput): string {
     `Test file(s): ${input.files.join(', ') || 'not known (the test ids name none)'}`,
     `Diagnosis: ${input.diagnosis?.trim() || NO_DIAGNOSIS}`,
     `Reproduce it with:\n${input.failingCommand}`,
-    ...(input.failureOutput ? [`Failing output of one of these tests (tail):\n${input.failureOutput}`] : []),
+    ...(input.failureOutput ? [`Failure message and stack of one of these tests:\n${input.failureOutput}`] : []),
     input.sonarProjectKey
       ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server).`
       : 'SonarQube is not available for this repository: skip that check.',

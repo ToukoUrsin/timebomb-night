@@ -63,6 +63,24 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
+export type Lane = <T>(work: () => Promise<T>) => Promise<T>;
+
+/** A lane that starts each piece of work only after the one before it ended (failed or not). */
+export function oneAtATime(): Lane {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(work: () => Promise<T>) => {
+    const next = last.then(work);
+    last = next.catch(() => undefined);
+    return next;
+  };
+}
+
+/**
+ * The process-wide lane for heavy work (installs, suites, the scanner, Tirion): on a machine with 1 GB of memory two
+ * at once run out of it. A step abandoned at its timeout keeps its place until its process ends.
+ */
+export const heavyLane = oneAtATime();
+
 /** The real runner: spawns the command in its own process group and collects its output. */
 export const runProcess: ProcessRunner = (request) =>
   new Promise((resolve) => {

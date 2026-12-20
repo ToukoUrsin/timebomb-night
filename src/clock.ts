@@ -24,6 +24,9 @@ const OUTPUT_TAIL = 4000;
 /** Failure messages kept per run, and lines kept of each in a log line or a reason. */
 const FAILURE_MESSAGES = 3;
 const ERROR_LINES = 3;
+/** Lines kept of one failing test's message and stack (for the Diagnoser and the Fixer), and tests kept per run. */
+export const DETAIL_LINES = 40;
+const MAX_DETAILS = 50;
 
 // ---------- parsers ----------
 
@@ -50,7 +53,7 @@ function parseJsonLoose(text: string): unknown {
 interface MochaTest {
   fullTitle: string;
   file?: string;
-  err?: { message?: string };
+  err?: { message?: string; stack?: string };
 }
 
 interface MochaReport {
@@ -59,11 +62,13 @@ interface MochaReport {
   pending?: MochaTest[];
 }
 
+const mochaId = (t: MochaTest, root?: string) => testKey(t.file && relFile(t.file, root), t.fullTitle);
+
 export function parseMochaJson(text: string, root?: string): TestResults {
   const report = parseJsonLoose(text) as MochaReport;
   const results: TestResults = {};
   const add = (tests: MochaTest[] | undefined, outcome: Outcome) => {
-    for (const t of tests ?? []) results[testKey(t.file && relFile(t.file, root), t.fullTitle)] = outcome;
+    for (const t of tests ?? []) results[mochaId(t, root)] = outcome;
   };
   add(report.pending, 'skip');
   add(report.passes, 'pass');
@@ -87,6 +92,7 @@ interface JestFile {
 }
 
 const JEST_STATUS: Record<string, Outcome> = { passed: 'pass', failed: 'fail' };
+const jestTitle = (t: JestAssertion) => t.fullName ?? [...(t.ancestorTitles ?? []), t.title].join(' ');
 
 /** Jest and vitest share the JSON report shape. A file that failed to load counts as one failing test. */
 export function parseJestJson(text: string, root?: string): TestResults {
@@ -96,10 +102,7 @@ export function parseJestJson(text: string, root?: string): TestResults {
     const name = relFile(file.name, root);
     const tests = file.assertionResults ?? [];
     if (tests.length === 0 && file.status === 'failed') results[testKey(name, '(file)')] = 'fail';
-    for (const t of tests) {
-      const title = t.fullName ?? [...(t.ancestorTitles ?? []), t.title].join(' ');
-      results[testKey(name, title)] = JEST_STATUS[t.status] ?? 'skip';
-    }
+    for (const t of tests) results[testKey(name, jestTitle(t))] = JEST_STATUS[t.status] ?? 'skip';
   }
   return results;
 }
@@ -113,32 +116,75 @@ interface TapFrame {
 const TAP_SUBTEST = /^(\s*)# Subtest: (.*)$/;
 const TAP_RESULT = /^(\s*)(not ok|ok) \d+(?: - ([^#]*))?(?:#\s*(\w+))?/;
 
-function recordTap(results: TestResults, stack: TapFrame[], match: RegExpExecArray): void {
+/** Records one result line; returns the test id when a leaf test failed (its YAML diagnostics may follow). */
+function recordTap(results: TestResults, stack: TapFrame[], match: RegExpExecArray): string | undefined {
   const indent = match[1].length;
   while (stack.length > 0 && stack[stack.length - 1].indent > indent) stack.pop();
   const own = stack[stack.length - 1]?.indent === indent ? stack.pop() : undefined;
   if (stack.length > 0) stack[stack.length - 1].parent = true;
-  if (own?.parent) return; // a suite: its leaf tests carry the results
+  if (own?.parent) return undefined; // a suite: its leaf tests carry the results
   const name = own?.name ?? match[3]?.trim() ?? '';
   const directive = match[4]?.toLowerCase();
   const skipped = directive === 'skip' || directive === 'todo';
-  results[[...stack.map((f) => f.name), name].join(' > ')] = skipped ? 'skip' : match[2] === 'ok' ? 'pass' : 'fail';
+  const id = [...stack.map((f) => f.name), name].join(' > ');
+  results[id] = skipped ? 'skip' : match[2] === 'ok' ? 'pass' : 'fail';
+  return results[id] === 'fail' ? id : undefined;
+}
+
+/** One failing test: its id, its short message (for log lines) and its message with the stack. */
+interface Failure {
+  id: string;
+  message: string;
+  detail: string;
+}
+
+interface TapState {
+  results: TestResults;
+  failures: Failure[];
+  stack: TapFrame[];
+  /** The failing leaf test of the line before, whose YAML block may start now. */
+  failed?: string;
+  block?: { id: string; lines: string[] };
+}
+
+/** node --test YAML: `error: 'text'` inline, or `error: |-` with the text on the next lines (the first one is kept). */
+const TAP_ERROR = /^[ \t]*error: (?:[|>]-?\n\s*)?['"]?(.*?)['"]?[ \t]*$/m;
+
+function tapFailure(id: string, lines: string[]): Failure {
+  const indent = /^\s*/.exec(lines[0] ?? '')?.[0].length ?? 0;
+  const detail = lines.map((line) => line.slice(indent)).join('\n');
+  return { id, message: TAP_ERROR.exec(detail)?.[1] ?? '', detail };
+}
+
+function yamlLine(state: TapState, block: { id: string; lines: string[] }, line: string): void {
+  if (line.trim() !== '...') return void block.lines.push(line);
+  state.failures.push(tapFailure(block.id, block.lines));
+  state.block = undefined;
+}
+
+function tapLine(state: TapState, line: string): void {
+  if (state.block) return yamlLine(state, state.block, line);
+  const failed = state.failed;
+  state.failed = undefined;
+  if (failed && line.trim() === '---') {
+    state.block = { id: failed, lines: [] };
+    return;
+  }
+  const subtest = TAP_SUBTEST.exec(line);
+  if (subtest) return void state.stack.push({ indent: subtest[1].length, name: subtest[2].trim(), parent: false });
+  const result = TAP_RESULT.exec(line);
+  if (result) state.failed = recordTap(state.results, state.stack, result);
+}
+
+function readTap(text: string): TapState {
+  const state: TapState = { results: {}, failures: [], stack: [] };
+  for (const line of text.split(/\r?\n/)) tapLine(state, line);
+  return state;
 }
 
 /** node --test TAP: leaf tests only, named by their suite path ("suite > test"). */
 export function parseTap(text: string): TestResults {
-  const results: TestResults = {};
-  const stack: TapFrame[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const subtest = TAP_SUBTEST.exec(line);
-    if (subtest) {
-      stack.push({ indent: subtest[1].length, name: subtest[2].trim(), parent: false });
-      continue;
-    }
-    const result = TAP_RESULT.exec(line);
-    if (result) recordTap(results, stack, result);
-  }
-  return results;
+  return readTap(text).results;
 }
 
 const TESTCASE = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
@@ -180,37 +226,67 @@ const PARSERS: Record<ReportFormat, (text: string, root?: string) => TestResults
 
 // ---------- failure messages ----------
 
-function mochaFailures(text: string): string[] {
-  return ((parseJsonLoose(text) as MochaReport).failures ?? []).map((t) => t.err?.message ?? t.fullTitle);
-}
-
-function jestFailures(text: string): string[] {
-  const files = (parseJsonLoose(text) as { testResults?: JestFile[] }).testResults ?? [];
-  return files.flatMap((file) => {
-    const failed = (file.assertionResults ?? []).filter((t) => t.status === 'failed').flatMap((t) => t.failureMessages ?? []);
-    return failed.length || !file.message ? failed : [file.message];
+function mochaFailures(text: string, root?: string): Failure[] {
+  return ((parseJsonLoose(text) as MochaReport).failures ?? []).map((t) => {
+    const message = t.err?.message ?? t.fullTitle;
+    const stack = t.err?.stack ?? '';
+    return { id: mochaId(t, root), message, detail: stack.includes(message) ? stack : [message, stack].filter(Boolean).join('\n') };
   });
 }
 
-/** node --test YAML: `error: 'text'` inline, or `error: |-` with the text on the next lines (the first one is kept). */
-const TAP_ERROR = /^[ \t]*error: (?:[|>]-?\n\s*)?['"]?(.*?)['"]?[ \t]*$/gm;
-const JUNIT_FAILURE = /<(?:failure|error)\b([^>]*)>/g;
+function jestFailures(text: string, root?: string): Failure[] {
+  const files = (parseJsonLoose(text) as { testResults?: JestFile[] }).testResults ?? [];
+  return files.flatMap((file) => {
+    const name = relFile(file.name, root);
+    const failed = (file.assertionResults ?? []).filter((t) => t.status === 'failed').map((t) => {
+      const message = (t.failureMessages ?? []).join('\n');
+      return { id: testKey(name, jestTitle(t)), message, detail: message };
+    });
+    return failed.length || !file.message ? failed : [{ id: testKey(name, '(file)'), message: file.message, detail: file.message }];
+  });
+}
 
-const FAILURE_PARSERS: Record<ReportFormat, (text: string) => string[]> = {
+const JUNIT_FAILURE = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/;
+
+function junitFailures(text: string): Failure[] {
+  return [...text.matchAll(TESTCASE)].flatMap((match) => {
+    const failure = JUNIT_FAILURE.exec(match[2] ?? '');
+    if (!failure) return [];
+    const attrs = xmlAttrs(match[1]);
+    const message = xmlAttrs(failure[2]).message ?? 'failed';
+    const body = decodeXml(failure[3] ?? '').trim();
+    return [{ id: testKey(attrs.classname, attrs.name ?? ''), message, detail: [message, body].filter(Boolean).join('\n') }];
+  });
+}
+
+const FAILURE_PARSERS: Record<ReportFormat, (text: string, root?: string) => Failure[]> = {
   mocha: mochaFailures,
   jest: jestFailures,
   vitest: jestFailures,
-  tap: (text) => [...text.matchAll(TAP_ERROR)].map((m) => m[1]),
-  junit: (text) => [...text.matchAll(JUNIT_FAILURE)].map((m) => xmlAttrs(m[1]).message ?? 'failed'),
+  tap: (text) => readTap(text).failures,
+  junit: junitFailures,
 };
 
-/** The first failure messages of one reporter output (none when it cannot be read). */
-export function failureMessages(format: ReportFormat, text: string): string[] {
+/** Message and stack of each failing test (by test id), cut to DETAIL_LINES lines each. */
+export type FailureDetails = Record<string, string>;
+
+const ANSI_COLOR = new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, 'g');
+const clip = (text: string) => text.replace(ANSI_COLOR, '').split(/\r?\n/).slice(0, DETAIL_LINES).join('\n').trim();
+
+/**
+ * What a reporter output says about its failing tests (nothing when it cannot be read): the first failure messages,
+ * for log lines, and the message and stack of each failing test (the first MAX_DETAILS), for the Diagnoser and the Fixer.
+ */
+export function suiteFailures(format: ReportFormat, text: string, root?: string): { failures: string[]; details: FailureDetails } {
+  let found: Failure[];
   try {
-    return FAILURE_PARSERS[format](text).filter(Boolean).slice(0, FAILURE_MESSAGES);
+    found = FAILURE_PARSERS[format](text, root);
   } catch {
-    return [];
+    found = [];
   }
+  const failures = found.map((f) => f.message).filter(Boolean).slice(0, FAILURE_MESSAGES);
+  const details = Object.fromEntries(found.filter((f) => f.detail).slice(0, MAX_DETAILS).map((f) => [f.id, clip(f.detail)]));
+  return { failures, details };
 }
 
 /** The first non-empty lines of a message, on one line. */
@@ -268,6 +344,8 @@ export interface SuiteRun {
   results?: TestResults;
   /** The first failure messages the reporter gave. */
   failures?: string[];
+  /** Message and stack of the failing tests, by test id. */
+  details?: FailureDetails;
   error?: string;
   /** How the clock was moved (CLOCK_NAMES); absent for runs at the real clock. */
   clock?: string;
@@ -352,7 +430,7 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
   };
   try {
     const text = resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout;
-    return { ...run, results: parseResults(spec.format, text, root), failures: failureMessages(spec.format, text) };
+    return { ...run, results: parseResults(spec.format, text, root), ...suiteFailures(spec.format, text, root) };
   } catch (error) {
     return { ...run, error: proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message };
   }
@@ -364,7 +442,7 @@ export interface Bomb {
   testId: string;
   /** Future dates (ISO) where the test failed in every run. */
   dates: string[];
-  /** Output tail of the first failing run. */
+  /** The test's failure message and stack (DETAIL_LINES lines), else the output tail of its first failing run. */
   output: string;
 }
 
@@ -426,7 +504,7 @@ function bombFor(testId: string, future: Map<string, SuiteRun[]>, flaky: Set<str
     const fails = group.filter((run) => outcomeIn(run, testId) === 'fail');
     if (fails.length === group.length) {
       dates.push(date);
-      output ||= fails[0].output;
+      output ||= fails.map((run) => run.details?.[testId]).find(Boolean) ?? fails[0].output;
     } else if (fails.length > 0) flaky.add(testId);
   }
   return dates.length > 0 && !flaky.has(testId) ? { testId, dates, output } : undefined;

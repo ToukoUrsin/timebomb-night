@@ -12,9 +12,9 @@ import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
-import { checkPolicy } from './policy.ts';
-import { runProcess, type Account, type ProcessRunner } from './process.ts';
-import { DATE_RISK_RULES, SonarClient, scannerCommand, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
+import { checkPolicy, parseDiff } from './policy.ts';
+import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
+import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
 import { shortHash, unitsOnce, type Unit } from './units.ts';
 
@@ -45,12 +45,20 @@ export interface RealToolsOptions {
   runner?: Account;
   /** Tirion starts as this account (NIGHT_ACCOUNT). */
   night?: Account;
+  /** Where installs, suites, the scanner and Tirion wait for each other (the process-wide heavyLane by default). */
+  heavy?: Lane;
 }
 
 /** The Scout's code part: open SonarQube date/time issues of a project, one line each. */
 export async function dateRiskSignals(sonar: SonarClient, projectKey: string): Promise<string[]> {
   const issues = await sonar.searchIssues(projectKey, { rules: DATE_RISK_RULES });
   return issues.map((i) => `${i.rule} ${i.component}${i.line ? `:${i.line}` : ''} ${i.message}`);
+}
+
+/** What the SonarQube analyses look at: the files the fix changed (the diff's) and the group's test file. */
+export function scanFiles(diff: string, testFile: string): string[] {
+  const changed = parseDiff(diff).flatMap((file) => file.newPath ?? file.oldPath ?? []);
+  return [...new Set([...changed, ...(testFile ? [testFile] : [])])].sort((a, b) => a.localeCompare(b));
 }
 
 /** Which gate rule a set of problems breaks first: a (suite), b (policy) or c (quality gate). */
@@ -67,8 +75,9 @@ function cannotRun(reason: string): TravelReport {
 
 export function realTools(options: RealToolsOptions): CrewTools {
   const run = options.run ?? runProcess;
-  /** Other people's code: installs and suites. */
-  const runOthers: ProcessRunner = (request) => run(options.runner ? { ...request, runAs: options.runner } : request);
+  const heavy = options.heavy ?? heavyLane;
+  /** Other people's code: installs and suites, one at a time with the scanner and Tirion. */
+  const runOthers: ProcessRunner = (request) => heavy(() => run(options.runner ? { ...request, runAs: options.runner } : request));
   const env = options.env ?? process.env;
   const clock: ClockOptions = { run: runOthers, env };
   const once = unitsOnce(options.ledger, options.log, options.now);
@@ -200,30 +209,36 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return { github: options.github, sonar: options.sonar };
   }
 
-  /** One sonar-scanner run in `cwd` (with SONAR_TOKEN), then the wait for its background task. */
+  /** One sonar-scanner run in `cwd` (with SONAR_TOKEN, never beside a suite), then the wait for its background task. */
   async function analyse(cwd: string, target: ScanTarget): Promise<CeTask> {
     const submittedAfter = new Date();
     const scan = scannerCommand(target);
-    await sh(scan.command, scan.args, cwd, true);
+    const result = await heavy(() => run({ command: scan.command, args: scan.args, env: scan.env, cwd, keepSecrets: true }));
+    if (result.exitCode !== 0) throw new Error(scannerFailure(result.exitCode, `${result.stdout}\n${result.stderr}`));
     return publishing().sonar.waitForAnalysis(target.projectKey, { pullRequest: target.pullRequest?.key, submittedAfter });
   }
 
   const describeTask = (task: CeTask) => `analysis ${task.status}`;
 
-  /**
-   * Our fork and its public SonarQube Cloud project, created when missing (both keyed in the ledger), with one
-   * baseline analysis of the default branch per repo (a durable unit), so pull requests have something to compare to.
-   */
+  /** Our fork and its public SonarQube Cloud project, created when missing (both keyed in the ledger). */
   async function sonarFork(job: RepoJob): Promise<{ fork: string; projectKey: string }> {
     const { github, sonar } = publishing();
     const fork = await github.ensureFork(job.repo);
     const projectKey = sonarProjectKey(sonar.organization, fork);
     const created = `sonar-project:${projectKey}`;
     if (!options.ledger.has(created)) options.ledger.mark(created, await sonar.createProject(sonar.organization, projectKey, fork));
-    const dir = repoDir(job);
-    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-baseline', commit: await commitOf(dir), at: projectKey, label: 'the SonarQube baseline analysis' };
-    await once(unit, () => analyse(dir, { projectKey, organization: sonar.organization }), { describe: describeTask });
     return { fork, projectKey };
+  }
+
+  /**
+   * The baseline analysis of the default branch over the same files as the pull request's (a durable unit per commit
+   * and file set), so the comparison is fair and small; the gate still judges the pull request's new code.
+   */
+  async function sonarBaseline(job: RepoJob, projectKey: string, inclusions: string[]): Promise<void> {
+    const dir = repoDir(job);
+    const at = `${projectKey}@${shortHash(inclusions.join('\n'))}`;
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-baseline', commit: await commitOf(dir), at, label: 'the SonarQube baseline analysis' };
+    await once(unit, () => analyse(dir, { projectKey, organization: publishing().sonar.organization, inclusions }), { describe: describeTask });
   }
 
   /** The fork's project for Tirion's task; the fix goes on without SonarQube when it cannot be set up. */
@@ -237,9 +252,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate. */
-  async function publish(job: RepoJob, cwd: string, group: DatedGroup) {
+  async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string) {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
+    const inclusions = scanFiles(diff, group.file);
+    await sonarBaseline(job, projectKey, inclusions);
     const branch = fixBranch(job.repo, group.id);
     const name = groupLabel(group);
     if ((await sh('git', ['status', '--porcelain'], cwd)).trim()) {
@@ -253,7 +270,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const pullRequest = { key: String(pr.number), branch, base };
     const label = `the SonarQube analysis of pull request #${pr.number}`;
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${projectKey}#${pr.number}`, label };
-    await once(unit, () => analyse(cwd, { projectKey, organization: sonar.organization, pullRequest }), { describe: describeTask });
+    await once(unit, () => analyse(cwd, { projectKey, organization: sonar.organization, pullRequest, inclusions }), { describe: describeTask });
     const gate = await sonar.qualityGateStatus(projectKey, { pullRequest: pullRequest.key });
     return { fork, pr, qualityGate: gate.status, sonarProject: sonar.projectUrl(projectKey) };
   }
@@ -303,7 +320,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
         sonarProjectKey: await fixerProjectKey(job),
         handBack,
       });
-      const result = await runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night });
+      const result = await heavy(() => runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night }));
       return `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`;
     },
 
@@ -314,7 +331,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const policyIssues = policyProblems(checkPolicy(diff));
       const suiteIssues = policyIssues.length ? [] : await suiteChecks(job, dir, group, before, shortHash(diff));
       const problems = [...suiteIssues, ...policyIssues];
-      const published = problems.length ? undefined : await publish(job, dir, group);
+      const published = problems.length ? undefined : await publish(job, dir, group, diff);
       const decision = decide({ problems, qualityGate: published?.qualityGate ?? null, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const rule = decision.action === 'merge' ? undefined : refusalRule(suiteIssues, policyIssues);
