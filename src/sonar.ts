@@ -222,6 +222,10 @@ export function scannerCommand(scan: ScanTarget): { command: string; args: strin
     'sonar.host.url': host,
     ...(pr ? { 'sonar.pullrequest.key': pr.key, 'sonar.pullrequest.branch': pr.branch, 'sonar.pullrequest.base': pr.base } : {}),
     ...(scan.inclusions?.length ? { 'sonar.inclusions': scan.inclusions.join(',') } : {}),
+    // The JS/TS analyser's Node bridge must fit beside the crew on a 1 GB machine.
+    'sonar.javascript.node.maxspace': '512',
+    'sonar.nodejs.executable': process.execPath,
+    'sonar.scm.disabled': 'true',
   };
   return {
     command: 'sonar-scanner',

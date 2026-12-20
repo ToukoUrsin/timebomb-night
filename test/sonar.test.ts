@@ -112,6 +112,9 @@ test('scannerCommand builds a pull request analysis without the token', () => {
     '-Dsonar.pullrequest.key=12',
     '-Dsonar.pullrequest.branch=timebomb/o_x/cert',
     '-Dsonar.pullrequest.base=main',
+    '-Dsonar.javascript.node.maxspace=512',
+    `-Dsonar.nodejs.executable=${process.execPath}`,
+    '-Dsonar.scm.disabled=true',
   ]);
 });
 
