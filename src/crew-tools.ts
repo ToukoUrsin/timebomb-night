@@ -4,9 +4,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, faketimeCommandLine, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, clockCommandLine, clockMode, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import type { CrewTools, DatedGroup, GateVerdict, RepoJob, TravelReport } from './crew.ts';
-import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
+import { detectSuite, isNodeSuite, type Detection, type SuitePlan } from './detect.ts';
 import { decide, gateDates, groupProblems, policyProblems, suiteProblems } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
@@ -99,7 +99,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** The whole suite, or only `files` (appended to the test command, as the confirmation run does). */
   const suite = (job: RepoJob, cwd: string, files?: string[]): SuiteSpec => {
     const { test, format, resultFile } = plan(job);
-    const spec = { command: test, cwd, format, resultFile };
+    const spec = { command: test, cwd, format, resultFile, clock: clockMode(isNodeSuite({ format }), env) };
     return files ? narrowSuite(spec, files) : spec;
   };
 
@@ -150,7 +150,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** The suite's results at one date (only the unit's files when it has some), run once per unit (a probe or a gate run). */
   function resultsOnce(job: RepoJob, unit: Unit, cwd: string, describe: (results: TestResults | null) => string): Promise<TestResults | null> {
     const at = unit.at === TODAY ? undefined : new Date(unit.at);
-    return once(unit, async () => (await runSuite(suite(job, cwd, unit.files), at, clock)).results ?? null, { describe });
+    const work = async () => {
+      const run = await runSuite(suite(job, cwd, unit.files), at, clock);
+      if (run.clock) say(unit.role, job)(`${unit.label}: clock: ${run.clock}`, { event: 'suite.clock', at: run.at, clock: run.clock });
+      return run.results ?? null;
+    };
+    return once(unit, work, { describe });
   }
 
   /** The gate's full-suite runs on the fix (keyed by the hash of its diff) at these dates; a run without results is left out. */
@@ -286,12 +291,13 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const dir = worktree(job, group);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, group.id), run);
       await install(job, dir, 'fixer');
+      const failing = suite(job, dir, filesOf(group));
       const task = fixerTask({
         repo: job.repo,
         testIds: group.testIds,
         files: filesOf(group) ?? [],
         firstFailingDate: group.firstFailingDate,
-        failingCommand: faketimeCommandLine(suite(job, dir, filesOf(group)).command, new Date(group.firstFailingDate), env),
+        failingCommand: clockCommandLine(failing.command, new Date(group.firstFailingDate), failing.clock ?? 'faketime', env),
         diagnosis,
         failureOutput: group.output,
         sonarProjectKey: await fixerProjectKey(job),

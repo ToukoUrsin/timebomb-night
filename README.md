@@ -82,7 +82,9 @@ Docker and Fly: the image (`Dockerfile`) starts `scripts/start.sh`, which serves
 ## Limits
 
 - One machine with one shared CPU, so a night covers a handful of repos.
-- The clock is moved with libfaketime. Code that reads the time another way (a static binary, a network time source) can hide a bomb from us.
+- In Node suites the crew moves JavaScript's Date, not the whole process: a preloaded module (`src/clock-shim/date-offset.mjs`, via `NODE_OPTIONS=--import` and `TIMEBOMB_OFFSET_MS`) shifts `Date.now()` and `new Date()`, while timers, `performance.now()` and `process.hrtime` keep real time. Code that reads the time another way (native code, child processes that are not Node) is moved only under libfaketime. It is much faster: libfaketime slowed one vitest suite from 33 s to 4-8 minutes per date.
+- Python and other suites, and Node suites with `CLOCK_MODE=faketime`, are moved with libfaketime. Code that reads the time another way still (a static binary, a network time source) can hide a bomb from us.
+- The log says which way each run moved the clock ("clock: node date offset" or "clock: libfaketime").
 - Fixes are capped per repo per night (`MAX_FIXES_PER_REPO`, nearest bombs first); the rest are reported as found, not fixed.
 
 ## Built with

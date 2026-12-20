@@ -350,6 +350,15 @@ function brokeSection(data: ReportData): string[] {
   ];
 }
 
+/** What the dates in this report mean: how far the clock really moved. */
+const CLOCK_SECTION = [
+  '## How the clock was moved',
+  '',
+  "- In Node suites the crew moves JavaScript's Date (Date.now() and new Date()); timers and performance.now() keep real time.",
+  '- Code that reads the time another way (native code, child processes that are not Node) is moved only under libfaketime, which Python and other suites use (and Node suites too with CLOCK_MODE=faketime).',
+  '',
+];
+
 const foundRow = (b: FoundBomb) => [b.repo, b.group, b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
 
 export function renderMarkdown(data: ReportData, opening: string): string {
@@ -371,6 +380,7 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
       data.undecided.map(foundRow), 'Every group worked on got a decision.'),
     ...brokeSection(data),
+    ...CLOCK_SECTION,
     '## Cost',
     '',
     `- Omega agents: ${count(cost.modelCalls, 'model call')}, ${cost.inputTokens} input and ${cost.outputTokens} output tokens, $${cost.costUsd.toFixed(4)}`,

@@ -48,6 +48,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   assert.ok(md.includes('| acme/pki.js | test/b.js@2027-01-01 | b policy date-bump | policy date-bump at test/a.js:4 | none | none |'));
   assert.match(md, /## Found, not fixed tonight[\s\S]*\| acme\/pki\.js \| test\/c\.js@2038-01-19 \| 1 \| 2038-01-18 \| 4046 \|/);
   assert.match(md, /Flaky tests dropped: t3 \(acme\/pki\.js\)/);
+  assert.match(md, /## How the clock was moved\n\n- In Node suites the crew moves JavaScript's Date[\s\S]*moved only under libfaketime/);
   assert.deepEqual(JSON.parse(readFileSync(written.jsonPath, 'utf8')), { ...data, opening: written.opening });
 });
 

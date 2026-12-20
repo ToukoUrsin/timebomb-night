@@ -9,7 +9,10 @@ import {
   cannotRunReason,
   detectBombs,
   failureMessages,
-  faketimeCommandLine,
+  DATE_OFFSET_SHIM,
+  clockCommandLine,
+  clockMode,
+  dateOffsetEnv,
   faketimeEnv,
   parseJestJson,
   parseJunitXml,
@@ -135,12 +138,30 @@ test('faketimeEnv uses an absolute FAKETIME in the suite time zone', () => {
   assert.equal(wallClock(new Date('2038-01-19T03:14:10Z'), 'UTC'), '2038-01-19 03:14:10');
 });
 
-test('faketimeCommandLine prefixes the command with the faketime variables', () => {
-  const line = faketimeCommandLine('npm test', new Date('2028-02-29T12:00:00Z'), {});
+test('clockCommandLine prefixes the command with the faketime or the date offset variables', () => {
+  const line = clockCommandLine('npm test', new Date('2028-02-29T12:00:00Z'), 'faketime', {});
   assert.equal(
     line,
     `LD_PRELOAD="${DEFAULT_FAKETIME_LIB}" FAKETIME="@2028-02-29 12:00:00" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test`,
   );
+  const node = clockCommandLine('npm test', new Date('2028-02-29T12:00:00Z'), 'node', {});
+  assert.match(node, /^NODE_OPTIONS="--import \\".+date-offset\.mjs\\"" TIMEBOMB_OFFSET_MS="\d+" TZ="UTC" npm test$/);
+});
+
+test('clockMode: Node suites move their Date unless CLOCK_MODE=faketime; other suites use libfaketime', () => {
+  assert.equal(clockMode(true, {}), 'node');
+  assert.equal(clockMode(true, { CLOCK_MODE: 'faketime' }), 'faketime');
+  assert.equal(clockMode(false, {}), 'faketime');
+});
+
+test('dateOffsetEnv preloads the shim and counts the offset from the moment the run starts', () => {
+  const now = Date.UTC(2026, 11, 20);
+  assert.deepEqual(dateOffsetEnv(new Date('2027-01-01T00:00:05Z'), { TZ: 'Europe/Berlin' }, now), {
+    NODE_OPTIONS: `--import "${DATE_OFFSET_SHIM}"`,
+    TIMEBOMB_OFFSET_MS: String(12 * 86_400_000 + 5000),
+    TZ: 'Europe/Berlin',
+  });
+  assert.ok(DATE_OFFSET_SHIM.endsWith('/src/clock-shim/date-offset.mjs'));
 });
 
 test('suiteTimeoutMs reads SUITE_TIMEOUT_S with a 600 s default', () => {
@@ -175,6 +196,13 @@ test('runSuite fakes the clock only when a date is given and passes the timeout'
   assert.equal(calls[1].env?.FAKETIME, '@2027-01-01 00:00:05');
   assert.equal(calls[1].shell, true);
   assert.equal(calls[1].timeoutMs, 5000);
+  assert.equal(future.clock, 'libfaketime');
+
+  const node = await runSuite({ ...spec, clock: 'node' }, new Date('2027-01-01T00:00:05Z'), { run, env });
+  assert.equal(calls[2].env?.FAKETIME, undefined);
+  assert.equal(calls[2].env?.LD_PRELOAD, undefined);
+  assert.match(calls[2].env?.NODE_OPTIONS ?? '', /^--import ".+date-offset\.mjs"$/);
+  assert.equal(node.clock, 'node date offset');
 });
 
 test('runSuite reads a result file and records unparseable or timed-out runs as errors', async () => {
@@ -276,7 +304,7 @@ test('timeTravel runs today and every date once, and runs again only where new f
   assert.equal(lines[0], 'running the suite today (1/5)');
   assert.match(lines[1], /^the suite today \(1\/5\) finished in \d+s: 1 passed, 0 failed$/);
   assert.equal(lines[2], 'running the suite at 2027-01-01 (2/5)');
-  assert.match(lines[9], /^the suite at 2038-01-19 \(5\/5\) finished in \d+s: 0 passed, 1 failed, 1 new failures vs today$/);
+  assert.match(lines[9], /^the suite at 2038-01-19 \(5\/5\) finished in \d+s: 0 passed, 1 failed, 1 new failures vs today \(clock: libfaketime\)$/);
   assert.equal(lines[10], 'running the 1 new failure(s) at 2038-01-19 again to confirm them');
 });
 

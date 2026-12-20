@@ -35,7 +35,7 @@ function dated(bombs: Bomb[], before: Record<string, TestResults>, firstFailingD
 function fakeRunner(seen: ProcessRequest[]): ProcessRunner {
   return async (request) => {
     seen.push(request);
-    const faked = Boolean(request.env?.FAKETIME);
+    const faked = Boolean(request.env?.FAKETIME ?? request.env?.TIMEBOMB_OFFSET_MS);
     const stdout = request.shell ? (faked ? TAP_FUTURE : TAP_TODAY) : request.args?.[0] === 'diff' ? DATE_BUMP : '';
     return { exitCode: request.shell && faked ? 1 : 0, stdout, stderr: '', timedOut: false };
   };
@@ -103,9 +103,9 @@ test('the traveller clones, installs with the real clock and finds the bomb in 2
     'traveller acme/pki.js: running the suite today (1/2)',
     'traveller acme/pki.js: the suite today (1/2) finished in Ns: 2 passed, 0 failed',
     'traveller acme/pki.js: running the suite at 2027-01-01 (2/2)',
-    'traveller acme/pki.js: the suite at 2027-01-01 (2/2) finished in Ns: 1 passed, 1 failed, 1 new failures vs today',
+    'traveller acme/pki.js: the suite at 2027-01-01 (2/2) finished in Ns: 1 passed, 1 failed, 1 new failures vs today (clock: node date offset)',
     'traveller acme/pki.js: running the 1 new failure(s) at 2027-01-01 again to confirm them',
-    'traveller acme/pki.js: the 1 new failure(s) at 2027-01-01 again to confirm them finished in Ns: 1 passed, 1 failed, 1 new failures vs today',
+    'traveller acme/pki.js: the 1 new failure(s) at 2027-01-01 again to confirm them finished in Ns: 1 passed, 1 failed, 1 new failures vs today (clock: node date offset)',
   ]);
 });
 
@@ -165,13 +165,15 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
 
 test('the bisect probes only the group\'s test file, day by day, in a few faked suite runs', async () => {
   const seen: ProcessRequest[] = [];
-  const { job, tools: t } = tools(seen);
+  const { job, log, tools: t } = tools(seen);
   const bombs = [{ testId: 'test/cert.test.js::cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }];
   const first = await t.bisect(job, groupBombs(bombs, {})[0]);
   assert.equal(first, '2026-12-21T00:00:00.000Z'); // every faked run fails in this fake
   const probes = seen.filter((r) => r.shell);
   assert.ok(probes.length > 0 && probes.length <= 10, `${probes.length} probes`);
-  assert.ok(probes.every((r) => r.command.endsWith(" 'test/cert.test.js'") && r.env?.FAKETIME), probes.map((r) => r.command).join('\n'));
+  const clockLines = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.includes('clock: node date offset'));
+  assert.equal(clockLines.length, probes.length, 'every probe logs how it moved the clock');
+  assert.ok(probes.every((r) => r.command.endsWith(" 'test/cert.test.js'") && r.env?.TIMEBOMB_OFFSET_MS), probes.map((r) => r.command).join('\n'));
 });
 
 test('the gate checks the policy first: a date-bump is handed back once, then refused with rule b, no suite run, never publishing', async () => {
@@ -201,7 +203,8 @@ test('the gate runs the group\'s file at its date, then the full suite at the ur
     const run: ProcessRunner = async (request) => {
       if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
       if (!request.shell) return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
-      const year = request.env?.FAKETIME?.match(/\d{4}/)?.[0] ?? 'today';
+      const offset = request.env?.TIMEBOMB_OFFSET_MS;
+      const year = offset ? String(new Date(Date.now() + Number(offset)).getUTCFullYear()) : 'today';
       const files = request.command.endsWith(` '${FILE}'`);
       runs.push(`${files ? 'file' : 'full'} ${year}`);
       const passes = (files ? groupPasses : year !== '2038') ? ['cert valid', 'parse'] : ['parse'];

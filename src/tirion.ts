@@ -44,7 +44,7 @@ export interface FixerTaskInput {
   /** The group's test file(s); empty when the test ids name none. */
   files: string[];
   firstFailingDate: string;
-  /** The suite command with the libfaketime variables that reproduce the failure. */
+  /** The suite command with the clock variables (Node date offset or libfaketime) that reproduce the failure. */
   failingCommand: string;
   diagnosis?: string;
   failureOutput?: string;

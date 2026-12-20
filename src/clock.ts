@@ -1,6 +1,7 @@
-// The Time Traveller's tools: per-test result parsers, the libfaketime suite runner and time-bomb detection.
+// The Time Traveller's tools: per-test result parsers, the suite runner (Node date offset or libfaketime) and time-bomb detection.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { shellQuote } from './detect.ts';
 import { duration } from './log.ts';
 import { runProcess, type ProcessRunner } from './process.ts';
@@ -224,12 +225,26 @@ export function parseResults(format: ReportFormat, text: string, root?: string):
   return results;
 }
 
-// ---------- the libfaketime runner ----------
+// ---------- the suite runner ----------
 
 export interface ClockOptions {
   run?: ProcessRunner;
   /** Source of FAKETIME_LIB, SUITE_TIMEOUT_S and TZ; defaults to process.env. */
   env?: NodeJS.ProcessEnv;
+}
+
+/** How a run moves the clock: JavaScript's Date in a Node suite (fast), or libfaketime for the whole process. */
+export type ClockMode = 'node' | 'faketime';
+
+/** The words the night's log uses for each mode ("clock: node date offset"). */
+export const CLOCK_NAMES: Record<ClockMode, string> = { node: 'node date offset', faketime: 'libfaketime' };
+
+/** The module a Node suite preloads to move its Date. */
+export const DATE_OFFSET_SHIM = fileURLToPath(new URL('clock-shim/date-offset.mjs', import.meta.url));
+
+/** A Node suite moves its Date, unless CLOCK_MODE=faketime; every other suite uses libfaketime. */
+export function clockMode(nodeSuite: boolean, env: NodeJS.ProcessEnv = process.env): ClockMode {
+  return nodeSuite && env.CLOCK_MODE !== 'faketime' ? 'node' : 'faketime';
 }
 
 export interface SuiteSpec {
@@ -239,6 +254,8 @@ export interface SuiteSpec {
   format: ReportFormat;
   /** File the reporter writes, relative to cwd; stdout is parsed when absent. */
   resultFile?: string;
+  /** How a run at a future date moves the clock; libfaketime when absent. */
+  clock?: ClockMode;
 }
 
 export interface SuiteRun {
@@ -252,6 +269,8 @@ export interface SuiteRun {
   /** The first failure messages the reporter gave. */
   failures?: string[];
   error?: string;
+  /** How the clock was moved (CLOCK_NAMES); absent for runs at the real clock. */
+  clock?: string;
 }
 
 /** Wall-clock time of `at` in `timeZone` as "YYYY-MM-DD HH:MM:SS", the form libfaketime reads. */
@@ -282,9 +301,26 @@ export function faketimeEnv(at: Date, env: NodeJS.ProcessEnv = process.env): Rec
   };
 }
 
-/** The command line a human (or the Fixer) can paste to reproduce a run at `at`. */
-export function faketimeCommandLine(command: string, at: Date, env: NodeJS.ProcessEnv = process.env): string {
-  const vars = Object.entries(faketimeEnv(at, env)).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
+/**
+ * The environment that moves JavaScript's Date of a Node suite to `at`: the shim is preloaded into every Node process
+ * and the offset is taken from `now` (the moment the run starts). TZ is set as libfaketime runs set it.
+ */
+export function dateOffsetEnv(at: Date, env: NodeJS.ProcessEnv = process.env, now = Date.now()): Record<string, string> {
+  return {
+    NODE_OPTIONS: `--import ${JSON.stringify(DATE_OFFSET_SHIM)}`,
+    TIMEBOMB_OFFSET_MS: String(at.getTime() - now),
+    TZ: env.TZ || 'UTC',
+  };
+}
+
+/** The environment that moves the clock to `at` in this mode. */
+export function clockEnv(mode: ClockMode, at: Date, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return mode === 'node' ? dateOffsetEnv(at, env) : faketimeEnv(at, env);
+}
+
+/** The command line a human (or the Fixer) can paste to reproduce a run at `at` (a Node offset counts from now). */
+export function clockCommandLine(command: string, at: Date, mode: ClockMode, env: NodeJS.ProcessEnv = process.env): string {
+  const vars = Object.entries(clockEnv(mode, at, env)).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
   return `${vars.join(' ')} ${command}`;
 }
 
@@ -293,9 +329,10 @@ export function suiteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   return (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TIMEOUT_S) * 1000;
 }
 
-/** Run the suite once, at the real clock when `at` is undefined, else with libfaketime at `at`. */
+/** Run the suite once, at the real clock when `at` is undefined, else with the clock moved to `at` (spec.clock's way). */
 export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: ClockOptions = {}): Promise<SuiteRun> {
   const env = options.env ?? process.env;
+  const mode = spec.clock ?? 'faketime';
   const root = resolve(spec.cwd);
   const resultPath = spec.resultFile ? resolve(root, spec.resultFile) : undefined;
   if (resultPath) rmSync(resultPath, { force: true });
@@ -303,7 +340,7 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
     command: spec.command,
     shell: true,
     cwd: root,
-    env: at ? faketimeEnv(at, env) : {},
+    env: at ? clockEnv(mode, at, env) : {},
     timeoutMs: suiteTimeoutMs(env),
   });
   const run: SuiteRun = {
@@ -311,6 +348,7 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
     exitCode: proc.exitCode,
     timedOut: proc.timedOut,
     output: `${proc.stdout}${proc.stderr}`.slice(-OUTPUT_TAIL),
+    ...(at ? { clock: CLOCK_NAMES[mode] } : {}),
   };
   try {
     const text = resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout;
@@ -463,7 +501,9 @@ async function loggedRun(label: string, today: SuiteRun | undefined, work: () =>
   const durationMs = Date.now() - started;
   const { passed, failed, fresh } = countRun(run, today);
   const counts = run.results ? `${passed} passed, ${failed} failed${today ? `, ${fresh} new failures vs today` : ''}` : `no results (${run.error})`;
-  say(`${label} finished in ${duration(durationMs)}: ${counts}`, { event: 'suite.finish', label, at: run.at, durationMs, passed, failed, newFailures: fresh, ...(run.error ? { error: run.error } : {}) });
+  const clock = run.clock ? ` (clock: ${run.clock})` : '';
+  const data = { event: 'suite.finish', label, at: run.at, durationMs, passed, failed, newFailures: fresh, ...(run.clock ? { clock: run.clock } : {}) };
+  say(`${label} finished in ${duration(durationMs)}: ${counts}${clock}`, { ...data, ...(run.error ? { error: run.error } : {}) });
   return run;
 }
 

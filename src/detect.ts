@@ -26,6 +26,9 @@ export interface DetectOptions {
   venv?: string;
 }
 
+/** Every reporter but pytest's junit XML comes from a Node runner (mocha, jest, vitest, node --test, tape, tap, ava). */
+export const isNodeSuite = (plan: Pick<SuitePlan, 'format'>) => plan.format !== 'junit';
+
 /** Quote one word for sh. */
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", String.raw`'\''`)}'`;
