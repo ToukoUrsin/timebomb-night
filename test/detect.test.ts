@@ -32,7 +32,7 @@ test('Node: the test script picks the runner and its machine reporter', () => {
     fallbacks: [EXIT_FALLBACK],
   });
   assert.deepEqual(nodeTest({ scripts: { test: 'npm run build && mocha test/*.js' } }), {
-    test: 'npm test --silent -- --reporter json',
+    test: 'npx --no-install mocha test/*.js --reporter json',
     format: 'mocha',
     fallbacks: [EXIT_FALLBACK],
   });
@@ -42,6 +42,21 @@ test('Node: the test script picks the runner and its machine reporter', () => {
     fallbacks: [EXIT_FALLBACK],
   });
   assert.deepEqual(nodeTest({ scripts: { test: 'tape test/*.js' } }), { test: 'npm test --silent', format: 'tap', fallbacks: [EXIT_FALLBACK] });
+});
+
+test('Node: a chained test script calls the runner binary directly, keeping its env assignments and arguments', () => {
+  const dayjs = 'TZ=Pacific/Auckland npm run test-tz && TZ=Europe/London npm run test-tz && npm run test-tz && jest';
+  assert.equal((nodeTest({ scripts: { test: dayjs } }) as SuitePlan).test, `npx --no-install jest --maxWorkers=2 --json --outputFile=${RESULT_JSON}`);
+  assert.equal(
+    (nodeTest({ scripts: { test: 'TZ=UTC jest --config "jest config.js" && npm run lint' } }) as SuitePlan).test,
+    `TZ=UTC npx --no-install jest --config "jest config.js" --maxWorkers=2 --json --outputFile=${RESULT_JSON}`,
+  );
+  assert.equal(
+    (nodeTest({ scripts: { test: 'tsc; LANG=C ./node_modules/.bin/vitest run --root . | cat' } }) as SuitePlan).test,
+    `LANG=C npx --no-install vitest run --root . --maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`,
+  );
+  assert.equal((nodeTest({ scripts: { test: 'tsc && (jest)' } }) as SuitePlan).test, `npm test --silent -- --maxWorkers=2 --json --outputFile=${RESULT_JSON}`, 'no runner word: npm test');
+  assert.equal((nodeTest({ devDependencies: { vitest: '^3' } }) as SuitePlan).test, `npx --no-install vitest run --maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`);
 });
 
 test('Node: node --test keeps its other flags and gets TAP instead of its own reporters', () => {
@@ -82,13 +97,15 @@ test('Node: mocha with ts-node or tsx tries once more without type checks, then 
 
 test('the fallback fitting how the run today failed is next; the ones before it are dropped', () => {
   const plan = { language: 'javascript', install: '', format: 'mocha', ...(nodeTest({ scripts: { test: 'mocha' }, devDependencies: { tsx: '^4' } }) as SuitePlan) } as SuitePlan;
-  assert.equal(nextFallback(plan, { results: true, output: '0 passing, 3 failing' }), undefined);
-  const typed = nextFallback(plan, { results: false, output: 'TSError: ⨯ Unable to compile TypeScript:\nerror TS2322' });
+  assert.equal(nextFallback(plan, { results: true, exitCode: 1, output: '0 passing, 3 failing' }), undefined);
+  const typed = nextFallback(plan, { results: false, exitCode: 1, output: 'TSError: ⨯ Unable to compile TypeScript:\nerror TS2322' });
   assert.equal(typed?.fallback.name, 'transpile only');
   assert.deepEqual(typed?.rest.map((f) => f.name), ['exit code']);
-  const crashed = nextFallback(plan, { results: false, output: 'SyntaxError' });
+  const crashed = nextFallback(plan, { results: false, exitCode: 1, output: 'SyntaxError' });
   assert.equal(crashed?.fallback.name, 'exit code');
   assert.deepEqual(crashed?.rest, []);
+  const unseen = nextFallback(plan, { results: true, exitCode: 0, output: 'Tests: 120 passed' });
+  assert.equal(unseen?.fallback.name, 'exit code', 'exit 0 with no passing test parsed: judged by the exit code');
   assert.equal(missingModule("E   ModuleNotFoundError: No module named 'dateutil.tz'"), 'dateutil');
   assert.equal(missingModule('2 errors during collection'), undefined);
 });
@@ -128,7 +145,20 @@ test('Python: test extras and requirements files, installed into a venv outside 
     plan?.test,
     `PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/acme_x/bin/python' -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`,
   );
-  assert.deepEqual(plan?.fallbacks, [{ when: 'missing-module', name: 'missing module', venv: '/data/work/venvs/acme_x' }]);
+  assert.deepEqual(plan?.fallbacks, [
+    { when: 'unrecognized-args', name: "the repo's pytest addopts dropped (-o addopts=)", test: `${plan?.test} -o addopts=`, format: 'junit', resultFile: RESULT_XML },
+    { when: 'missing-module', name: 'missing module', venv: '/data/work/venvs/acme_x' },
+  ]);
+});
+
+test('Python: options pytest does not know (the repo addopts) retry once without addopts, then a missing module', () => {
+  const plan = detectSuite(repo({ 'pyproject.toml': '[project]\nname = "x"\n' }), { venv: '/v' }).plan as SuitePlan;
+  const output = 'ERROR: usage: pytest [options]\npytest: error: unrecognized arguments: --cov-fail-under=100\n  inifile: pyproject.toml';
+  const dropped = nextFallback(plan, { results: false, exitCode: 4, output });
+  assert.match(dropped?.fallback.name ?? '', /addopts dropped/);
+  assert.deepEqual(dropped?.rest.map((f) => f.name), ['missing module']);
+  const missing = nextFallback(plan, { results: false, exitCode: 2, output: "ModuleNotFoundError: No module named 'dateutil'" });
+  assert.deepEqual([missing?.fallback.name, missing?.rest], ['missing module', []]);
 });
 
 test('Python: extras are tried in order test, tests, dev; requirements/test*.txt is installed too', () => {

@@ -93,6 +93,18 @@ test('a suite with no per-test results falls back to its exit code once; the pla
   assert.deepEqual([plan.format, plan.step, plan.fallbacks], ['exit', 'exit code', []]);
 });
 
+test('pytest refusing the repo addopts runs once more with them dropped, and the plan says so', async () => {
+  const seen: ProcessRequest[] = [];
+  const usage = { exitCode: 4, stdout: '', stderr: 'pytest: error: unrecognized arguments: --cov-fail-under=100\n  inifile: pyproject.toml', timedOut: false };
+  const refuse = (request: ProcessRequest) => (/-m pytest .*--junitxml=\S+$/.test(request.command) ? usage : undefined);
+  const { ledger, tools } = detectingTools(seen, { 'pyproject.toml': '[project]\nname = "x"\n' }, refuse);
+  await tools.traveller({ repo: 'acme/holidays', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  const suites = seen.filter((r) => r.shell && r.command.includes('-m pytest'));
+  assert.deepEqual(suites.map((r) => r.command.endsWith(' -o addopts=')), [false, true]);
+  const plan = (ledger.get('detect:acme/holidays') as { plan: { step: string } }).plan;
+  assert.equal(plan.step, "the repo's pytest addopts dropped (-o addopts=)");
+});
+
 test('a repo the crew cannot tell how to test is a suite that does not run here, with the reason', async () => {
   const seen: ProcessRequest[] = [];
   const { tools } = detectingTools(seen, { 'main.go': 'package main' });

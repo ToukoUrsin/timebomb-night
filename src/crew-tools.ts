@@ -230,7 +230,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const current = plan(job);
     const today = travel.runs[0];
     const output = [today.output, ...(today.failures ?? [])].join('\n');
-    const next = nextFallback(current, { results: Boolean(today.results), output });
+    const next = nextFallback(current, { results: Boolean(today.results), exitCode: today.exitCode, output });
     if (!next) return false;
     const { fallback, rest } = next;
     say('traveller', job)(`the suite does not run here (${travel.cannotRun}); trying again with ${fallback.name}`, { event: 'suite.fallback', fallback: fallback.name });

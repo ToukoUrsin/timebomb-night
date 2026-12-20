@@ -13,19 +13,23 @@ const PYTHON_EXTRAS = ['test', 'tests', 'testing', 'dev'];
 export const NPM_TEST = 'npm test';
 const TYPE_ERROR = /TSError|Unable to compile TypeScript|error TS\d+/;
 const MISSING_MODULE = /ModuleNotFoundError: No module named '([\w.]+)'/;
+/** pytest refusing an option, e.g. one from the repo's addopts that needs a plugin we did not install (pytest-cov). */
+const UNRECOGNIZED_ARGS = /unrecognized arguments:/;
 
 /**
- * Another way to run a suite that did not run here today, tried once: when the run gave no per-test results
- * ('no-results'), failed on TypeScript type errors ('type-errors') or on a Python module that is not installed
- * ('missing-module': pytest and that module go into the venv, then the same tests run again).
+ * Another way to run a suite that did not run here today, tried once: when the run gave no per-test results or
+ * exited 0 with no passing test ('no-results'), failed on TypeScript type errors ('type-errors'), on options pytest
+ * does not know ('unrecognized-args') or on a Python module that is not installed ('missing-module': pytest and that
+ * module go into the venv, then the same tests run again).
  */
 export type Fallback =
-  | { when: 'no-results' | 'type-errors'; name: string; test: string; format: ReportFormat; resultFile?: string }
+  | { when: 'no-results' | 'type-errors' | 'unrecognized-args'; name: string; test: string; format: ReportFormat; resultFile?: string }
   | { when: 'missing-module'; name: string; venv: string };
 
-/** What a failed run today tells the fallbacks: whether it gave results, and its output. */
+/** What a run today with no passing test tells the fallbacks: whether it gave results, its exit code and its output. */
 export interface FailedToday {
   results: boolean;
+  exitCode: number;
   output: string;
 }
 
@@ -33,8 +37,10 @@ export interface FailedToday {
 export const missingModule = (output: string) => MISSING_MODULE.exec(output)?.[1].split('.')[0];
 
 const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday) => boolean> = {
-  'no-results': (today) => !today.results,
+  // Exit 0 with no passing test: the reporter did not see the tests the command ran, so trust the exit code.
+  'no-results': (today) => !today.results || today.exitCode === 0,
   'type-errors': (today) => TYPE_ERROR.test(today.output),
+  'unrecognized-args': (today) => UNRECOGNIZED_ARGS.test(today.output),
   'missing-module': (today) => missingModule(today.output) !== undefined,
 };
 
@@ -84,6 +90,8 @@ interface PackageJson {
 
 interface Runner {
   name: string;
+  /** How to call the runner binary for one run (vitest would watch without "run"). */
+  call: string;
   args: string;
   format: ReportFormat;
   resultFile?: string;
@@ -91,9 +99,9 @@ interface Runner {
 
 const RUNNERS: Runner[] = [
   // Two workers at most: the machine has one shared vCPU and 1 GB of memory (mocha runs in one process; pytest gets no -n).
-  { name: 'vitest', args: `--maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`, format: 'vitest', resultFile: RESULT_JSON },
-  { name: 'jest', args: `--maxWorkers=2 --json --outputFile=${RESULT_JSON}`, format: 'jest', resultFile: RESULT_JSON },
-  { name: 'mocha', args: '--reporter json', format: 'mocha' },
+  { name: 'vitest', call: 'vitest run', args: `--maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`, format: 'vitest', resultFile: RESULT_JSON },
+  { name: 'jest', call: 'jest', args: `--maxWorkers=2 --json --outputFile=${RESULT_JSON}`, format: 'jest', resultFile: RESULT_JSON },
+  { name: 'mocha', call: 'mocha', args: '--reporter json', format: 'mocha' },
 ];
 /** Runners that print TAP when asked: the "npm test with TAP" fallback. */
 const TAP_RUNNERS = [
@@ -104,6 +112,26 @@ const TAP_RUNNERS = [
 
 const mentions = (script: string, name: string) => new RegExp(String.raw`(^|[\s/;&|(])${name}(\s|$|[;&|)])`).test(script);
 const npmTest = (args: string) => `npm test --silent${args ? ` -- ${args}` : ''}`;
+/** The commands a script chains with &&, ||, ; or a pipe. */
+const scriptCommands = (script: string) => script.split(/&&|\|\||[;|]/).map((part) => part.trim()).filter(Boolean);
+/** The words of one command; a quoted word stays whole. */
+const words = (command: string) => command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const VITEST_SUBCOMMAND = /^(run|watch|dev)$/;
+
+/**
+ * The runner binary called directly with the arguments of the script's command that names it and the env assignments
+ * before it (TZ=...): flags after "npm test --" reach only the last command of a chained script.
+ */
+function directCall(runner: Runner, script: string): string | undefined {
+  const command = words(scriptCommands(script).find((part) => mentions(part, runner.name)) ?? '');
+  const at = command.findIndex((word) => word === runner.name || word.endsWith(`/${runner.name}`));
+  if (at < 0) return undefined;
+  const env = command.slice(0, at).filter((word) => ENV_ASSIGNMENT.test(word));
+  const rest = command.slice(at + 1);
+  const own = runner.name === 'vitest' && VITEST_SUBCOMMAND.test(rest[0] ?? '') ? rest.slice(1) : rest;
+  return [...env, 'npx --no-install', runner.call, ...own, runner.args].join(' ');
+}
 
 /** The repo's own test command judged by its exit code: the last way to run a Node suite. */
 const EXIT_PLAN = { test: NPM_TEST, format: 'exit' } as const;
@@ -142,12 +170,13 @@ type NodeSuite = Omit<SuitePlan, 'language' | 'install'>;
 function parsedNodeTest(script: string, deps: Record<string, string>): { runner: string; test: string; format: ReportFormat; resultFile?: string } | undefined {
   const plan = (runner: Runner, test: string) => ({ runner: runner.name, test, format: runner.format, ...(runner.resultFile ? { resultFile: runner.resultFile } : {}) });
   const named = RUNNERS.find((r) => mentions(script, r.name));
-  if (named) return plan(named, npmTest(named.args));
+  const chained = named && scriptCommands(script).length > 1 ? directCall(named, script) : undefined;
+  if (named) return plan(named, chained ?? npmTest(named.args));
   if (NODE_TEST.test(script)) return { runner: 'node --test', test: `PATH="$PWD/node_modules/.bin:$PATH" ${tapScript(script)}`, format: 'tap' };
   const tap = TAP_RUNNERS.find((r) => mentions(script, r.name));
   if (tap) return { runner: tap.name, test: npmTest(tap.args), format: 'tap' };
   const installed = RUNNERS.find((r) => Object.hasOwn(deps, r.name));
-  return installed && plan(installed, `npx --no-install ${installed.name} ${installed.args}`);
+  return installed && plan(installed, `npx --no-install ${installed.call} ${installed.args}`);
 }
 
 /**
@@ -245,7 +274,11 @@ function pythonPlan(dir: string, venv: string): Detection {
   const path = existsSync(join(dir, 'src')) ? 'PYTHONPATH=src ' : '';
   const python = shellQuote(`${venv}/bin/python`);
   const test = `${path}PYTHONDONTWRITEBYTECODE=1 ${python} -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`;
-  const fallbacks: Fallback[] = [{ when: 'missing-module', name: 'missing module', venv }];
+  // An unknown option stops pytest before it collects, so it comes first; a missing module shows up after it.
+  const fallbacks: Fallback[] = [
+    { when: 'unrecognized-args', name: "the repo's pytest addopts dropped (-o addopts=)", test: `${test} -o addopts=`, format: 'junit', resultFile: RESULT_XML },
+    { when: 'missing-module', name: 'missing module', venv },
+  ];
   return { plan: { language: 'python', install, test, format: 'junit', resultFile: RESULT_XML, fallbacks } };
 }
 
