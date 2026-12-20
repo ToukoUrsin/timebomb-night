@@ -1,18 +1,22 @@
 // npm run try: a short night on examples/bomb-repo, kept in .try/. Stop it at any moment (Ctrl+C or kill -9) and run
 // it again: the night picks up from its last saved step. `npm run try -- --fresh` starts over; other arguments go to
-// the night (for example `-- --chaos 2`). Without OMEGA_BASE_URL the agents talk to a local fake model.
+// the night (for example `-- --chaos 2`). Without OMEGA_BASE_URL the agents talk to a local fake model. The example is
+// a Node suite, so it moves its Date with the Node date offset; libfaketime is needed only with CLOCK_MODE=faketime.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main } from '../src/cli.ts';
-import { DEFAULT_FAKETIME_LIB } from '../src/clock.ts';
+import { DEFAULT_FAKETIME_LIB, clockMode } from '../src/clock.ts';
+import { isNodeSuite } from '../src/detect.ts';
 import { FAKE_MODEL, startFakeModel, type FakeModel } from '../src/fake-model.ts';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TRY_DIR = join(APP_DIR, '.try');
 const UPSTREAM = join(TRY_DIR, 'upstream');
 const NIGHT_MINUTES = 10;
+const SUITE = { language: 'javascript', install: '', test: 'node --test --test-reporter=tap', format: 'tap' } as const;
+const PLUG = 'try: press Ctrl+C or kill -9 this process at any time, then run npm run try again: it carries on from its last saved step';
 
 /** The example repo as a git repository the crew can clone. */
 function upstream(): void {
@@ -26,7 +30,7 @@ function upstream(): void {
 
 function fleet(): string {
   const path = join(TRY_DIR, 'fleet.json');
-  const entry = { repo: 'example/bomb-repo', cloneUrl: pathToFileURL(UPSTREAM).href, language: 'javascript', install: '', test: 'node --test --test-reporter=tap', format: 'tap' };
+  const entry = { repo: 'example/bomb-repo', cloneUrl: pathToFileURL(UPSTREAM).href, ...SUITE };
   writeFileSync(path, JSON.stringify([entry], null, 2));
   return path;
 }
@@ -46,12 +50,18 @@ async function model(): Promise<FakeModel | undefined> {
   return fake;
 }
 
-async function tryNight(args: string[]): Promise<number> {
+/** libfaketime is checked only when the example suite's clock mode needs it (CLOCK_MODE=faketime). */
+function faketimeMissing(): boolean {
+  if (clockMode(isNodeSuite(SUITE), process.env) !== 'faketime') return false;
   const lib = process.env.FAKETIME_LIB || DEFAULT_FAKETIME_LIB;
-  if (!existsSync(lib)) {
-    console.log(`try: libfaketime not found at ${lib}: install it (apt install faketime) or set FAKETIME_LIB`);
-    return 1;
-  }
+  if (existsSync(lib)) return false;
+  console.log(`try: libfaketime not found at ${lib}: install it (apt install faketime) or set FAKETIME_LIB`);
+  return true;
+}
+
+async function tryNight(args: string[]): Promise<number> {
+  console.log(PLUG);
+  if (faketimeMissing()) return 1;
   if (args.includes('--fresh')) rmSync(TRY_DIR, { recursive: true, force: true });
   mkdirSync(TRY_DIR, { recursive: true });
   upstream();

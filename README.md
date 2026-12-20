@@ -42,10 +42,9 @@ This reaches the "Best" level of the brief: Tirion fixes, and SonarQube decides 
 - Every unit of work (install, suite run at a date, confirmation run, bisect probe, gate run) is saved in the ledger when it ends. A resume reads it back instead of running it again. Forks, branches, pull requests and merges are keyed and checked first, so a resume never opens a second pull request or merges twice.
 - The night watchman (`--chaos N`) kills the crew with SIGKILL N times at random moments during the night and starts it again. The log shows each stop and where the crew picked up; `replay-check` fails if any finished step was repeated.
 
-Try it yourself in two minutes on `examples/bomb-repo`, a tiny repo with a time bomb in it. It needs libfaketime (`apt install faketime`). Without `OMEGA_BASE_URL` the agents talk to a local fake model.
+Try it yourself in two minutes on `examples/bomb-repo`, a tiny repo with a time bomb in it. It is a Node suite, so it moves its clock with the Node date offset and needs no libfaketime (only `CLOCK_MODE=faketime` does). Without `OMEGA_BASE_URL` the agents talk to a local fake model.
 
 ```sh
-sudo apt install faketime
 npm install
 npm run try                  # stop it at any moment: Ctrl+C or kill -9
 npm run try                  # it picks up from the last saved step
