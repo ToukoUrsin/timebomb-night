@@ -32,7 +32,7 @@ export function duration(ms: number): string {
 /** "HH:MM role message" in UTC, always on one line. */
 export function formatLine(event: LogEvent): string {
   const hhmm = event.ts.slice(11, 16);
-  return `${hhmm} ${event.role} ${event.message.replace(/\s*\r?\n\s*/g, ' ')}`;
+  return `${hhmm} ${event.role} ${event.message.replace(/\s+/g, (space) => (space.includes('\n') ? ' ' : space))}`;
 }
 
 export function createRunLog(options: RunLogOptions = {}): RunLog {

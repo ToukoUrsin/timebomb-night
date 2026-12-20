@@ -67,7 +67,19 @@ export function eventsSince(root: string, since: number): { next: number; events
   return { next: events.length, events: events.slice(since) };
 }
 
-export const isLocal = (address: string | undefined) => address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+const IPV4_MAPPED = '::ffff:';
+
+/** Loopback, also as an IPv4-mapped IPv6 address. */
+export function isLocal(address: string | undefined): boolean {
+  const ipv4 = address?.startsWith(IPV4_MAPPED) ? address.slice(IPV4_MAPPED.length) : address;
+  return ipv4 === '127.0.0.1' || address === '::1';
+}
+
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (url[end - 1] === '/') end--;
+  return url.slice(0, end);
+}
 
 function send(res: ServerResponse, status: number, body: string, type = 'application/json; charset=utf-8'): void {
   res.writeHead(status, body ? { 'content-type': type } : {});
@@ -85,7 +97,7 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
 /** POST /v1/chat/completions to the relay with our key; the answer, streamed or not, passes straight through. */
 async function relay(req: IncomingMessage, res: ServerResponse, env: NodeJS.ProcessEnv): Promise<void> {
   if (!env.RELAY_BASE_URL) return send(res, 503, JSON.stringify({ error: 'RELAY_BASE_URL is not set' }));
-  const upstream = await fetch(`${env.RELAY_BASE_URL.replace(/\/+$/, '')}/chat/completions`, {
+  const upstream = await fetch(`${withoutTrailingSlashes(env.RELAY_BASE_URL)}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${env.RELAY_KEY ?? ''}` },
     body: await readBody(req),

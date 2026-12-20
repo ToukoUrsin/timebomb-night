@@ -132,7 +132,8 @@ export function parseTap(text: string): TestResults {
 }
 
 const TESTCASE = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
-const XML_ATTR = /([\w:.-]+)="([^"]*)"/g;
+// The lookbehind starts a name only at the start of a run of name characters, so a long run without `="` is scanned once.
+const XML_ATTR = /(?<![\w:.-])([\w:.-]+)="([^"]*)"/g;
 const XML_ENTITY: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
 
 function decodeXml(value: string): string {

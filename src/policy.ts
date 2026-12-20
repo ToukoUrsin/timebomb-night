@@ -177,7 +177,8 @@ function isTestPath(path: string): boolean {
 function toTime(literal: string): number {
   if (/^\d{4}$/.test(literal)) return Date.UTC(Number(literal), 0, 1);
   const iso = literal.replace(' ', 'T');
-  const hasZone = /T.*(Z|[+-]\d{2}:?\d{2})$/.test(iso);
+  const zone = /(?:Z|[+-]\d{2}:?\d{2})$/.exec(iso);
+  const hasZone = zone !== null && iso.slice(0, zone.index).includes('T');
   return Date.parse(iso.includes('T') && !hasZone ? `${iso}Z` : iso);
 }
 

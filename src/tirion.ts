@@ -28,7 +28,8 @@ const POLICY_TEXT = [
 ].join('\n');
 
 export function testSlug(testId: string): string {
-  const slug = testId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+  // Each run of other characters became one '-', so at most one '-' sits at either end.
+  const slug = testId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '');
   return slug || 'test';
 }
 

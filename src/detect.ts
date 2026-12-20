@@ -102,13 +102,24 @@ function nodePlan(dir: string): Detection {
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 
+/** The lines of an INI/TOML `[header]` section, up to the next line that starts with `[`. */
+function sectionLines(text: string, header: string): string[] {
+  const lines = text.split(/\r\n?|\n/);
+  const start = lines.findIndex((line) => line.trimEnd() === header);
+  if (start < 0) return [];
+  const end = lines.findIndex((line, i) => i > start && line.startsWith('['));
+  return lines.slice(start + 1, end < 0 ? undefined : end);
+}
+
+/** First capture group of `pattern` on each line that matches it. */
+const lineKeys = (lines: string[], pattern: RegExp) => lines.flatMap((line) => pattern.exec(line)?.[1] ?? []);
+
 /** The project's extras that hold its test dependencies (pyproject.toml, setup.cfg or setup.py). */
 export function pythonExtras(dir: string): string[] {
-  const pyproject = read(join(dir, 'pyproject.toml'));
-  const section = /^\[project\.optional-dependencies\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(pyproject)?.[1] ?? '';
-  const declared = new Set([...section.matchAll(/^\s*"?([\w.-]+)"?\s*=/gm)].map((m) => m[1]));
-  const cfg = /^\[options\.extras_require\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(read(join(dir, 'setup.cfg')))?.[1] ?? '';
-  for (const m of cfg.matchAll(/^([\w.-]+)\s*=/gm)) declared.add(m[1]);
+  const pyproject = sectionLines(read(join(dir, 'pyproject.toml')), '[project.optional-dependencies]');
+  const declared = new Set(lineKeys(pyproject, /^\s*"?([\w.-]+)"?\s*=/));
+  const cfg = sectionLines(read(join(dir, 'setup.cfg')), '[options.extras_require]');
+  for (const key of lineKeys(cfg, /^([\w.-]+)\s*=/)) declared.add(key);
   for (const m of read(join(dir, 'setup.py')).matchAll(/["']([\w.-]+)["']\s*:\s*\[/g)) declared.add(m[1]);
   return PYTHON_EXTRAS.filter((extra) => declared.has(extra));
 }
