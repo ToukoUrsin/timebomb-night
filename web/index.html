@@ -224,7 +224,9 @@
     var html = '';
     if (decided.pr && decided.pr.url) html += '<a href="' + esc(decided.pr.url) + '">pull request</a>';
     if (decided.sonarProject) html += '<a href="' + esc(decided.sonarProject) + '">SonarQube</a>';
-    return html ? '<div class="links">' + html + '</div>' : '';
+    var files = (decided.files || []).map(function (f) { return esc(f.path) + ' +' + Number(f.added) + ' -' + Number(f.removed); }).join(', ');
+    var detail = (files ? '<div class="muted">changed ' + files + '</div>' : '') + (decided.gatePath ? '<div class="muted">' + esc(decided.gatePath) + '</div>' : '');
+    return (html ? '<div class="links">' + html + '</div>' : '') + detail;
   }
 
   function bombRow(r, bomb) {

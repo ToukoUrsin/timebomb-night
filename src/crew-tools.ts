@@ -1,18 +1,18 @@
 // The real code behind the crew's tool steps: clock.ts, bisect.ts, tirion.ts, gatekeeper.ts, github.ts, sonar.ts.
 // Every side effect is either repeatable (clone/worktree reuse) or keyed in the ledger (github.ts, units.ts).
 // Installs and suites run as the "runner" account and Tirion as "night" when those are given; git runs as us.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, clockCommandLine, clockMode, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
-import type { CrewTools, DatedGroup, GateVerdict, RepoJob, TravelReport } from './crew.ts';
+import { TODAY, clockCommandLine, fileOf, clockMode, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import type { CrewTools, DatedGroup, FileChange, GateVerdict, RepoJob, TravelReport } from './crew.ts';
 import { detectSuite, isNodeSuite, type Detection, type SuitePlan } from './detect.ts';
-import { decide, gateDates, groupProblems, policyProblems, suiteProblems } from './gatekeeper.ts';
+import { decide, groupProblems, policyProblems, speedProblems, suiteProblems } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
-import { checkPolicy, parseDiff } from './policy.ts';
+import { checkPolicy, isTestPath, parseDiff } from './policy.ts';
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
@@ -66,6 +66,56 @@ export function refusalRule(suite: string[], policy: string[]): string {
   if (suite.length) return 'a suite';
   if (policy.length) return `b ${policy[0].split(' at ')[0]}`;
   return 'c quality gate';
+}
+
+/** The files a fix changed, with their added and removed lines. */
+export function diffStat(diff: string): FileChange[] {
+  return parseDiff(diff).map((file) => {
+    const count = (sign: 'added' | 'removed') => file.blocks.reduce((total, block) => total + block[sign].length, 0);
+    return { path: file.newPath ?? file.oldPath ?? '', added: count('added'), removed: count('removed') };
+  });
+}
+
+interface TimedResults {
+  results: TestResults | null;
+  ms: number;
+}
+
+/** What stage c runs on a fix (keyed by `fix`, the hash of its diff): `files` only, or the whole suite when unset. */
+export interface GateRun {
+  fix: string;
+  files?: string[];
+  /** The group's tests that must pass besides the baseline. */
+  mustPass: string[];
+  gatePath: string;
+}
+
+interface Checked {
+  problems: string[];
+  rule?: string;
+  gatePath: string;
+}
+
+const listed = (paths: string[]) => (paths.length > 3 ? `${paths.slice(0, 3).join(', ')} and ${paths.length - 3} more` : paths.join(', '));
+
+/** A fix of test files only runs just those files; a fix that changes any other file runs the whole suite. */
+export function gateRun(diff: string, group: DatedGroup, fix: string): GateRun {
+  const paths = diffStat(diff).map((file) => file.path);
+  const others = paths.filter((path) => !isTestPath(path));
+  if (paths.length && !others.length) {
+    const files = parseDiff(diff).flatMap((file) => file.newPath ?? []);
+    const gatePath = `test files only: the fix changes only test files (${listed(paths)}), so those run at every date`;
+    return { fix, files, mustPass: group.testIds.filter((id) => files.includes(fileOf(id))), gatePath };
+  }
+  const why = others.length ? `the fix changes ${listed(others)}` : 'the fix changes no file';
+  return { fix, mustPass: group.testIds, gatePath: `full suite: ${why}, so the whole suite runs at every date` };
+}
+
+/** The baseline of only these files' tests (all of it when `files` is unset). */
+function onlyFiles(before: Record<string, TestResults>, files?: string[]): Record<string, TestResults> {
+  if (!files) return before;
+  const keep = (results: TestResults) => Object.fromEntries(Object.entries(results).filter(([id]) => files.includes(fileOf(id))));
+  return Object.fromEntries(Object.entries(before).map(([date, results]) => [date, keep(results)]));
 }
 
 /** The traveller's report for a repo whose suite does not run here: nothing to compare, the reason kept. */
@@ -156,46 +206,79 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return dir;
   }
 
-  /** The suite's results at one date (only the unit's files when it has some), run once per unit (a probe or a gate run). */
-  function resultsOnce(job: RepoJob, unit: Unit, cwd: string, describe: (results: TestResults | null) => string): Promise<TestResults | null> {
-    const at = unit.at === TODAY ? undefined : new Date(unit.at);
-    const work = async () => {
-      const run = await runSuite(suite(job, cwd, unit.files), at, clock);
-      if (run.clock) say(unit.role, job)(`${unit.label}: clock: ${run.clock}`, { event: 'suite.clock', at: run.at, clock: run.clock });
-      return run.results ?? null;
-    };
-    return once(unit, work, { describe });
+  /** The suite's results at one date (only the unit's files when it has some) and how long the run took. */
+  async function timedRun(job: RepoJob, unit: Unit, cwd: string): Promise<TimedResults> {
+    const started = Date.now();
+    const run = await runSuite(suite(job, cwd, unit.files), unit.at === TODAY ? undefined : new Date(unit.at), clock);
+    if (run.clock) say(unit.role, job)(`${unit.label}: clock: ${run.clock}`, { event: 'suite.clock', at: run.at, clock: run.clock });
+    return { results: run.results ?? null, ms: Date.now() - started };
   }
 
-  /** The gate's full-suite runs on the fix (keyed by the hash of its diff) at these dates; a run without results is left out. */
-  async function suiteAt(job: RepoJob, cwd: string, dates: string[], fix: string, after: Record<string, TestResults>): Promise<void> {
+  /** One suite run, done once per unit (a probe or a gate run). */
+  async function resultsOnce(job: RepoJob, unit: Unit, cwd: string, describe: (results: TestResults | null) => string): Promise<TestResults | null> {
+    return once(unit, async () => (await timedRun(job, unit, cwd)).results, { describe });
+  }
+
+  /** One suite run that keeps its time too, done once per unit (the runs the speed check compares). */
+  function timedOnce(job: RepoJob, unit: Unit, cwd: string): Promise<TimedResults> {
+    return once(unit, () => timedRun(job, unit, cwd), { describe: (t) => `${failedCount(t.results)} in ${duration(t.ms)}` });
+  }
+
+  /** The gate's runs on the fix (keyed by the hash of its diff) at these dates; the first date with a problem ends them. */
+  async function datesChecked(job: RepoJob, cwd: string, run: GateRun, before: Record<string, TestResults>, dates: string[]): Promise<string[]> {
+    const what = run.files ? `the gate run of ${run.files.length} changed test file(s)` : 'the gate run';
     for (const date of dates) {
-      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: fix, at: date, label: `the gate run at ${dayOf(date)}` };
+      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, label: `${what} at ${dayOf(date)}` };
       const results = await resultsOnce(job, unit, cwd, failedCount);
-      if (results) after[date] = results;
-    }
-  }
-
-  /**
-   * Rule a, cheapest check first: the group's own files at its first failing date, then the full suite at today, that
-   * date and the run dates that had failures, then the full suite at the other run dates. The first stage with a
-   * problem ends the checks.
-   */
-  async function suiteChecks(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, fix: string): Promise<string[]> {
-    const date = group.firstFailingDate;
-    const files = filesOf(group);
-    if (files) {
-      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate-group', commit: fix, at: date, files, label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
-      const problems = groupProblems(await resultsOnce(job, unit, cwd, failedCount), group.testIds, date);
-      if (problems.length) return problems;
-    }
-    const after: Record<string, TestResults> = {};
-    for (const dates of Object.values(gateDates(before, date))) {
-      await suiteAt(job, cwd, dates, fix, after);
-      const problems = suiteProblems(before, after, group.testIds, dates);
+      const problems = suiteProblems(onlyFiles(before, run.files), results ? { [date]: results } : {}, run.mustPass, [date]);
       if (problems.length) return problems;
     }
     return [];
+  }
+
+  /**
+   * Stage b: the group's own files at its first failing date and at today, on the fix. Returns the problems and the
+   * run at today, which the speed check compares.
+   */
+  async function groupChecked(job: RepoJob, cwd: string, group: DatedGroup, fix: string): Promise<{ problems: string[]; today?: TimedResults }> {
+    const files = filesOf(group);
+    if (!files) return { problems: [] };
+    const runs: Record<string, TimedResults> = {};
+    for (const date of [group.firstFailingDate, TODAY]) {
+      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files, label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
+      runs[date] = await timedOnce(job, unit, cwd);
+      const problems = groupProblems(runs[date].results, group.testIds, date);
+      if (problems.length) return { problems };
+    }
+    return { problems: [], today: runs[TODAY] };
+  }
+
+  /** Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. */
+  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults): Promise<string[]> {
+    const files = filesOf(group);
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, label: `the run of ${groupLabel(group)} at today before the fix` };
+    return speedProblems((await timedOnce(job, unit, repoDir(job))).ms, withFix.ms);
+  }
+
+  /**
+   * Stages a to d, cheapest first, stopping at the first problem: (a) the fix policy; (b) the group's files at its first
+   * failing date and today; (c) a fix of test files only: those files at every run date, else the whole suite at every
+   * run date (and the first failing date when b did not run); (d) the group's files may not get more than twice as slow.
+   */
+  async function checks(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, diff: string): Promise<Checked> {
+    const fix = shortHash(diff);
+    const policy = policyProblems(checkPolicy(diff));
+    if (policy.length) return { problems: policy, rule: refusalRule([], policy), gatePath: 'stopped at the fix policy' };
+    const run = gateRun(diff, group, fix);
+    const note = say('gatekeeper', job);
+    note(`gate path for ${groupLabel(group)}: ${run.gatePath}`, { event: 'gate.path', groupId: group.id, path: run.gatePath });
+    const grouped = await groupChecked(job, cwd, group, fix);
+    // Stage b covers the first failing date only for a group with files of its own.
+    const dates = [...new Set([...Object.keys(before), ...(filesOf(group) ? [] : [group.firstFailingDate])])];
+    const suite = grouped.problems.length ? grouped.problems : await datesChecked(job, cwd, run, before, dates);
+    if (suite.length) return { problems: suite, rule: refusalRule(suite, []), gatePath: run.gatePath };
+    const slower = grouped.today ? await speedChecked(job, group, grouped.today) : [];
+    return { problems: slower, rule: slower.length ? 'slower-suite' : undefined, gatePath: run.gatePath };
   }
 
   /** Stage everything, then the diff of the fix against the cloned upstream head. */
@@ -304,7 +387,26 @@ export function realTools(options: RealToolsOptions): CrewTools {
       return (await firstFailingDay(start, new Date(group.failsAt), fails)).toISOString();
     },
 
-    async fix(job, group, diagnosis, handBack) {
+    async fix(job, group, diagnosis, handBack, attempt) {
+      return (await fixOnce(job, group, attempt, () => tirion(job, group, diagnosis, handBack))).summary;
+    },
+
+    /** Stages a to d on the fix (put back first if it was made before a stop), then (e) the pull request and its quality gate. */
+    async gate(job, group, before, attempt): Promise<GateVerdict> {
+      const dir = worktree(job, group);
+      const { diff } = await fixOnce(job, group, attempt, async () => 'the worktree as the gate found it');
+      const checked = await checks(job, dir, group, before, diff);
+      const published = checked.problems.length ? undefined : await publish(job, dir, group, diff);
+      const decision = decide({ problems: checked.problems, qualityGate: published?.qualityGate ?? null, attempt });
+      if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
+      const rule = decision.action === 'merge' ? undefined : (checked.rule ?? refusalRule([], []));
+      const { gatePath } = checked;
+      return { ...decision, rule, files: diffStat(diff), gatePath, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject: published?.sonarProject };
+    },
+  };
+
+  /** Tirion's run on one group in its worktree; returns a short summary. */
+  async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<string> {
       const dir = worktree(job, group);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, group.id), run);
       await install(job, dir, 'fixer');
@@ -322,20 +424,46 @@ export function realTools(options: RealToolsOptions): CrewTools {
       });
       const result = await heavy(() => runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night }));
       return `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`;
-    },
+  }
 
-    /** Policy first (no suite run), then the suite checks cheapest first, then the pull request and its quality gate. */
-    async gate(job, group, before, attempt): Promise<GateVerdict> {
-      const dir = worktree(job, group);
-      const diff = await fixDiff(dir);
-      const policyIssues = policyProblems(checkPolicy(diff));
-      const suiteIssues = policyIssues.length ? [] : await suiteChecks(job, dir, group, before, shortHash(diff));
-      const problems = [...suiteIssues, ...policyIssues];
-      const published = problems.length ? undefined : await publish(job, dir, group, diff);
-      const decision = decide({ problems, qualityGate: published?.qualityGate ?? null, attempt });
-      if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
-      const rule = decision.action === 'merge' ? undefined : refusalRule(suiteIssues, policyIssues);
-      return { ...decision, rule, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject: published?.sonarProject };
-    },
-  };
+  /**
+   * The fix of one group and attempt as a durable unit: its diff against the base and Tirion's summary, keyed by repo,
+   * commit, group and attempt. Done before a stop, its diff is put back into a fresh worktree and Tirion is not run again.
+   */
+  async function fixOnce(job: RepoJob, group: DatedGroup, attempt: number, work: () => Promise<string>): Promise<SavedFix> {
+    const unit: Unit = { role: 'fixer', repo: job.repo, kind: 'fix', commit: await commitOf(repoDir(job)), at: `${group.id}#${attempt}`, label: `the fix of ${group.id}` };
+    let ran = false;
+    const made = async () => {
+      ran = true;
+      const summary = await work();
+      return { diff: await fixDiff(worktree(job, group)), summary };
+    };
+    const reused = () => `${group.id} fixed before the stop, diff re-applied, Tirion not run again`;
+    const fix = await once(unit, made, { describe: (f) => f.summary, reused });
+    if (!ran) await reapply(job, group, fix.diff);
+    return fix;
+  }
+
+  /** A fresh worktree on the base with the saved diff applied, unless the worktree already holds exactly that diff. */
+  async function reapply(job: RepoJob, group: DatedGroup, diff: string): Promise<void> {
+    const dir = worktree(job, group);
+    if (existsSync(dir) && (await fixDiff(dir)) === diff) return;
+    const repo = repoDir(job);
+    await run({ command: 'git', args: ['worktree', 'remove', '--force', dir], cwd: repo });
+    rmSync(dir, { recursive: true, force: true });
+    await sh('git', ['worktree', 'prune'], repo);
+    await sh('git', ['worktree', 'add', '-B', fixBranch(job.repo, group.id), dir, 'origin/HEAD'], repo);
+    if (diff.trim()) {
+      const patch = `${dir}.patch`;
+      writeFileSync(patch, diff);
+      await sh('git', ['apply', '--index', patch], dir);
+      rmSync(patch, { force: true });
+    }
+    await install(job, dir, 'fixer');
+  }
+}
+
+interface SavedFix {
+  diff: string;
+  summary: string;
 }

@@ -117,14 +117,17 @@ function killedSince(stateDir: string) {
   }
 }
 
-test('after a stop no finished install, suite run, probe or gate run is done again; each reuse is logged once', async () => {
+test('after a stop no finished install, suite run, probe, fix or gate run is done again; each reuse is logged once', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tbn-resume-'));
   const seen: ProcessRequest[] = [];
   const fake = fakeRunner(seen);
   const run: ProcessRunner = async (request) => {
     if (request.command === 'npm ci') mkdirSync(join(request.cwd ?? '', 'node_modules'), { recursive: true });
-    // A fix that passes the policy, so the gate runs the suite.
-    if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+    // A fix that passes the policy, so the gate runs the suite; its worktree is still there after a stop.
+    if (request.args?.[0] === 'diff') {
+      mkdirSync(request.cwd ?? '', { recursive: true });
+      return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+    }
     return fake(request);
   };
   const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
@@ -152,11 +155,12 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
   assert.equal(othersCode(), first, 'nothing of other people ran again');
 
   const { log } = night();
-  const reused = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.includes('already done before the stop')).map((line) => line.slice(6));
+  const reused = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.endsWith('not run again')).map((line) => line.slice(6));
   assert.ok(reused.includes('traveller acme/pki.js: 2027-01-01 already done before the stop (1 new failures), not run again'), reused.join('\n'));
   assert.ok(reused.includes('traveller acme/pki.js: the install already done before the stop (same lockfile, dependencies present), not run again'));
   assert.ok(reused.some((line) => line.startsWith('bisector acme/pki.js: the probe of the suite (1 test) at ')));
   assert.ok(reused.includes('gatekeeper acme/pki.js: the gate run at today already done before the stop (0 failed), not run again'));
+  assert.ok(reused.includes('fixer acme/pki.js: suite@2027-01-01 fixed before the stop, diff re-applied, Tirion not run again'), reused.join('\n'));
   assert.equal(new Set(reused).size, reused.length, 'each reuse is logged once');
   const data = collectReport(new Ledger({ dir: join(dir, 'state') }), readEvents(log.eventsPath));
   assert.deepEqual([data.broke.reusedUnits, data.broke.repeatedUnits], [reused.length, 0]);
@@ -190,18 +194,20 @@ test('the gate checks the policy first: a date-bump is handed back once, then re
   assert.ok(!seen.some((r) => r.shell || r.command === 'gh' || r.command === 'sonar-scanner'));
 });
 
-test('the gate runs the group\'s file at its date, then the full suite at the urgent dates, then at the quiet ones', async () => {
+const TEST_ONLY_FIX = ['diff --git a/test/cert.test.js b/test/cert.test.js', '--- a/test/cert.test.js', '+++ b/test/cert.test.js', '@@ -1,1 +1,1 @@', '-a', '+b', ''].join('\n');
+
+test('the gate runs the group\'s file at its date and today, then the whole suite (or only the changed test files) date by date', async () => {
   const FILE = 'test/cert.test.js';
   const [D1, D3, D2] = ['2027-01-01T00:00:05.000Z', '2028-02-29T00:00:05.000Z', '2038-01-19T03:14:10.000Z'];
   const green = { [`${FILE}::cert valid`]: 'pass' as const, [`${FILE}::parse`]: 'pass' as const };
   const before: Record<string, TestResults> = { [TODAY]: green, [D1]: { ...green, [`${FILE}::cert valid`]: 'fail' }, [D3]: green, [D2]: green };
   const group = dated([{ testId: `${FILE}::cert valid`, dates: [D1], output: '' }], before, '2026-12-31T00:00:00.000Z');
-  const gateRuns = async (groupPasses: boolean) => {
+  const gateRuns = async (groupPasses: boolean, diff = CLEAN_FIX) => {
     const runs: string[] = [];
     const dir = mkdtempSync(join(tmpdir(), 'tbn-gate-'));
     // The fix makes the file pass; the full suite still breaks at 2038.
     const run: ProcessRunner = async (request) => {
-      if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+      if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: diff, stderr: '', timedOut: false };
       if (!request.shell) return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
       const offset = request.env?.TIMEBOMB_OFFSET_MS;
       const year = offset ? String(new Date(Date.now() + Number(offset)).getUTCFullYear()) : 'today';
@@ -213,17 +219,27 @@ test('the gate runs the group\'s file at its date, then the full suite at the ur
       return { exitCode: failures.length ? 1 : 0, stdout: JSON.stringify(report), stderr: '', timedOut: false };
     };
     const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {} });
-    return { verdict: await t.gate({ ...JOB, format: 'mocha' as const }, group, before, 1), runs };
+    const verdict = await t.gate({ ...JOB, format: 'mocha' as const }, group, before, 1).catch((error: Error) => error);
+    return { verdict, runs };
   };
 
   const cheap = await gateRuns(false);
   assert.deepEqual(cheap.runs, ['file 2026'], 'a failing file stops the gate before any full-suite run');
-  assert.equal(cheap.verdict.action, 'retry');
+  assert.ok(!(cheap.verdict instanceof Error) && cheap.verdict.action === 'retry');
 
   const full = await gateRuns(true);
-  assert.deepEqual(full.runs, ['file 2026', 'full today', 'full 2026', 'full 2027', 'full 2028', 'full 2038']);
+  assert.deepEqual(full.runs, ['file 2026', 'file today', 'full today', 'full 2027', 'full 2028', 'full 2038']);
+  assert.ok(!(full.verdict instanceof Error));
   assert.equal(full.verdict.action, 'retry');
+  assert.equal(full.verdict.rule, 'a suite');
   assert.equal(full.verdict.reason, `1 test(s) fail at ${D2}: ${FILE}::cert valid`);
+  assert.equal(full.verdict.gatePath, 'full suite: the fix changes src/cert.js, so the whole suite runs at every date');
+  assert.deepEqual(full.verdict.files, [{ path: 'src/cert.js', added: 1, removed: 1 }]);
+
+  // A fix of test files only runs just that file at every date, then the speed check before the fix, then publishes.
+  const testOnly = await gateRuns(true, TEST_ONLY_FIX);
+  assert.deepEqual(testOnly.runs, ['file 2026', 'file today', 'file today', 'file 2027', 'file 2028', 'file 2038', 'file today']);
+  assert.match(String(testOnly.verdict), /GITHUB_TOKEN, SONAR_TOKEN and SONAR_ORG are needed to publish a fix/);
 });
 
 test('refusalRule names the first broken gate rule; sonarProjectKey puts our organization before the fork', () => {

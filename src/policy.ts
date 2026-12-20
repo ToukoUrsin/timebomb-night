@@ -170,7 +170,7 @@ function firstChange(file: FileDiff): Change | undefined {
   return block?.removed[0] ?? block?.added[0];
 }
 
-function isTestPath(path: string): boolean {
+export function isTestPath(path: string): boolean {
   return TEST_DIR.test(path) || TEST_FILE.test(path);
 }
 

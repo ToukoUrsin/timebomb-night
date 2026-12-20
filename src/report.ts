@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
-import { reporterOpening, type BombOutcome } from './crew.ts';
+import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
 import type { PullRequest } from './github.ts';
 import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
@@ -28,6 +28,10 @@ export interface FixedBomb {
   qualityGate?: string | null;
   /** The page of our fork's SonarQube Cloud project. */
   sonarProject?: string;
+  /** The files Tirion changed, with added and removed lines. */
+  files?: FileChange[];
+  /** Which suite checks the gate ran, and why. */
+  gatePath?: string;
 }
 
 export interface RefusedBomb {
@@ -39,6 +43,7 @@ export interface RefusedBomb {
   /** Set when the fix got as far as a pull request (a quality gate refusal). */
   pr?: PullRequest;
   sonarProject?: string;
+  gatePath?: string;
 }
 
 export interface ReportData {
@@ -193,12 +198,20 @@ function readDecision(item: unknown): Decision | undefined {
     pr,
     qualityGate: optionalText(item.qualityGate),
     sonarProject: optionalText(item.sonarProject),
+    files: Array.isArray(item.files) ? item.files.flatMap(readFileChange) : undefined,
+    gatePath: optionalText(item.gatePath),
   };
 }
 
-const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject }: Decision): FixedBomb => ({ repo, group, attempts, pr, qualityGate, sonarProject });
-const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject }: Decision): RefusedBomb =>
-  ({ repo, group, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }) });
+function readFileChange(item: unknown): FileChange[] {
+  if (!isObject(item) || !isText(item.path)) return [];
+  return [{ path: item.path, added: amount(item.added), removed: amount(item.removed) }];
+}
+
+const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath }: Decision): FixedBomb =>
+  ({ repo, group, attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }) });
+const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject, gatePath }: Decision): RefusedBomb =>
+  ({ repo, group, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
 
 const readCannotRun = (item: unknown) => (isObject(item) && isText(item.repo) ? { repo: item.repo, reason: String(item.reason ?? '') } : undefined);
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
@@ -359,6 +372,9 @@ const CLOCK_SECTION = [
   '',
 ];
 
+/** "src/a.js +3 -1, test/a.js +1 -1", or "not recorded" for an older outcome. */
+const filesChanged = (files?: FileChange[]) => (files ? files.map((f) => `${f.path} +${f.added} -${f.removed}`).join(', ') || 'none' : 'not recorded');
+
 const foundRow = (b: FoundBomb) => [b.repo, b.group, b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
 
 export function renderMarkdown(data: ReportData, opening: string): string {
@@ -371,10 +387,10 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
     ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'], data.found.map(foundRow), 'No time bombs found.'),
-    ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project'],
-      data.fixed.map((b) => [b.repo, b.group, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none']), 'Nothing was merged.'),
-    ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project'],
-      data.refused.map((b) => [b.repo, b.group, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none']), 'Nothing was refused.'),
+    ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project', 'Files changed', 'Gate path'],
+      data.fixed.map((b) => [b.repo, b.group, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
+    ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project', 'Gate path'],
+      data.refused.map((b) => [b.repo, b.group, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none', b.gatePath ?? 'not recorded']), 'Nothing was refused.'),
     ...table('Found, not fixed tonight', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
       data.notTonight.map(foundRow), 'Every group found was worked on tonight.'),
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],

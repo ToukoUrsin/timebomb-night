@@ -146,9 +146,9 @@ test('a step that outlives the step timeout is stopped, logged, and its repo mar
   assert.equal(await runRepo(JOB, deps), 'failed');
   assert.equal(deps.ledger.job(JOB.repo)?.status, 'failed');
   assert.ok(events(deps.dir).some((e) => e.role === 'traveller' && e.data?.event === 'timeout'));
-  assert.equal(stepTimeoutMs({}), 45 * 60_000);
+  assert.equal(stepTimeoutMs({}), 120 * 60_000);
   assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: '2' }), 120_000);
-  assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: 'x' }), 45 * 60_000);
+  assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: 'x' }), 120 * 60_000);
 });
 
 test('a tool step that fails with an error marks the repo failed, never done with no time bombs', async () => {

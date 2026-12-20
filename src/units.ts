@@ -12,7 +12,7 @@ export interface Unit {
   /** Who logs it: traveller, bisector, fixer or gatekeeper. */
   role: string;
   repo: string;
-  /** install, suite, confirm, probe, gate-group or gate. */
+  /** install, suite, confirm, probe, fix, gate-files, speed or gate. */
   kind: string;
   /** The commit the work ran on (for an install: the lockfile's hash). */
   commit: string;
@@ -37,6 +37,8 @@ export interface OnceOptions<T> {
   describe: (value: T) => string;
   /** False when the recorded work is gone (e.g. node_modules deleted): the unit runs again, on purpose. */
   stillValid?: () => boolean;
+  /** The whole reuse line after "<repo>: ", when the default one does not say enough. */
+  reused?: (value: T) => string;
 }
 
 export type DoOnce = <T>(unit: Unit, work: () => Promise<T>, options: OnceOptions<T>) => Promise<T>;
@@ -48,9 +50,10 @@ export function unitKey(unit: Unit): string {
   return ['unit', unit.repo, unit.commit, unit.kind, unit.at, ...files].join(':');
 }
 
-function logReuse<T>(unit: Unit, key: string, record: UnitRecord<T>, describe: string, deps: { ledger: Ledger; log?: RunLog }): void {
+function logReuse<T>(unit: Unit, key: string, record: UnitRecord<T>, options: OnceOptions<T>, deps: { ledger: Ledger; log?: RunLog }): void {
   if (record.process === THIS_PROCESS || record.reuseLogged) return;
-  const message = `${unit.repo}: ${unit.label} already done before the stop (${describe}), not run again`;
+  const line = options.reused?.(record.value) ?? `${unit.label} already done before the stop (${options.describe(record.value)}), not run again`;
+  const message = `${unit.repo}: ${line}`;
   deps.log?.write(unit.role, message, { repo: unit.repo, event: 'unit.reused', unit: key });
   deps.ledger.saveRecord(key, { ...record, reuseLogged: true });
 }
@@ -65,7 +68,7 @@ export function unitsOnce(ledger: Ledger, log?: RunLog, now: () => Date = () => 
     const saved = ledger.record<UnitRecord<Awaited<ReturnType<typeof work>>>>(key);
     const valid = options.stillValid?.() ?? true;
     if (saved && valid) {
-      logReuse(unit, key, saved, options.describe(saved.value), { ledger, log });
+      logReuse(unit, key, saved, options, { ledger, log });
       return saved.value;
     }
     const value = await work();

@@ -8,7 +8,7 @@ import { runRepo } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
 import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, replayProblems, reportFacts, writeReport } from '../src/report.ts';
-import { JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
+import { FIX_FILES, GATE_PATH, JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const NOW = () => new Date('2026-12-21T07:24:00Z');
 
@@ -34,7 +34,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
     ['test/b.js@2027-01-01', ['test/b.js::t2'], '2026-12-31T00:00:00.000Z', 10, true],
     ['test/c.js@2038-01-19', ['test/c.js::t4'], '2038-01-18T00:00:00.000Z', 4046, false],
   ]);
-  assert.deepEqual(data.fixed, [{ repo: JOB.repo, group: 'test/a.js@2027-01-01', attempts: 1, pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT }]);
+  assert.deepEqual(data.fixed, [{ repo: JOB.repo, group: 'test/a.js@2027-01-01', attempts: 1, pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT, files: FIX_FILES, gatePath: GATE_PATH }]);
   assert.deepEqual(data.refused.map((b) => [b.group, b.rule, b.attempts]), [['test/b.js@2027-01-01', 'b policy date-bump', 2]]);
   assert.deepEqual(data.undecided, []);
   assert.deepEqual(data.notTonight.map((b) => b.group), ['test/c.js@2038-01-19']);
@@ -44,8 +44,8 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const md = readFileSync(written.markdownPath, 'utf8');
   assert.match(md, /^# Morning report, 2026-12-21/);
   assert.match(md, /The clocks went forward on 1 repo and 3 time bomb groups went off\./);
-  assert.ok(md.includes(`| acme/pki.js | test/a.js@2027-01-01 | https://github.com/us/pki.js/pull/7 | OK | ${SONAR_PROJECT} |`));
-  assert.ok(md.includes('| acme/pki.js | test/b.js@2027-01-01 | b policy date-bump | policy date-bump at test/a.js:4 | none | none |'));
+  assert.ok(md.includes(`| acme/pki.js | test/a.js@2027-01-01 | https://github.com/us/pki.js/pull/7 | OK | ${SONAR_PROJECT} | src/cert.js +2 -1 | ${GATE_PATH} |`));
+  assert.ok(md.includes('| acme/pki.js | test/b.js@2027-01-01 | b policy date-bump | policy date-bump at test/a.js:4 | none | none | not recorded |'));
   assert.match(md, /## Found, not fixed tonight[\s\S]*\| acme\/pki\.js \| test\/c\.js@2038-01-19 \| 1 \| 2038-01-18 \| 4046 \|/);
   assert.match(md, /Flaky tests dropped: t3 \(acme\/pki\.js\)/);
   assert.match(md, /## How the clock was moved\n\n- In Node suites the crew moves JavaScript's Date[\s\S]*moved only under libfaketime/);

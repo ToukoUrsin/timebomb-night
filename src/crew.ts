@@ -43,7 +43,7 @@ const ROLE: Record<CrewStep, string> = {
   record: 'recorder',
 };
 export const MODEL_TIMEOUT_MS = 120_000;
-const DEFAULT_STEP_TIMEOUT_MIN = 45;
+const DEFAULT_STEP_TIMEOUT_MIN = 120;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SUMMARY_CHARS = 240;
 
@@ -94,11 +94,22 @@ export interface DatedGroup extends BombGroup {
 /** What the ledger keeps of a found group ("found:<repo>"): the group without its failure output. */
 export type FoundGroup = Omit<DatedGroup, 'output' | 'id' | 'failsAt' | 'passesAt'> & { group: string };
 
+/** One file the fix changed, with its added and removed lines. */
+export interface FileChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
 export interface GateVerdict {
   action: 'merge' | 'retry' | 'refuse';
   reason?: string;
-  /** Which gate rule refused: "a suite", "b policy <rule>", "c quality gate" or "error". */
+  /** Which gate rule refused: "b policy <rule>", "a suite", "slower-suite", "c quality gate" or "error". */
   rule?: string;
+  /** The files Tirion changed. */
+  files?: FileChange[];
+  /** Which suite checks the gate ran, and why: "test files only: ..." or "full suite: ...". */
+  gatePath?: string;
   pr?: PullRequest;
   qualityGate?: string | null;
   /** The page of our fork's SonarQube Cloud project. */
@@ -119,6 +130,8 @@ export interface BombOutcome {
   pr?: PullRequest;
   qualityGate?: string | null;
   sonarProject?: string;
+  files?: FileChange[];
+  gatePath?: string;
 }
 
 /** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */
@@ -126,8 +139,8 @@ export interface CrewTools {
   traveller(job: RepoJob): Promise<TravelReport>;
   /** The first failing day (ISO) of one bomb group, probing only its test files. */
   bisect(job: RepoJob, group: BombGroup): Promise<string>;
-  /** One Fixer run (Tirion) for one group; returns a short summary. */
-  fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<string>;
+  /** One Fixer run (Tirion) for one group and attempt; returns a short summary. */
+  fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack: string | undefined, attempt: number): Promise<string>;
   /** The Gatekeeper for one group's current fix; merges when every rule holds. */
   gate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
 }
@@ -141,12 +154,15 @@ export interface CrewDeps {
   /** The LLM; without one every agent answers with its fallback. */
   model?: ModelProvider;
   modelTimeoutMs?: number;
-  /** A crew step running longer is stopped and its repo marked failed (STEP_TIMEOUT_MIN, 45 minutes by default). */
+  /**
+   * A crew step running longer is stopped and its repo marked failed (STEP_TIMEOUT_MIN, 120 minutes by default: a gate
+   * on a big suite needs it); the units it finished stay in the ledger for the retry.
+   */
   stepTimeoutMs?: number;
   now?: () => Date;
 }
 
-/** STEP_TIMEOUT_MIN in milliseconds; 45 minutes when unset or not a positive number. */
+/** STEP_TIMEOUT_MIN in milliseconds; 120 minutes when unset or not a positive number. */
 export function stepTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const minutes = Number(env.STEP_TIMEOUT_MIN);
   return (Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_STEP_TIMEOUT_MIN) * 60_000;
@@ -329,7 +345,7 @@ async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
 function fixOnce(job: RepoJob, group: DatedGroup, diagnosis: string, attempt: number, handBack: string | undefined, deps: CrewDeps) {
   return once(deps.ledger, `fixer:${job.repo}:${group.id}:${attempt}`, async () => {
     try {
-      return await deps.tools.fix(job, group, diagnosis, handBack);
+      return await deps.tools.fix(job, group, diagnosis, handBack, attempt);
     } catch (error) {
       return `fixer failed: ${message(error)}`;
     }
@@ -370,7 +386,7 @@ async function gateGroup(job: RepoJob, group: DatedGroup, travel: TravelReport, 
 }
 
 function describeOutcome(outcome: BombOutcome): string {
-  if (outcome.status === 'fixed') return `${outcome.group} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate})`;
+  if (outcome.status === 'fixed') return `${outcome.group} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate}, ${outcome.gatePath ?? 'gate path not recorded'})`;
   return `${outcome.group} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}`;
 }
 

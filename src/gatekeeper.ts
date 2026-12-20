@@ -1,11 +1,14 @@
 // The Gatekeeper: a pure decision, no LLM. Merge only when the suite stays green on every date,
 // the fix policy passes and the pull request's quality gate is OK; one hand-back, then refusal.
 import { TODAY, type TestResults } from './clock.ts';
+import { duration } from './log.ts';
 import type { PolicyResult } from './policy.ts';
 
 /** The first fix plus one hand-back to the Fixer. */
 export const MAX_ATTEMPTS = 2;
 const LISTED_TESTS = 5;
+const SLOWER_LIMIT = 2;
+const MIN_COMPARED_MS = 1000;
 
 export interface GateInput {
   /** Every problem the checks found (suite, then policy); empty when they all passed. */
@@ -57,15 +60,12 @@ export function groupProblems(results: TestResults | null, fix: string[], date: 
 }
 
 /**
- * The dates of the full-suite gate runs. `urgent`: today, the group's first failing date and every run date where a
- * test that passed today failed before. `quiet`: the other run dates, run only once the urgent ones pass.
+ * The speed check: the group's test files may take at most SLOWER_LIMIT times as long at today with the fix as before
+ * it. Runs under MIN_COMPARED_MS count as that long, so a few milliseconds of noise never refuse a fix.
  */
-export function gateDates(before: Record<string, TestResults>, firstFailingDate: string): { urgent: string[]; quiet: string[] } {
-  const today = before[TODAY] ?? {};
-  const hadFailures = (date: string) => Object.keys(today).some((id) => today[id] === 'pass' && before[date][id] !== 'pass');
-  const runDates = Object.keys(before).filter((date) => date !== TODAY);
-  const urgent = [...new Set([TODAY, firstFailingDate, ...runDates.filter(hadFailures)])];
-  return { urgent, quiet: runDates.filter((date) => !urgent.includes(date)) };
+export function speedProblems(beforeMs: number, afterMs: number): string[] {
+  if (afterMs <= SLOWER_LIMIT * Math.max(beforeMs, MIN_COMPARED_MS)) return [];
+  return [`the group's tests take ${duration(afterMs)} at today with the fix, ${duration(beforeMs)} before it (more than ${SLOWER_LIMIT}x)`];
 }
 
 /** Rule b: every policy violation, named by rule and line. */

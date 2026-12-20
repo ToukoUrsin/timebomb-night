@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TODAY, type TestResults } from '../src/clock.ts';
-import { decide, gateDates, groupProblems, policyProblems, suiteProblems, type GateDecision } from '../src/gatekeeper.ts';
+import { decide, groupProblems, speedProblems, policyProblems, suiteProblems, type GateDecision } from '../src/gatekeeper.ts';
 import type { PolicyResult } from '../src/policy.ts';
 
 const D1 = '2027-01-01T00:00:05.000Z';
@@ -65,10 +65,8 @@ test('gatekeeper: the cheap group check needs every test of the group to pass at
   assert.deepEqual(groupProblems(null, ['cert'], D1), [`no results for the group's files at ${D1}`]);
 });
 
-test('gatekeeper: full runs go first at today, the group\'s date and the dates with failures, the quiet dates last', () => {
-  const D3 = '2028-02-29T00:00:05.000Z';
-  const runs = { ...before, [D1]: green, [D3]: green };
-  const firstFailing = '2027-12-31T00:00:00.000Z';
-  assert.deepEqual(gateDates(runs, firstFailing), { urgent: [TODAY, firstFailing, D2], quiet: [D1, D3] });
-  assert.deepEqual(gateDates(before, D1), { urgent: [TODAY, D1, D2], quiet: [] });
+test('gatekeeper: the group\'s tests may take at most twice as long with the fix; runs under a second count as one', () => {
+  assert.deepEqual(speedProblems(4_000, 8_000), []);
+  assert.deepEqual(speedProblems(4_000, 9_000), ["the group's tests take 9s at today with the fix, 4s before it (more than 2x)"]);
+  assert.deepEqual(speedProblems(10, 1_900), []);
 });

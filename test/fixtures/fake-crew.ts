@@ -50,13 +50,13 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
       note(`bisect ${group.file}`);
       return group.file === 'test/c.js' ? '2038-01-18T00:00:00.000Z' : '2026-12-31T00:00:00.000Z';
     },
-    async fix(_job, group, _diagnosis, handBack) {
+    async fix(_job, group, _diagnosis, handBack, _attempt) {
       note(`fix ${group.file}${handBack ? ' handback' : ''}`);
       return 'edited src/cert.js';
     },
     async gate(_job, group, _before, attempt): Promise<GateVerdict> {
       note(`gate ${group.file} ${attempt}`);
-      if (group.file === 'test/a.js') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT };
+      if (group.file === 'test/a.js') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT, files: FIX_FILES, gatePath: GATE_PATH };
       if (attempt === 1) return { action: 'retry', reason: 'policy date-bump at test/a.js:3' };
       if (options.crashInGate) process.kill(process.pid, 'SIGKILL');
       return { action: 'refuse', rule: 'b policy date-bump', reason: 'policy date-bump at test/a.js:4' };
@@ -65,6 +65,8 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
 }
 
 export const SONAR_PROJECT = 'https://sonarcloud.io/project/overview?id=night-org_us_pki.js';
+export const FIX_FILES = [{ path: 'src/cert.js', added: 2, removed: 1 }];
+export const GATE_PATH = 'full suite: the fix changes src/cert.js, so the whole suite runs at every date';
 
 export function fakeModel(callsFile: string): ModelProvider {
   return {
