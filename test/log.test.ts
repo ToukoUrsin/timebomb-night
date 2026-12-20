@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunLog, formatLine } from '../src/log.ts';
@@ -36,6 +36,25 @@ test('createRunLog writes the human log and events.jsonl', () => {
     { ts: '2026-12-21T03:12:00.000Z', role: 'system', message: 'process stopped' },
     event,
   ]);
+});
+
+test('the log recreates its folder when it was removed mid-night', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'tbn-log-')), 'runs');
+  const log = createRunLog({ dir, now: () => new Date('2026-12-20T02:41:00Z') });
+  log.write('scout', 'one');
+  rmSync(dir, { recursive: true });
+  log.write('scout', 'two');
+  assert.equal(readFileSync(log.humanPath, 'utf8'), '02:41 scout two\n');
+});
+
+test('a log write that cannot be done goes to stderr and never throws', (t) => {
+  const blocker = join(mkdtempSync(join(tmpdir(), 'tbn-log-')), 'file');
+  writeFileSync(blocker, '');
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const log = createRunLog({ dir: join(blocker, 'runs'), now: () => new Date('2026-12-20T02:41:00Z') });
+  assert.doesNotThrow(() => log.write('traveller', 'still running'));
+  const written = stderr.mock.calls.map((c) => String(c.arguments[0]));
+  assert.ok(written.some((text) => text.includes('02:41 traveller still running')), written.join(''));
 });
 
 test('createRunLog honours an explicit night date and appends across instances', () => {

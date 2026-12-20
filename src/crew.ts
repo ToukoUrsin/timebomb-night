@@ -78,7 +78,8 @@ export interface TravelReport {
   /** Per-test results before any fix, keyed by TODAY and each future date (the Gatekeeper's baseline). */
   before: Record<string, TestResults>;
   summary: string;
-  error?: string;
+  /** Set when the suite does not run here (no test passes today, the runner crashed, no known suite): the reason. */
+  cannotRun?: string;
 }
 
 export interface DatedBomb extends Bomb {
@@ -275,9 +276,15 @@ async function once<T>(ledger: Ledger, key: string, work: () => Promise<T>): Pro
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const outcomeKey = (repo: string, testId: string) => `outcome:${repo}:${testId}`;
+const cannotRunKey = (repo: string) => `cannot-run:${repo}`;
 
+/** A suite that does not run here stops the repo's workflow; runRepo then records it as "cannot-run", not failed. */
 async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport> {
   const travel = await deps.tools.traveller(job);
+  if (travel.cannotRun) {
+    deps.ledger.mark(cannotRunKey(job.repo), travel.cannotRun);
+    throw new Error(`the suite does not run here: ${travel.cannotRun}`);
+  }
   deps.ledger.mark(`flaky:${job.repo}`, travel.flaky);
   return travel;
 }
@@ -373,8 +380,8 @@ type Args = Record<string, unknown>;
  * A tool step. Each is idempotent through the ledger (every bisect, Fixer run, gate verdict, bomb outcome,
  * fork, push, pull request and merge is keyed and checked first), so it is declared idempotent: Omega's
  * durable tool journal replays a finished call and may safely re-run one that was cut off mid-way.
- * An error becomes the step's summary so one broken repo never stops the night; a step that outlives the step
- * timeout is logged and fails the workflow, so the repo is marked failed instead of blocking the night.
+ * An error or a step that outlives the step timeout is logged and fails the workflow, so the repo is marked failed
+ * (and gets its retry pass) instead of passing a failure on as "no time bombs" or blocking the night.
  */
 function crewTool(name: CrewStep, deps: CrewDeps, run: (args: Args) => Promise<object> | object) {
   const limitMs = deps.stepTimeoutMs ?? stepTimeoutMs();
@@ -387,9 +394,10 @@ function crewTool(name: CrewStep, deps: CrewDeps, run: (args: Args) => Promise<o
       try {
         return await withStepTimeout(Promise.resolve().then(() => run(args)), limitMs);
       } catch (error) {
-        if (!(error instanceof StepTimeoutError)) return { summary: `failed: ${message(error)}`, error: message(error) };
         const repo = (args.job as RepoJob).repo;
-        deps.log.write(ROLE[name], `${repo}: ${error.message}; the repo is marked failed`, { repo, step: name, event: 'timeout' });
+        const timedOut = error instanceof StepTimeoutError;
+        const what = timedOut ? error.message : `${name} failed: ${message(error)}`;
+        deps.log.write(ROLE[name], `${repo}: ${what}`, { repo, step: name, event: timedOut ? 'timeout' : 'step.failed', error: message(error) });
         throw error;
       }
     },
@@ -534,11 +542,28 @@ async function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?
   });
 }
 
-export type RepoResult = 'done' | 'failed' | 'skipped';
+export type RepoResult = 'done' | 'failed' | 'skipped' | 'cannot-run';
 
-/** Run one repo's workflow, resuming from its saved checkpoint when there is one; a finished repo is skipped. */
+/** How a repo's workflow error is recorded: "cannot-run" when its suite does not run here, else "failed". */
+function recordError(job: RepoJob, step: number, error: unknown, deps: CrewDeps): RepoResult {
+  const reason = deps.ledger.get(cannotRunKey(job.repo));
+  if (typeof reason === 'string') {
+    deps.ledger.saveJob(job.repo, { status: 'cannot-run', step, detail: { reason } });
+    deps.log.write('crew', `${job.repo}: the suite does not run here, skipped: ${reason}`, { repo: job.repo, event: 'cannot-run', reason });
+    return 'cannot-run';
+  }
+  deps.ledger.saveJob(job.repo, { status: 'failed', step, detail: { error: message(error) } });
+  deps.log.write('crew', `${job.repo}: stopped on an error: ${message(error)}`, { repo: job.repo, event: 'failed' });
+  return 'failed';
+}
+
+/**
+ * Run one repo's workflow, resuming from its saved checkpoint when there is one; a finished repo, or one whose suite
+ * does not run here, is skipped.
+ */
 export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult> {
-  if (deps.ledger.job(job.repo)?.status === 'done') return 'skipped';
+  const status = deps.ledger.job(job.repo)?.status;
+  if (status === 'done' || status === 'cannot-run') return 'skipped';
   const stateDir = deps.stateDir ?? deps.ledger.dir;
   const saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
   const step = saved ? stepNumber(saved) : 1;
@@ -556,9 +581,7 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
     if (result.status !== 'succeeded') throw new Error(`workflow ${result.status}`);
     return 'done';
   } catch (error) {
-    deps.ledger.saveJob(job.repo, { status: 'failed', step, detail: { error: message(error) } });
-    deps.log.write('crew', `${job.repo}: stopped on an error: ${message(error)}`, { repo: job.repo, event: 'failed' });
-    return 'failed';
+    return recordError(job, step, error, deps);
   }
 }
 

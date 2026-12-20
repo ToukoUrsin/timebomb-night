@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export interface LogEvent {
   ts: string;
@@ -35,23 +35,35 @@ export function formatLine(event: LogEvent): string {
   return `${hhmm} ${event.role} ${event.message.replace(/\s+/g, (space) => (space.includes('\n') ? ' ' : space))}`;
 }
 
+/**
+ * Append to a log file, recreating its folder when it was removed while the crew runs. A log write never fails a
+ * crew step: when the file cannot be written, the text goes to stderr instead.
+ */
+export function appendLog(path: string, text: string): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, text);
+  } catch (error) {
+    process.stderr.write(`cannot write ${path} (${(error as Error).message}): ${text}`);
+  }
+}
+
 export function createRunLog(options: RunLogOptions = {}): RunLog {
   const dir = options.dir ?? 'runs';
   const now = options.now ?? (() => new Date());
   const nightDate = options.nightDate ?? now().toISOString().slice(0, 10);
   const humanPath = join(dir, `night-${nightDate}.log`);
   const eventsPath = join(dir, 'events.jsonl');
-  mkdirSync(dir, { recursive: true });
 
   function record(role: string, message: string, data?: Record<string, unknown>): LogEvent {
     const event: LogEvent = { ts: now().toISOString(), role, message, ...(data ? { data } : {}) };
-    appendFileSync(eventsPath, `${JSON.stringify(event)}\n`);
+    appendLog(eventsPath, `${JSON.stringify(event)}\n`);
     return event;
   }
 
   function write(role: string, message: string, data?: Record<string, unknown>): LogEvent {
     const event = record(role, message, data);
-    appendFileSync(humanPath, `${formatLine(event)}\n`);
+    appendLog(humanPath, `${formatLine(event)}\n`);
     return event;
   }
 

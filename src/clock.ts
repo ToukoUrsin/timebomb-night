@@ -20,6 +20,9 @@ export const FUTURE_DATES = [
 export const DEFAULT_FAKETIME_LIB = '/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1';
 const DEFAULT_TIMEOUT_S = 600;
 const OUTPUT_TAIL = 4000;
+/** Failure messages kept per run, and lines kept of each in a log line or a reason. */
+const FAILURE_MESSAGES = 3;
+const ERROR_LINES = 3;
 
 // ---------- parsers ----------
 
@@ -43,6 +46,7 @@ function parseJsonLoose(text: string): unknown {
 interface MochaTest {
   fullTitle: string;
   file?: string;
+  err?: { message?: string };
 }
 
 interface MochaReport {
@@ -68,11 +72,13 @@ interface JestAssertion {
   fullName?: string;
   ancestorTitles?: string[];
   status: string;
+  failureMessages?: string[];
 }
 
 interface JestFile {
   name: string;
   status?: string;
+  message?: string;
   assertionResults?: JestAssertion[];
 }
 
@@ -168,6 +174,46 @@ const PARSERS: Record<ReportFormat, (text: string, root?: string) => TestResults
   junit: parseJunitXml,
 };
 
+// ---------- failure messages ----------
+
+function mochaFailures(text: string): string[] {
+  return ((parseJsonLoose(text) as MochaReport).failures ?? []).map((t) => t.err?.message ?? t.fullTitle);
+}
+
+function jestFailures(text: string): string[] {
+  const files = (parseJsonLoose(text) as { testResults?: JestFile[] }).testResults ?? [];
+  return files.flatMap((file) => {
+    const failed = (file.assertionResults ?? []).filter((t) => t.status === 'failed').flatMap((t) => t.failureMessages ?? []);
+    return failed.length || !file.message ? failed : [file.message];
+  });
+}
+
+/** node --test YAML: `error: 'text'` inline, or `error: |-` with the text on the next lines (the first one is kept). */
+const TAP_ERROR = /^[ \t]*error: (?:[|>]-?\n\s*)?['"]?(.*?)['"]?[ \t]*$/gm;
+const JUNIT_FAILURE = /<(?:failure|error)\b([^>]*)>/g;
+
+const FAILURE_PARSERS: Record<ReportFormat, (text: string) => string[]> = {
+  mocha: mochaFailures,
+  jest: jestFailures,
+  vitest: jestFailures,
+  tap: (text) => [...text.matchAll(TAP_ERROR)].map((m) => m[1]),
+  junit: (text) => [...text.matchAll(JUNIT_FAILURE)].map((m) => xmlAttrs(m[1]).message ?? 'failed'),
+};
+
+/** The first failure messages of one reporter output (none when it cannot be read). */
+export function failureMessages(format: ReportFormat, text: string): string[] {
+  try {
+    return FAILURE_PARSERS[format](text).filter(Boolean).slice(0, FAILURE_MESSAGES);
+  } catch {
+    return [];
+  }
+}
+
+/** The first non-empty lines of a message, on one line. */
+export function firstLines(text: string, count = ERROR_LINES): string {
+  return text.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, count).join(' / ');
+}
+
 /** Parse one reporter output; file paths become relative to `root`. Throws when it holds no test result. */
 export function parseResults(format: ReportFormat, text: string, root?: string): TestResults {
   const results = PARSERS[format](text, root);
@@ -200,6 +246,8 @@ export interface SuiteRun {
   /** The tail of stdout and stderr. */
   output: string;
   results?: TestResults;
+  /** The first failure messages the reporter gave. */
+  failures?: string[];
   error?: string;
 }
 
@@ -262,7 +310,8 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
     output: `${proc.stdout}${proc.stderr}`.slice(-OUTPUT_TAIL),
   };
   try {
-    return { ...run, results: parseResults(spec.format, resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout, root) };
+    const text = resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout;
+    return { ...run, results: parseResults(spec.format, text, root), failures: failureMessages(spec.format, text) };
   } catch (error) {
     return { ...run, error: proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message };
   }
@@ -284,6 +333,8 @@ export interface Detection {
   flaky: string[];
   /** Future dates where no run produced results although today did (the whole suite broke). */
   brokenDates: string[];
+  /** Set when the suite does not run here (no test passes today, or the runner crashed): no date was compared. */
+  cannotRun?: string;
 }
 
 export interface TravelOptions extends ClockOptions {
@@ -414,15 +465,39 @@ function unitRun(unit: SuiteUnit, label: string, today: SuiteRun | undefined, wo
   return once(unit, () => loggedRun(label, today, work, options), (run) => describeRun(run, today));
 }
 
+/** Why the suite cannot be compared across dates (no test passes today, or the runner crashed); else undefined. */
+export function cannotRunReason(today: SuiteRun): string | undefined {
+  const { passed, failed } = countRun(today, undefined);
+  if (passed > 0) return undefined;
+  const what = today.results ? `no test passes today (${passed} passed, ${failed} failed)` : `the runner gave no results (${today.error})`;
+  const error = firstLines(today.failures?.[0] ?? today.output);
+  return error ? `${what}: ${error}` : what;
+}
+
+/** The night's lines for a suite that does not run here: the reason, then the first failure messages. */
+function reportCannotRun(today: SuiteRun, reason: string, options: TravelOptions): void {
+  const say = options.progress ?? (() => {});
+  say(`the suite does not run here, no dates compared: ${reason}`, { event: 'suite.cannot-run', reason });
+  for (const [i, failure] of (today.failures ?? []).entries()) {
+    say(`failure ${i + 1} today: ${firstLines(failure)}`, { event: 'suite.failure', message: failure });
+  }
+}
+
 /**
  * Run the suite once today and once at every future date; only where new failures appear, run just their test files
  * once more to confirm them (a test that passes the second time is flaky and dropped). Then detect the time bombs.
+ * When the suite does not run here today, no future date is run: the result carries `cannotRun` instead.
  */
 export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): Promise<Detection & { runs: SuiteRun[] }> {
   const dates = (options.dates ?? FUTURE_DATES).map((d) => new Date(d));
   const total = dates.length + 1;
   const todayUnit: SuiteUnit = { kind: 'suite', at: TODAY, label: 'today' };
   const today = await unitRun(todayUnit, `the suite today (1/${total})`, undefined, () => runSuite(spec, undefined, options), options);
+  const cannotRun = cannotRunReason(today);
+  if (cannotRun) {
+    reportCannotRun(today, cannotRun, options);
+    return { runs: [today], bombs: [], flaky: [], brokenDates: [], cannotRun };
+  }
   const runs = [today];
   for (const [i, at] of dates.entries()) {
     const day = at.toISOString().slice(0, 10);

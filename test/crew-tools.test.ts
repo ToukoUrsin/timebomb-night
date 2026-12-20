@@ -68,12 +68,13 @@ test('a fleet entry with only "repo": the traveller clones from GitHub, detects 
   assert.equal((ledger.get('detect:acme/pki.js') as { plan: { format: string } }).plan.format, 'tap');
 });
 
-test('a repo the crew cannot tell how to test is skipped with the reason', async () => {
+test('a repo the crew cannot tell how to test is a suite that does not run here, with the reason', async () => {
   const seen: ProcessRequest[] = [];
   const { tools } = detectingTools(seen, { 'main.go': 'package main' });
   const travel = await tools.traveller({ repo: 'acme/go', dates: ['2027-01-01T00:00:05Z'], signals: [] });
   assert.deepEqual(travel.bombs, []);
-  assert.match(travel.summary, /^skipped: no package\.json, pyproject\.toml/);
+  assert.match(travel.cannotRun ?? '', /^no package\.json, pyproject\.toml/);
+  assert.match(travel.summary, /^the suite does not run here: no package\.json/);
   assert.equal(seen.length, 1, 'nothing runs after the clone');
 });
 

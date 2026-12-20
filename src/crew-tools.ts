@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
 import { TODAY, faketimeCommandLine, runSuite, suiteTimeoutMs, timeTravel, type Bomb, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
-import type { CrewTools, DatedBomb, GateVerdict, RepoJob } from './crew.ts';
+import type { CrewTools, DatedBomb, GateVerdict, RepoJob, TravelReport } from './crew.ts';
 import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
 import { decide, policyProblems, suiteProblems } from './gatekeeper.ts';
 import { GitHub } from './github.ts';
@@ -57,6 +57,11 @@ export function refusalRule(suite: string[], policy: string[]): string {
   if (suite.length) return 'a suite';
   if (policy.length) return `b ${policy[0].split(' at ')[0]}`;
   return 'c quality gate';
+}
+
+/** The traveller's report for a repo whose suite does not run here: nothing to compare, the reason kept. */
+function cannotRun(reason: string): TravelReport {
+  return { bombs: [], flaky: [], brokenDates: [], before: {}, summary: `the suite does not run here: ${reason}`, cannotRun: reason };
 }
 
 export function realTools(options: RealToolsOptions): CrewTools {
@@ -225,12 +230,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
   return {
     async traveller(job) {
       const dir = await checkout(job);
-      if (typeof dir !== 'string') {
-        return { bombs: [], flaky: [], brokenDates: [], before: {}, summary: `skipped: ${dir.skipped}`, error: dir.skipped };
-      }
+      if (typeof dir !== 'string') return cannotRun(dir.skipped);
       const commit = await commitOf(dir);
       const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit }, work, { describe });
       const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job), once: suiteOnce });
+      if (travel.cannotRun) return cannotRun(travel.cannotRun);
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
       const failing = travel.bombs.length;

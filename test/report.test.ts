@@ -26,7 +26,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const { dir, ledger, log } = await nightDone();
   const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: join(dir, 'runs'), log, now: NOW });
   const { data } = written;
-  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [] });
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [] });
   assert.deepEqual(data.found.map((b) => [b.testId, b.firstFailingDate, b.daysOfWarning]), [
     ['t1', '2026-12-31T00:00:00.000Z', 10],
     ['t2', '2026-12-31T00:00:00.000Z', 10],

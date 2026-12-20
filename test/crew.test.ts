@@ -19,6 +19,7 @@ import {
 } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
+import { collectReport, renderMarkdown } from '../src/report.ts';
 import { JOB, calls, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const CHILD = join(import.meta.dirname, 'fixtures', 'crew-child.ts');
@@ -138,6 +139,32 @@ test('a step that outlives the step timeout is stopped, logged, and its repo mar
   assert.equal(stepTimeoutMs({}), 45 * 60_000);
   assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: '2' }), 120_000);
   assert.equal(stepTimeoutMs({ STEP_TIMEOUT_MIN: 'x' }), 45 * 60_000);
+});
+
+test('a tool step that fails with an error marks the repo failed, never done with no time bombs', async () => {
+  for (const step of ['traveller', 'bisect'] as const) {
+    const deps = setup();
+    deps.tools[step] = async () => Promise.reject(new Error('git clone failed: network down'));
+    assert.equal(await runRepo(JOB, deps), 'failed');
+    assert.equal(deps.ledger.job(JOB.repo)?.status, 'failed');
+    assert.ok(!deps.ledger.has(`found:${JOB.repo}`), 'no "found nothing" is recorded');
+    assert.ok(events(deps.dir).some((e) => e.data?.event === 'step.failed' && e.data.step === step && /network down/.test(e.data.error)));
+    assert.deepEqual(collectReport(deps.ledger, events(deps.dir)).repos.failed, [JOB.repo]);
+    assert.ok(!calls(deps.callsFile).some((c) => c.startsWith('fix')), 'nothing after the failed step runs');
+  }
+});
+
+test('a suite that does not run here is recorded with its reason, skipped, and shown in the report', async () => {
+  const deps = setup();
+  const reason = 'no test passes today (0 passed, 21 failed): login failed';
+  deps.tools.traveller = async () => ({ bombs: [], flaky: [], brokenDates: [], before: {}, summary: 'x', cannotRun: reason });
+  assert.equal(await runRepo(JOB, deps), 'cannot-run');
+  assert.deepEqual([deps.ledger.job(JOB.repo)?.status, deps.ledger.job(JOB.repo)?.detail], ['cannot-run', { reason }]);
+  assert.ok(!calls(deps.callsFile).some((c) => c.startsWith('bisect')));
+  assert.equal(await runRepo(JOB, deps), 'skipped');
+  const data = collectReport(deps.ledger, events(deps.dir));
+  assert.deepEqual([data.repos.cannotRun, data.repos.failed], [[{ repo: JOB.repo, reason }], []]);
+  assert.match(renderMarkdown(data, ''), /Suites that do not run here \(skipped, no dates compared\): acme\/pki\.js \(no test passes today/);
 });
 
 test('stepNumber counts crew steps from the next node of a checkpoint', () => {

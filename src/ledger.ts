@@ -31,7 +31,8 @@ export function safeName(name: string): string {
   return name.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
-export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+/** "cannot-run": the repo's suite does not run here, so it is skipped (never retried). */
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cannot-run';
 
 export interface JobRecord {
   repo: string;

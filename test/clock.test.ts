@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import {
   DEFAULT_FAKETIME_LIB,
   TODAY,
+  cannotRunReason,
   detectBombs,
+  failureMessages,
   faketimeCommandLine,
   faketimeEnv,
   parseJestJson,
@@ -276,6 +278,50 @@ test('timeTravel runs today and every date once, and runs again only where new f
   assert.equal(lines[2], 'running the suite at 2027-01-01 (2/5)');
   assert.match(lines[9], /^the suite at 2038-01-19 \(5\/5\) finished in \d+s: 0 passed, 1 failed, 1 new failures vs today$/);
   assert.equal(lines[10], 'running the 1 new failure(s) at 2038-01-19 again to confirm them');
+});
+
+test('failureMessages reads the first three failure messages of every reporter format', () => {
+  const mocha = JSON.stringify({ failures: [1, 2, 3, 4].map((n) => ({ fullTitle: `t${n}`, err: { message: `boom ${n}` } })) });
+  assert.deepEqual(failureMessages('mocha', mocha), ['boom 1', 'boom 2', 'boom 3']);
+  const jest = JSON.stringify({
+    testResults: [
+      { name: 'a.test.js', assertionResults: [{ title: 'x', status: 'failed', failureMessages: ['Error: expected 2027'] }, { title: 'y', status: 'passed' }] },
+      { name: 'b.test.js', status: 'failed', message: 'Cannot find module puppeteer', assertionResults: [] },
+    ],
+  });
+  assert.deepEqual(failureMessages('jest', jest), ['Error: expected 2027', 'Cannot find module puppeteer']);
+  const junit = '<testcase classname="t" name="a"><failure message="assert 1 &lt; 0">x</failure></testcase><testcase name="b"><error>y</error></testcase>';
+  assert.deepEqual(failureMessages('junit', junit), ['assert 1 < 0', 'failed']);
+  const tap = "not ok 1 - a\n  ---\n  error: 'inline message'\n  ...\nnot ok 2 - b\n  ---\n  error: |-\n    block message\n    more\n  ...\n";
+  assert.deepEqual(failureMessages('tap', tap), ['inline message', 'block message']);
+  assert.deepEqual(failureMessages('mocha', 'not json'), []);
+});
+
+test('cannotRunReason: no test passing today, or no results at all, means the suite does not run here', () => {
+  assert.equal(cannotRunReason(run(TODAY, { a: 'pass', b: 'fail' })), undefined);
+  const failing = { ...run(TODAY, { a: 'fail', b: 'fail' }), failures: ['TypeError: page.goto is not a function\n    at x.js:1\n    at y.js:2\n    at z.js:3'] };
+  assert.equal(cannotRunReason(failing), 'no test passes today (0 passed, 2 failed): TypeError: page.goto is not a function / at x.js:1 / at y.js:2');
+  assert.equal(cannotRunReason(run(TODAY, undefined, '\nsh: jest: not found\n')), 'the runner gave no results (crashed): sh: jest: not found');
+});
+
+test('timeTravel compares no dates when no test passes today, and logs the first 3 failure messages', async () => {
+  const failing = Array.from({ length: 21 }, (_, i) => `not ok ${i + 1} - t${i}\n  ---\n  error: 'login failed ${i}'\n  ...`).join('\n');
+  const { calls, run: fake } = fakeRunner(() => failing);
+  const lines: string[] = [];
+  const result = await timeTravel(spec, { run: fake, env: {}, progress: (message) => lines.push(message) });
+  assert.equal(calls.length, 1, 'only the run today');
+  assert.deepEqual([result.bombs, result.flaky, result.brokenDates], [[], [], []]);
+  assert.equal(result.cannotRun, 'no test passes today (0 passed, 21 failed): login failed 0');
+  assert.deepEqual(lines.slice(2), [
+    'the suite does not run here, no dates compared: no test passes today (0 passed, 21 failed): login failed 0',
+    'failure 1 today: login failed 0',
+    'failure 2 today: login failed 1',
+    'failure 3 today: login failed 2',
+  ]);
+
+  const crashed = await timeTravel(spec, { run: fakeRunner(() => 'Segmentation fault').run, env: {} });
+  assert.match(crashed.cannotRun ?? '', /^the runner gave no results \(no test results in the tap output\): Segmentation fault$/);
+  assert.equal(crashed.runs.length, 1);
 });
 
 test('timeTravel re-runs just the files of new failures and drops a test that passes the second time', async () => {

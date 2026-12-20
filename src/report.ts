@@ -38,7 +38,14 @@ export interface RefusedBomb {
 
 export interface ReportData {
   generatedAt: string;
-  repos: { checked: number; done: number; failed: string[]; unfinished: string[] };
+  repos: {
+    checked: number;
+    done: number;
+    failed: string[];
+    unfinished: string[];
+    /** Repos skipped because their suite does not run here, with the first lines of the error. */
+    cannotRun: Array<{ repo: string; reason: string }>;
+  };
   found: FoundBomb[];
   fixed: FixedBomb[];
   refused: RefusedBomb[];
@@ -152,6 +159,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
       done: jobs.filter((j) => j.status === 'done').length,
       failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
       unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running').map((j) => j.repo),
+      cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
     },
     found,
     fixed: outcomes.filter((o) => o.status === 'fixed').map(toFixed),
@@ -222,6 +230,7 @@ function table(title: string, head: string[], rows: unknown[][], empty: string):
 function brokeSection(data: ReportData): string[] {
   const { broke, repos } = data;
   const flaky = broke.flaky.map((f) => `${f.testId} (${f.repo})`).join(', ') || 'none';
+  const cannotRun = repos.cannotRun.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
   return [
     '## What broke during the night',
     '',
@@ -230,6 +239,7 @@ function brokeSection(data: ReportData): string[] {
     `- Flaky tests dropped: ${flaky}`,
     `- Model answers replaced by a fallback: ${broke.modelFallbacks}`,
     `- Repos stopped by an error: ${repos.failed.join(', ') || 'none'}; unfinished: ${repos.unfinished.join(', ') || 'none'}`,
+    `- Suites that do not run here (skipped, no dates compared): ${cannotRun}`,
     '',
   ];
 }
