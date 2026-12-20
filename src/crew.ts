@@ -1,0 +1,533 @@
+// The Omega crew: Scout, Diagnoser and Reporter agents plus one durable workflow per repo
+// (scout -> traveller -> bisect -> diagnose -> fix -> gate -> record), checkpointed after every step.
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  AgentWorkflowRunner,
+  FileOmegaDurableTaskJournalStore,
+  OmegaRuntime,
+  ProviderRegistry,
+  ToolRegistry,
+  agentStep,
+  chatCompletionsModel,
+  defineWorkflow,
+  inputStep,
+  outputStep,
+  tool,
+  toolStep,
+  type AgentSpec,
+  type AgentWorkflow,
+  type AgentWorkflowCheckpoint,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+} from '@future-agi/omega-core';
+import type { Bomb, ReportFormat, TestResults } from './clock.ts';
+import { MAX_ATTEMPTS } from './gatekeeper.ts';
+import type { PullRequest } from './github.ts';
+import { readJson, safeName, writeJsonAtomic, type Ledger } from './ledger.ts';
+import type { RunLog } from './log.ts';
+import { NO_DIAGNOSIS } from './tirion.ts';
+
+/** The crew steps of one repo, in order; "step k of n" counts in this list. */
+export const CREW_STEPS = ['scout', 'traveller', 'bisect', 'diagnose', 'fix', 'gate', 'record'] as const;
+export type CrewStep = (typeof CREW_STEPS)[number];
+const ROLE: Record<CrewStep, string> = {
+  scout: 'scout',
+  traveller: 'traveller',
+  bisect: 'bisector',
+  diagnose: 'diagnoser',
+  fix: 'fixer',
+  gate: 'gatekeeper',
+  record: 'recorder',
+};
+export const MODEL_TIMEOUT_MS = 120_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SUMMARY_CHARS = 160;
+
+// ---------- the jobs ----------
+
+/** One candidate repo of fleet.json. */
+export interface FleetEntry {
+  /** owner/name of the upstream repository. */
+  repo: string;
+  cloneUrl: string;
+  language: string;
+  /** Install command, run with the real clock. */
+  install?: string;
+  /** Test command with a machine reporter. */
+  test: string;
+  format: ReportFormat;
+  resultFile?: string;
+}
+
+/** The input of one repo's workflow. */
+export interface RepoJob extends FleetEntry {
+  /** Future dates (ISO) to travel to. */
+  dates: string[];
+  /** The Scout's date-risk signals (SonarQube issues), one line each. */
+  signals: string[];
+}
+
+export interface TravelReport {
+  bombs: Bomb[];
+  flaky: string[];
+  brokenDates: string[];
+  /** Per-test results before any fix, keyed by TODAY and each future date (the Gatekeeper's baseline). */
+  before: Record<string, TestResults>;
+  summary: string;
+  error?: string;
+}
+
+export interface DatedBomb extends Bomb {
+  firstFailingDate: string;
+  daysOfWarning: number;
+}
+
+export interface GateVerdict {
+  action: 'merge' | 'retry' | 'refuse';
+  reason?: string;
+  /** Which gate rule refused: "a suite", "b policy <rule>", "c quality gate" or "error". */
+  rule?: string;
+  pr?: PullRequest;
+  qualityGate?: string | null;
+}
+
+export interface BombOutcome {
+  repo: string;
+  testId: string;
+  firstFailingDate: string;
+  daysOfWarning: number;
+  status: 'fixed' | 'refused';
+  attempts: number;
+  reason?: string;
+  rule?: string;
+  pr?: PullRequest;
+  qualityGate?: string | null;
+}
+
+/** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */
+export interface CrewTools {
+  traveller(job: RepoJob): Promise<TravelReport>;
+  /** The first failing day (ISO) of one bomb. */
+  bisect(job: RepoJob, bomb: Bomb): Promise<string>;
+  /** One Fixer run (Tirion) for one bomb; returns a short summary. */
+  fix(job: RepoJob, bomb: DatedBomb, diagnosis: string, handBack?: string): Promise<string>;
+  /** The Gatekeeper for one bomb's current fix; merges when every rule holds. */
+  gate(job: RepoJob, bomb: DatedBomb, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
+}
+
+export interface CrewDeps {
+  ledger: Ledger;
+  log: RunLog;
+  tools: CrewTools;
+  /** Where checkpoints and tool journals live; the ledger's dir by default. */
+  stateDir?: string;
+  /** The LLM; without one every agent answers with its fallback. */
+  model?: ModelProvider;
+  modelTimeoutMs?: number;
+  now?: () => Date;
+}
+
+// ---------- agents with a fallback for every LLM call ----------
+
+/** The OpenAI-compatible model from OMEGA_BASE_URL, OMEGA_API_KEY and OMEGA_MODEL, or undefined when unset. */
+export function crewModel(env: NodeJS.ProcessEnv = process.env): ModelProvider | undefined {
+  if (!env.OMEGA_BASE_URL || !env.OMEGA_MODEL) return undefined;
+  return chatCompletionsModel({
+    id: 'omega',
+    baseUrl: env.OMEGA_BASE_URL,
+    apiKey: env.OMEGA_API_KEY,
+    model: env.OMEGA_MODEL,
+    totalTimeoutMs: MODEL_TIMEOUT_MS,
+  });
+}
+
+type ModelAnswer = { response: ModelResponse } | { problem: string };
+
+async function askModel(model: ModelProvider | undefined, request: ModelRequest, timeoutMs: number): Promise<ModelAnswer> {
+  if (!model) return { problem: 'no model configured' };
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+  });
+  try {
+    const response = await Promise.race([model.generate(request), timeout]);
+    const text = typeof response.content === 'string' ? response.content.trim() : '';
+    return text ? { response: { content: text, usage: response.usage } } : { problem: 'empty answer' };
+  } catch (error) {
+    return { problem: (error as Error).message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface FallbackOptions {
+  log?: RunLog;
+  timeoutMs?: number;
+}
+
+/**
+ * A provider for one agent that never fails: no model, an error, an empty answer or a timeout
+ * all return `fallback`. Each call is logged with its token usage (the report's cost).
+ */
+export function withFallback(agent: string, model: ModelProvider | undefined, fallback: string, options: FallbackOptions = {}): ModelProvider {
+  return {
+    id: `${agent}-model`,
+    supports: ['text'],
+    async generate(request) {
+      const answer = await askModel(model, request, options.timeoutMs ?? MODEL_TIMEOUT_MS);
+      if ('problem' in answer) {
+        options.log?.write('model', `${agent}: ${answer.problem}, used the fallback`, { agent, fallback: true });
+        return { content: fallback };
+      }
+      const usage = answer.response.usage ?? {};
+      const data = { agent, fallback: false, inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, costUsd: usage.costUsd ?? 0 };
+      options.log?.write('model', `${agent}: ${data.inputTokens} in, ${data.outputTokens} out tokens`, data);
+      return answer.response;
+    },
+  };
+}
+
+function agentSpec(id: string, name: string, instructions: string): AgentSpec {
+  return { id, name, instructions, model: `${id}-model`, tools: [] };
+}
+
+export const SCOUT = agentSpec(
+  'scout',
+  'Scout',
+  'You scout open-source repositories for date and time bugs. Given SonarQube date/time issues, say in at most three plain sentences which files and tests look most at risk. Never invent findings.',
+);
+export const DIAGNOSER = agentSpec(
+  'diagnoser',
+  'Diagnoser',
+  'You diagnose time bombs: tests that pass today and fail at a future date. For each test, write a short plain diagnosis: the likely cause, the file/line if the output shows it, and what a real fix looks like (never freezing the clock or moving a date further out).',
+);
+export const REPORTER = agentSpec(
+  'reporter',
+  'Reporter',
+  'You write the opening of a morning report: exactly three short plain sentences, honest and a little funny. Use only the facts given; add no numbers that are not in them.',
+);
+const SCOUT_FALLBACK = 'No scout notes: the Time Traveller checks every test.';
+const DIAGNOSER_FALLBACK = NO_DIAGNOSIS;
+
+function crewProviders(deps: CrewDeps): ProviderRegistry {
+  const options = { log: deps.log, timeoutMs: deps.modelTimeoutMs };
+  return new ProviderRegistry()
+    .register(withFallback('scout', deps.model, SCOUT_FALLBACK, options))
+    .register(withFallback('diagnoser', deps.model, DIAGNOSER_FALLBACK, options));
+}
+
+/** The Reporter's opening: the model's three sentences, or `fallback` when the model cannot answer. */
+export async function reporterOpening(facts: string, fallback: string, options: FallbackOptions & { model?: ModelProvider } = {}): Promise<string> {
+  const providers = new ProviderRegistry().register(withFallback('reporter', options.model, fallback, options));
+  const runtime = new OmegaRuntime({ providers, tools: new ToolRegistry() });
+  try {
+    const output = await runtime.run(REPORTER, { input: `Facts from the ledger:\n${facts}` });
+    return typeof output.content === 'string' && output.content.trim() ? output.content.trim() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- the Scout's queue (code) ----------
+
+/** The night's queue: repos with more date-risk signals go first; ties keep the fleet order. */
+export function scoutQueue(fleet: FleetEntry[], signals: Record<string, string[]>, dates: readonly string[]): RepoJob[] {
+  return fleet
+    .map((entry) => ({ ...entry, dates: [...dates], signals: signals[entry.repo] ?? [] }))
+    .sort((a, b) => b.signals.length - a.signals.length);
+}
+
+// ---------- the steps behind the tools ----------
+
+/** Run `work` once per ledger key: a resume reads the recorded value instead of doing it again. */
+async function once<T>(ledger: Ledger, key: string, work: () => Promise<T>): Promise<T> {
+  if (ledger.has(key)) return ledger.get(key) as T;
+  const value = await work();
+  ledger.mark(key, value);
+  return value;
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const outcomeKey = (repo: string, testId: string) => `outcome:${repo}:${testId}`;
+
+async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport> {
+  const travel = await deps.tools.traveller(job);
+  deps.ledger.mark(`flaky:${job.repo}`, travel.flaky);
+  return travel;
+}
+
+async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
+  const now = (deps.now ?? (() => new Date()))().getTime();
+  const bombs: DatedBomb[] = [];
+  for (const bomb of travel.bombs ?? []) {
+    const dated = await once(deps.ledger, `bisect:${job.repo}:${bomb.testId}`, async () => {
+      const firstFailingDate = await deps.tools.bisect(job, bomb);
+      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS) };
+    });
+    bombs.push({ ...bomb, ...dated });
+  }
+  deps.ledger.mark(`found:${job.repo}`, bombs.map(({ output: _output, ...found }) => found));
+  const first = bombs.map((b) => `${b.testId} from ${b.firstFailingDate.slice(0, 10)}`).join(', ');
+  return { bombs, summary: bombs.length ? `${bombs.length} time bomb(s): ${first}` : 'no time bombs' };
+}
+
+function fixOnce(job: RepoJob, bomb: DatedBomb, diagnosis: string, attempt: number, handBack: string | undefined, deps: CrewDeps) {
+  return once(deps.ledger, `fixer:${job.repo}:${bomb.testId}:${attempt}`, async () => {
+    try {
+      return await deps.tools.fix(job, bomb, diagnosis, handBack);
+    } catch (error) {
+      return `fixer failed: ${message(error)}`;
+    }
+  });
+}
+
+async function fixStep(job: RepoJob, bombs: DatedBomb[], diagnosis: string, deps: CrewDeps) {
+  const open = bombs.filter((bomb) => !deps.ledger.has(outcomeKey(job.repo, bomb.testId)));
+  const results: string[] = [];
+  for (const bomb of open) results.push(`${bomb.testId}: ${await fixOnce(job, bomb, diagnosis, 1, undefined, deps)}`);
+  return { summary: open.length ? `Tirion worked on ${open.length} bomb(s). ${results.join('; ')}` : 'nothing to fix' };
+}
+
+async function verdictFor(job: RepoJob, bomb: DatedBomb, travel: TravelReport, attempt: number, deps: CrewDeps): Promise<GateVerdict> {
+  return once(deps.ledger, `verdict:${job.repo}:${bomb.testId}:${attempt}`, async () => {
+    try {
+      return await deps.tools.gate(job, bomb, travel.before ?? {}, attempt);
+    } catch (error) {
+      return { action: 'refuse', rule: 'error', reason: `the gate could not finish: ${message(error)}` };
+    }
+  });
+}
+
+/** The fix/gate loop of one bomb: the first fix, at most one hand-back, then merge or refusal. */
+async function gateBomb(job: RepoJob, bomb: DatedBomb, travel: TravelReport, diagnosis: string, deps: CrewDeps): Promise<BombOutcome> {
+  let handBack: string | undefined;
+  for (let attempt = 1; ; attempt++) {
+    await fixOnce(job, bomb, diagnosis, attempt, handBack, deps);
+    const verdict = await verdictFor(job, bomb, travel, attempt, deps);
+    if (verdict.action !== 'retry' || attempt >= MAX_ATTEMPTS) {
+      const { action, ...rest } = verdict;
+      const { testId, firstFailingDate, daysOfWarning } = bomb;
+      return { repo: job.repo, testId, firstFailingDate, daysOfWarning, status: action === 'merge' ? 'fixed' : 'refused', attempts: attempt, ...rest };
+    }
+    handBack = verdict.reason;
+  }
+}
+
+function describeOutcome(outcome: BombOutcome): string {
+  if (outcome.status === 'fixed') return `${outcome.testId} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate})`;
+  return `${outcome.testId} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}`;
+}
+
+/** Each bomb's outcome goes to the ledger as soon as it is decided, so a resume never decides it again. */
+async function gateStep(job: RepoJob, travel: TravelReport, bombs: DatedBomb[], diagnosis: string, deps: CrewDeps) {
+  const outcomes: BombOutcome[] = [];
+  for (const bomb of bombs) {
+    const key = outcomeKey(job.repo, bomb.testId);
+    const known = deps.ledger.has(key);
+    const outcome = await once(deps.ledger, key, () => gateBomb(job, bomb, travel, diagnosis, deps));
+    if (!known) deps.log.write('gatekeeper', `${job.repo}: ${describeOutcome(outcome)}`, { repo: job.repo, testId: bomb.testId, status: outcome.status });
+    outcomes.push(outcome);
+  }
+  const fixed = outcomes.filter((o) => o.status === 'fixed').length;
+  return { outcomes, summary: `${fixed} fixed, ${outcomes.length - fixed} refused` };
+}
+
+function recordStep(job: RepoJob, outcomes: BombOutcome[], deps: CrewDeps) {
+  const fixed = outcomes.filter((o) => o.status === 'fixed').length;
+  const detail = { bombs: outcomes.length, fixed, refused: outcomes.length - fixed };
+  deps.ledger.saveJob(job.repo, { status: 'done', step: CREW_STEPS.length, detail });
+  return { ...detail, summary: `done: ${detail.bombs} bomb(s), ${fixed} fixed, ${detail.refused} refused` };
+}
+
+// ---------- the workflow ----------
+
+type Args = Record<string, unknown>;
+
+/**
+ * A tool step. Each is idempotent through the ledger (every bisect, Fixer run, gate verdict, bomb outcome,
+ * fork, push, pull request and merge is keyed and checked first), so it is declared idempotent: Omega's
+ * durable tool journal replays a finished call and may safely re-run one that was cut off mid-way.
+ * An error becomes the step's summary so one broken repo never stops the night.
+ */
+function crewTool(name: CrewStep, run: (args: Args) => Promise<object> | object) {
+  return tool({
+    name,
+    description: `The ${ROLE[name]} step of Time Bomb Night`,
+    inputSchema: { type: 'object', additionalProperties: true },
+    annotations: { idempotent: true },
+    execute: async (args: Args) => {
+      try {
+        return await run(args);
+      } catch (error) {
+        return { summary: `failed: ${message(error)}`, error: message(error) };
+      }
+    },
+  });
+}
+
+function crewTools(deps: CrewDeps): ToolRegistry {
+  const job = (args: Args) => args.job as RepoJob;
+  const travel = (args: Args) => args.travel as TravelReport;
+  const bombs = (args: Args) => (args.bisect as { bombs?: DatedBomb[] }).bombs ?? [];
+  const diagnosis = (args: Args) => String(args.diagnosis ?? DIAGNOSER_FALLBACK);
+  const registry = new ToolRegistry();
+  registry.register(crewTool('traveller', (a) => travellerStep(job(a), deps)));
+  registry.register(crewTool('bisect', (a) => bisectStep(job(a), travel(a), deps)));
+  registry.register(crewTool('fix', (a) => fixStep(job(a), bombs(a), diagnosis(a), deps)));
+  registry.register(crewTool('gate', (a) => gateStep(job(a), travel(a), bombs(a), diagnosis(a), deps)));
+  registry.register(crewTool('record', (a) => recordStep(job(a), (a.gate as { outcomes?: BombOutcome[] }).outcomes ?? [], deps)));
+  return registry;
+}
+
+const JOB = '{{input}}';
+const TRAVEL = '{{nodes.traveller.content}}';
+const BISECT = '{{nodes.bisect.content}}';
+const DIAGNOSIS = '{{nodes.diagnose.content}}';
+
+export function crewWorkflow(): AgentWorkflow {
+  return defineWorkflow({
+    id: 'time-bomb-night',
+    name: 'Time Bomb Night crew',
+    steps: [
+      inputStep(),
+      agentStep('scout', SCOUT, {
+        input: 'Repository {{input.repo}} ({{input.language}}). SonarQube date/time issues of our fork: {{input.signals}}',
+      }),
+      toolStep('traveller', 'traveller', { arguments: { job: JOB } }),
+      toolStep('bisect', 'bisect', { arguments: { job: JOB, travel: TRAVEL } }),
+      agentStep('diagnose', DIAGNOSER, {
+        input: `Time bombs in {{input.repo}} (test id, first failing date, failing output): ${BISECT}\nScout notes: {{nodes.scout.content}}`,
+      }),
+      toolStep('fix', 'fix', { arguments: { job: JOB, bisect: BISECT, diagnosis: DIAGNOSIS } }),
+      toolStep('gate', 'gate', { arguments: { job: JOB, travel: TRAVEL, bisect: BISECT, diagnosis: DIAGNOSIS } }),
+      toolStep('record', 'record', { arguments: { job: JOB, gate: '{{nodes.gate.content}}' } }),
+      outputStep('done', { inputFrom: 'nodes.record.content' }),
+    ],
+  }).workflow;
+}
+
+// ---------- checkpoints and resume (cookbook 39) ----------
+
+interface SavedStep {
+  nodeId: string;
+  status: string;
+  output?: unknown;
+}
+
+/** The parts of an Omega workflow checkpoint the crew reads. */
+export interface SavedCheckpoint {
+  phase: string;
+  completedNodeIds: string[];
+  nextNodeIds: string[];
+  state: { steps?: SavedStep[] };
+}
+
+export function checkpointPath(stateDir: string, repo: string): string {
+  return join(stateDir, `${safeName(repo)}.checkpoint.json`);
+}
+
+/** The crew step (1-based) a checkpoint continues from; CREW_STEPS.length once nothing is left. */
+export function stepNumber(checkpoint: SavedCheckpoint): number {
+  const next = checkpoint.nextNodeIds.map((id) => CREW_STEPS.indexOf(id as CrewStep)).filter((i) => i >= 0);
+  return next.length ? Math.min(...next) + 1 : CREW_STEPS.length;
+}
+
+function stepSummary(step: SavedStep): string {
+  const content = (step.output as { content?: unknown } | undefined)?.content;
+  const text = typeof content === 'string' ? content : (content as { summary?: unknown } | undefined)?.summary;
+  const line = String(text ?? step.status).replace(/\s+/g, ' ').trim();
+  return line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 3)}...` : line;
+}
+
+/**
+ * Writes the checkpoint atomically on every "workflow.checkpointed" event, before the next step starts,
+ * then logs each newly finished crew step. Logging after the write means a finished step is logged once.
+ */
+function checkpointHandler(job: RepoJob, path: string, deps: CrewDeps, saved?: SavedCheckpoint) {
+  const logged = new Set(saved?.completedNodeIds ?? []);
+  return (event: { kind: string; checkpoint?: AgentWorkflowCheckpoint }) => {
+    if (event.kind !== 'workflow.checkpointed' || !event.checkpoint) return;
+    writeJsonAtomic(path, event.checkpoint);
+    const checkpoint = event.checkpoint as unknown as SavedCheckpoint;
+    const fresh = (checkpoint.state.steps ?? []).filter(
+      (step) => checkpoint.completedNodeIds.includes(step.nodeId) && CREW_STEPS.includes(step.nodeId as CrewStep) && !logged.has(step.nodeId),
+    );
+    for (const step of fresh) {
+      logged.add(step.nodeId);
+      deps.log.write(ROLE[step.nodeId as CrewStep], `${job.repo}: ${stepSummary(step)}`, { repo: job.repo, step: step.nodeId, event: 'step.finished' });
+    }
+  };
+}
+
+function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?: SavedCheckpoint): AgentWorkflowRunner {
+  const runtime = new OmegaRuntime({ tools: crewTools(deps), providers: crewProviders(deps) });
+  // Omega's durable tool journal: a tool call that finished before a crash is replayed from it, not run again.
+  const store = new FileOmegaDurableTaskJournalStore(join(stateDir, `${safeName(job.repo)}.journal.jsonl`));
+  return new AgentWorkflowRunner({
+    runtime,
+    journal: { store, runId: `night:${safeName(job.repo)}` },
+    agents: [SCOUT, DIAGNOSER],
+    onEvent: checkpointHandler(job, checkpointPath(stateDir, job.repo), deps, saved),
+  });
+}
+
+export type RepoResult = 'done' | 'failed' | 'skipped';
+
+/** Run one repo's workflow, resuming from its saved checkpoint when there is one; a finished repo is skipped. */
+export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult> {
+  if (deps.ledger.job(job.repo)?.status === 'done') return 'skipped';
+  const stateDir = deps.stateDir ?? deps.ledger.dir;
+  const saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
+  const step = saved ? stepNumber(saved) : 1;
+  const runner = crewRunner(job, deps, stateDir, saved);
+  deps.ledger.saveJob(job.repo, { status: 'running', step });
+  if (saved) {
+    const data = { repo: job.repo, event: 'resume', step, of: CREW_STEPS.length };
+    deps.log.write('crew', `resuming ${job.repo} from step ${step} of ${CREW_STEPS.length}`, data);
+  }
+  try {
+    const input = { input: job as unknown as Record<string, never> };
+    const result = saved
+      ? await runner.resume(crewWorkflow(), input, { checkpoint: saved as unknown as AgentWorkflowCheckpoint })
+      : await runner.run(crewWorkflow(), input);
+    if (result.status !== 'succeeded') throw new Error(`workflow ${result.status}`);
+    return 'done';
+  } catch (error) {
+    deps.ledger.saveJob(job.repo, { status: 'failed', step, detail: { error: message(error) } });
+    deps.log.write('crew', `${job.repo}: stopped on an error: ${message(error)}`, { repo: job.repo, event: 'failed' });
+    return 'failed';
+  }
+}
+
+export interface ResumePoint {
+  repo: string;
+  step: number;
+  of: number;
+}
+
+function checkpointRepo(checkpoint: SavedCheckpoint, file: string): string {
+  const input = checkpoint.state.steps?.find((s) => s.nodeId === 'input')?.output as { repo?: unknown } | undefined;
+  return typeof input?.repo === 'string' ? input.repo : file.replace(/\.checkpoint\.json$/, '');
+}
+
+/** The most recently saved unfinished checkpoint: where a restarted crew picks up again. */
+export function resumePoint(stateDir: string): ResumePoint | undefined {
+  let files: string[];
+  try {
+    files = readdirSync(stateDir).filter((f) => f.endsWith('.checkpoint.json'));
+  } catch {
+    return undefined;
+  }
+  const newest = files
+    .map((file) => ({ file, mtime: statSync(join(stateDir, file)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime);
+  for (const { file } of newest) {
+    const checkpoint = readJson<SavedCheckpoint | undefined>(join(stateDir, file), undefined);
+    if (checkpoint && checkpoint.phase !== 'finished') {
+      return { repo: checkpointRepo(checkpoint, file), step: stepNumber(checkpoint), of: CREW_STEPS.length };
+    }
+  }
+  return undefined;
+}

@@ -77,6 +77,11 @@ export class Ledger {
     return this.#keys[key];
   }
 
+  /** Every key starting with `prefix`, with its value, in insertion order. */
+  entries(prefix: string): Array<[string, unknown]> {
+    return Object.entries(this.#keys).filter(([key]) => key.startsWith(prefix));
+  }
+
   mark(key: string, value: unknown = true): void {
     this.#keys[key] = value;
     writeJsonAtomic(this.#keysPath(), this.#keys);

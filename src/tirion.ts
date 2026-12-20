@@ -15,7 +15,7 @@ import { runProcess, type ProcessRunner } from './process.ts';
 export const FIXER_TIMEOUT_S = 900;
 /** Host variables Tirion gets for its SonarQube tools; nothing else of ours reaches it. */
 export const FIXER_ENV = ['SONAR_TOKEN', 'SONAR_ORG'];
-const NO_DIAGNOSIS = 'No diagnosis: work from the failing output below.';
+export const NO_DIAGNOSIS = 'No diagnosis: work from the failing output below.';
 
 const POLICY_TEXT = [
   'The fix is refused if it:',
