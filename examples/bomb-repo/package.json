@@ -5,6 +5,6 @@
   "description": "A tiny repo with one real date bomb, for npm run try in Time Bomb Night.",
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test --test-concurrency=1"
   }
 }

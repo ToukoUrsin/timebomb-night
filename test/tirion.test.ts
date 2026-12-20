@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SubagentRunInput, SubagentRunResult } from '@future-agi/omega-core';
 import { runProcess } from '../src/process.ts';
-import { fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug } from '../src/tirion.ts';
+import { fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug, tirionInstalled } from '../src/tirion.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'tbn-tirion-'));
 const resultJson = JSON.stringify({ final_text: 'Fixed the expiry.', outcome: 'completed', usage: { cost_usd: 0.4 } });
@@ -34,6 +34,17 @@ test('fixerTask carries the group\'s tests and file, first failing day, diagnosi
   assert.ok(plain.includes('Diagnosis: Cert valid 1 year.'));
   assert.ok(plain.includes('Test file(s): not known'));
   assert.ok(plain.includes('SonarQube is not available for this repository'));
+});
+
+test('tirionInstalled finds an executable tirion on PATH or at TIRION_BIN, and nothing else', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-bin-'));
+  assert.equal(tirionInstalled({ PATH: dir }), false);
+  writeFileSync(join(dir, 'tirion'), '#!/bin/sh\n');
+  assert.equal(tirionInstalled({ PATH: dir }), false, 'not executable');
+  chmodSync(join(dir, 'tirion'), 0o755);
+  assert.equal(tirionInstalled({ PATH: `/nowhere:${dir}` }), true);
+  assert.equal(tirionInstalled({ TIRION_BIN: join(dir, 'tirion') }), true);
+  assert.equal(tirionInstalled({ TIRION_BIN: join(dir, 'missing'), PATH: dir }), false);
 });
 
 test('fixerProfile runs tirion with the result-json format and the timeout', () => {

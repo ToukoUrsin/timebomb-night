@@ -76,7 +76,8 @@ function logStop(log: RunLog, exit: ChildExit): void {
   log.write('system', `process stopped${how}`, data);
 }
 
-function logPickUp(log: RunLog, stateDir: string): void {
+/** "picked up again from step k of n (repo)": where the crew's checkpoints say it carries on. */
+export function logPickUp(log: RunLog, stateDir: string): void {
   const point = resumePoint(stateDir);
   if (!point) {
     log.write('system', 'picked up again; no repo was mid-way', { event: 'picked-up' });

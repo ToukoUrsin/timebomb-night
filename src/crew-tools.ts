@@ -16,7 +16,7 @@ import { checkPolicy, isTestPath, parseDiff } from './policy.ts';
 import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck } from './pr-body.ts';
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
-import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
+import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
 import { shortHash, unitsOnce, type Unit } from './units.ts';
 
 /** The files an install depends on: the same ones (and command) in the same folder need no second install. */
@@ -28,6 +28,8 @@ function installHash(dir: string, command: string): string {
 }
 
 const EXPLANATION_CHARS = 600;
+export const NO_TOKENS = 'pull request and SonarQube skipped: no tokens';
+export const NO_TIRION = 'Tirion not installed: no fix attempted';
 const failedCount = (results: TestResults | null) => (results ? `${Object.values(results).filter((o) => o === 'fail').length} failed` : 'no results');
 
 export interface RealToolsOptions {
@@ -357,6 +359,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return publishing().sonar.waitForAnalysis(target.projectKey, { pullRequest: target.pullRequest?.key, submittedAfter });
   }
 
+  /** Without GITHUB_TOKEN and SonarQube the gate ends after its local checks: no pull request, no quality gate. */
+  function noTokens(job: RepoJob, checked: Checked, diff: string): GateVerdict {
+    say('gatekeeper', job)(NO_TOKENS, { event: 'gate.no-tokens' });
+    return { action: 'refuse', rule: 'no-tokens', reason: `the local checks passed; ${NO_TOKENS}`, files: diffStat(diff), gatePath: checked.gatePath, qualityGate: null };
+  }
+
   const describeTask = (task: CeTask) => `analysis ${task.status}`;
 
   /** Our fork and its public SonarQube Cloud project, created when missing (both keyed in the ledger). */
@@ -457,6 +465,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const { diff, explanation = '' } = await fixOnce(job, group, attempt, async () => ({ summary: 'the worktree as the gate found it', explanation: '' }));
       if (!diff.trim()) return noChange(explanation);
       const checked = await checks(job, dir, group, before, diff);
+      if (!checked.problems.length && !(options.github && options.sonar)) return noTokens(job, checked, diff);
       const published = checked.problems.length ? undefined : await publish(job, dir, group, diff, checked, explanation);
       const decision = decide({ problems: checked.problems, qualityGate: published?.qualityGate ?? null, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
@@ -470,6 +479,10 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<TirionNote> {
       const dir = worktree(job, group);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, group.id), run);
+      if (!options.fixer && !tirionInstalled(env)) {
+        say('fixer', job)(NO_TIRION, { event: 'tirion.missing' });
+        return { summary: NO_TIRION, explanation: NO_TIRION };
+      }
       await install(job, dir, 'fixer');
       const failing = suite(job, dir, filesOf(group));
       const task = fixerTask({

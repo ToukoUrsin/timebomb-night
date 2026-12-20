@@ -15,7 +15,7 @@ const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TRY_DIR = join(APP_DIR, '.try');
 const UPSTREAM = join(TRY_DIR, 'upstream');
 const NIGHT_MINUTES = 10;
-const SUITE = { language: 'javascript', install: '', test: 'node --test --test-reporter=tap', format: 'tap' } as const;
+const SUITE = { language: 'javascript', install: '', test: 'node --test --test-concurrency=1 --test-reporter=tap', format: 'tap' } as const;
 const PLUG = 'try: press Ctrl+C or kill -9 this process at any time, then run npm run try again: it carries on from its last saved step';
 
 /** The example repo as a git repository the crew can clone. */
@@ -66,8 +66,9 @@ async function tryNight(args: string[]): Promise<number> {
   mkdirSync(TRY_DIR, { recursive: true });
   upstream();
   const fake = await model();
-  // Child processes of the watchman (--chaos) read DATA_DIR and the model variables from the environment.
-  process.env.DATA_DIR = TRY_DIR;
+  // Child processes of the watchman (--chaos) read DATA_DIR, ECHO_LOG and the model variables from the environment.
+  // ECHO_LOG=1: every line of the night's log is printed here too, as it is written.
+  Object.assign(process.env, { DATA_DIR: TRY_DIR, ECHO_LOG: '1' });
   const ctx = { root: TRY_DIR, env: process.env, out: (line: string) => console.log(line) };
   try {
     const night = await main(['night', '--fleet', fleet(), '--until', until(), ...args.filter((a) => a !== '--fresh')], ctx);

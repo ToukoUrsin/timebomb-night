@@ -1,7 +1,7 @@
 // The Fixer: Tirion run as a command-line worker through Omega's CommandSubagentRunner (cookbook 52).
 // The export exists in @future-agi/omega-core 1.8, so no child_process fallback is needed.
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import {
   CommandSubagentRunner,
   LocalSandbox,
@@ -93,12 +93,31 @@ export interface FixerResult {
   usage: Record<string, unknown>;
 }
 
+/** The tirion executable: TIRION_BIN, else "tirion" on PATH. */
+export const tirionBin = (env: NodeJS.ProcessEnv = process.env) => env.TIRION_BIN || 'tirion';
+
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** True when the tirion executable exists: TIRION_BIN as a path, or a name found on PATH. */
+export function tirionInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const bin = tirionBin(env);
+  if (isAbsolute(bin) || bin.includes('/')) return isExecutable(bin);
+  return (env.PATH ?? '').split(delimiter).some((dir) => dir !== '' && isExecutable(join(dir, bin)));
+}
+
 export function fixerProfile(task: string, options: FixerOptions): SubagentProfile {
   const timeoutS = options.timeoutS ?? FIXER_TIMEOUT_S;
   return createShellSubagentProfile({
     id: 'tirion-fixer',
     name: 'Tirion fixer',
-    command: options.bin ?? process.env.TIRION_BIN ?? 'tirion',
+    command: options.bin ?? tirionBin(),
     args: ['--prompt', task, '--format', 'result-json', '--timeout', String(timeoutS)],
     timeoutMs: (timeoutS + 60) * 1000,
   });

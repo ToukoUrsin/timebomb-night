@@ -13,6 +13,8 @@ export interface RunLogOptions {
   now?: () => Date;
   /** Date in the log file name (YYYY-MM-DD); defaults to the clock's UTC date when the log is created. */
   nightDate?: string;
+  /** Also gets every human line as it is written (e.g. to show the night in a terminal). */
+  echo?: (line: string) => void;
 }
 
 export interface RunLog {
@@ -63,7 +65,9 @@ export function createRunLog(options: RunLogOptions = {}): RunLog {
 
   function write(role: string, message: string, data?: Record<string, unknown>): LogEvent {
     const event = record(role, message, data);
-    appendLog(humanPath, `${formatLine(event)}\n`);
+    const line = formatLine(event);
+    appendLog(humanPath, `${line}\n`);
+    options.echo?.(line);
     return event;
   }
 

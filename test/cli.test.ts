@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { FUTURE_DATES } from '../src/clock.ts';
 import { USAGE, main, parseDates, readFleet, type CliContext } from '../src/cli.ts';
 import type { CrewTools } from '../src/crew.ts';
+import { Ledger } from '../src/ledger.ts';
 import { JOB, calls, fakeTools } from './fixtures/fake-crew.ts';
 
 const FLEET = [
@@ -50,6 +51,20 @@ test('night runs every repo (most signals first), writes the report, and a secon
   lines.length = 0;
   assert.equal(await main(['replay-check'], ctx), 0);
   assert.deepEqual(lines, ['replay check passed: no finished step, unit of work or decision was repeated']);
+});
+
+test('with ECHO_LOG=1 every log line is printed; a night whose process was stopped says so when it runs again', async () => {
+  const { root, ctx, lines } = setup();
+  const echoed = { ...ctx, env: { ECHO_LOG: '1' } };
+  assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], echoed), 0);
+  assert.ok(lines.includes('23:00 crew every repo had its turn'), lines.join('\n'));
+  assert.ok(!lines.some((line) => line.includes('process stopped')), 'a night that finished was not stopped');
+
+  new Ledger({ dir: join(root, 'state') }).mark('night:running', true); // as a process killed mid-night leaves it
+  lines.length = 0;
+  assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], echoed), 0);
+  assert.equal(lines[0], '23:00 system process stopped before the night was over (found on restart)');
+  assert.equal(lines[1], '23:00 system picked up again; no repo was mid-way');
 });
 
 test('the deadline stops the night mid-repo; the report and status show it unfinished', async () => {

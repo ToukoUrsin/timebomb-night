@@ -244,6 +244,27 @@ test('a fix that changes no file is refused at once with rule no-change and Tiri
   assert.ok(!seen.some((r) => r.shell || r.command === 'gh' || r.command === 'sonar-scanner'));
 });
 
+test('without Tirion on PATH the fixer says so and runs nothing; the gate refuses the unchanged worktree', async () => {
+  const seen: ProcessRequest[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-notirion-'));
+  const fake = fakeRunner(seen);
+  const run: ProcessRunner = async (request) => {
+    if (request.args?.[0] === 'worktree') mkdirSync(request.args.at(-1) ?? '', { recursive: true });
+    if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+    return fake(request);
+  };
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
+  const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: { PATH: dir }, log });
+  const job = { ...JOB, format: 'tap' as const };
+  const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
+  assert.equal(await t.fix(job, group, 'diagnosis', undefined, 1), 'Tirion not installed: no fix attempted');
+  assert.match(readFileSync(log.humanPath, 'utf8'), /fixer acme\/pki\.js: Tirion not installed: no fix attempted/);
+  const verdict = await t.gate(job, group, before, 1);
+  assert.equal(verdict.reason, 'Tirion changed no file: Tirion not installed: no fix attempted');
+  assert.ok(!seen.some((r) => r.shell));
+});
+
 const TEST_ONLY_FIX = ['diff --git a/test/cert.test.js b/test/cert.test.js', '--- a/test/cert.test.js', '+++ b/test/cert.test.js', '@@ -1,1 +1,1 @@', '-a', '+b', ''].join('\n');
 
 test('the gate runs the group\'s file at its date and today, then the whole suite (or only the changed test files) date by date', async () => {
@@ -289,7 +310,9 @@ test('the gate runs the group\'s file at its date and today, then the whole suit
   // A fix of test files only runs just that file at every date, then the speed check before the fix, then publishes.
   const testOnly = await gateRuns(true, TEST_ONLY_FIX);
   assert.deepEqual(testOnly.runs, ['file 2026', 'file today', 'file today', 'file 2027', 'file 2028', 'file 2038', 'file today']);
-  assert.match(String(testOnly.verdict), /GITHUB_TOKEN, SONAR_TOKEN and SONAR_ORG are needed to publish a fix/);
+  assert.ok(!(testOnly.verdict instanceof Error));
+  assert.deepEqual([testOnly.verdict.action, testOnly.verdict.rule], ['refuse', 'no-tokens']);
+  assert.equal(testOnly.verdict.reason, 'the local checks passed; pull request and SonarQube skipped: no tokens');
 });
 
 test('refusalRule names the first broken gate rule; sonarProjectKey puts our organization before the fork', () => {

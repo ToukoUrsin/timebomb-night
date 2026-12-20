@@ -14,7 +14,7 @@ import { numberProblems, writeNumbers } from './numbers.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
-import { watch } from './watchman.ts';
+import { logPickUp, watch } from './watchman.ts';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -155,7 +155,23 @@ const clock = (ctx: CliContext) => ctx.now ?? (() => new Date());
 function nightLog(ctx: CliContext, ledger: Ledger, until: Date): RunLog {
   const key = `night:${until.toISOString()}`;
   if (!ledger.has(key)) ledger.mark(key, clock(ctx)().toISOString().slice(0, 10));
-  return createRunLog({ dir: runsDir(ctx), now: ctx.now, nightDate: String(ledger.get(key)) });
+  const echo = ctx.env.ECHO_LOG === '1' ? ctx.out : undefined;
+  return createRunLog({ dir: runsDir(ctx), now: ctx.now, nightDate: String(ledger.get(key)), echo });
+}
+
+/** Set while a crew process runs its night; still set at startup means that process was stopped. */
+const RUNNING = 'night:running';
+
+/**
+ * After a stop the watchman did not see (kill -9, Ctrl+C, a crash), log the stop and where the crew picks up again;
+ * after one of its own kills the watchman has just logged both.
+ */
+function logRestart(ctx: CliContext, ledger: Ledger, log: RunLog): void {
+  const stopped = ledger.get(RUNNING) === true && readEvents(log.eventsPath).at(-1)?.data?.event !== 'picked-up';
+  ledger.mark(RUNNING, true);
+  if (!stopped) return;
+  log.write('system', 'process stopped before the night was over (found on restart)', { event: 'stopped', by: 'outside' });
+  logPickUp(log, stateDir(ctx));
 }
 
 /** The Scout's code part on our fork's SonarQube project; no signals without SONAR_TOKEN and SONAR_ORG. */
@@ -201,10 +217,12 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   const log = nightLog(ctx, ledger, until);
   if (values.chaos !== undefined) return chaosNight(values, fleetPath, until, log, ctx);
 
+  logRestart(ctx, ledger, log);
   const { tools, signals, model } = crewSetup(ctx, ledger, log);
   const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now };
   const result = await runNight({ fleet, until, dates, deps, signals });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  ledger.mark(RUNNING, false);
   ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${report.markdownPath}`);
   return 0;
 }
