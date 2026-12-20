@@ -51,7 +51,7 @@ interface Runner {
 
 const RUNNERS: Runner[] = [
   // Two workers at most: the machine has one shared vCPU and 1 GB of memory (mocha runs in one process; pytest gets no -n).
-  { name: 'vitest', args: `--maxWorkers=2 --minWorkers=1 --reporter=json --outputFile=${RESULT_JSON}`, format: 'vitest', resultFile: RESULT_JSON },
+  { name: 'vitest', args: `--maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`, format: 'vitest', resultFile: RESULT_JSON },
   { name: 'jest', args: `--maxWorkers=2 --json --outputFile=${RESULT_JSON}`, format: 'jest', resultFile: RESULT_JSON },
   { name: 'mocha', args: '--reporter json', format: 'mocha' },
 ];

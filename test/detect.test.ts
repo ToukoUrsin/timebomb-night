@@ -23,7 +23,7 @@ test('Node: the test script picks the runner and its machine reporter', () => {
     resultFile: RESULT_JSON,
   });
   assert.deepEqual(nodeTest({ scripts: { test: 'vitest run' } }), {
-    test: `npm test --silent -- --maxWorkers=2 --minWorkers=1 --reporter=json --outputFile=${RESULT_JSON}`,
+    test: `npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=${RESULT_JSON}`,
     format: 'vitest',
     resultFile: RESULT_JSON,
   });
