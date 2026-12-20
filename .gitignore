@@ -2,5 +2,6 @@ node_modules/
 .env
 .ref/
 work/
+.try/
 state/
 *.log.tmp

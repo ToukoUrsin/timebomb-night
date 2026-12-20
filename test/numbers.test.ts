@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main } from '../src/cli.ts';
+import { END_MARKER, START_MARKER, collectNumbers, numberProblems, renderNumbers, replaceSection, type Numbers } from '../src/numbers.ts';
+import type { ReportData } from '../src/report.ts';
+
+const FIXTURE = join(import.meta.dirname, 'fixtures', 'night');
+const README = `# Title\n\n## Results\n\n${START_MARKER}\nplaceholder\n${END_MARKER}\n\n## The crew\n`;
+
+/** A data root with the fixture night in runs/ and a README with the markers. */
+function setup(): string {
+  const root = mkdtempSync(join(tmpdir(), 'tbn-numbers-'));
+  mkdirSync(join(root, 'runs'));
+  for (const file of ['report.json', 'events.jsonl']) copyFileSync(join(FIXTURE, file), join(root, 'runs', file));
+  writeFileSync(join(root, 'README.md'), README);
+  return root;
+}
+
+const fixtureReport = () => JSON.parse(readFileSync(join(FIXTURE, 'report.json'), 'utf8')) as ReportData;
+
+test('numbers come from the report and the events: night span, bombs, merges, refusals, stops, cost', async () => {
+  const root = setup();
+  const lines: string[] = [];
+  const ctx = { root, env: {}, out: (line: string) => lines.push(line) };
+  assert.equal(await main(['numbers'], ctx), 0);
+  assert.match(lines[0], /^numbers: .*numbers\.json; README results section rewritten$/);
+
+  const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
+  assert.deepEqual(numbers.night, { start: '2026-12-21T13:13:00.000Z', end: '2026-12-22T07:24:00.000Z', hoursUnattended: 18.2 });
+  assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1 });
+  assert.deepEqual(numbers.timeBombs, [
+    { repo: 'acme/pki.js', testId: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68 },
+    { repo: 'acme/clock.py', testId: 'test_week53', firstFailingDate: '2026-12-28T13:40:00.000Z', foundAt: '2026-12-21T13:20:00.000Z', daysOfWarning: 7 },
+  ]);
+  assert.deepEqual(numbers.merged, [{ repo: 'acme/pki.js', testId: 'cert > is valid', pullRequest: 'https://github.com/us/pki.js/pull/4' }]);
+  assert.deepEqual(numbers.refused, [{ repo: 'acme/clock.py', testId: 'test_week53', rule: 'b policy date-bump', reason: 'policy date-bump at tests/test_week.py:9' }]);
+  assert.deepEqual(numbers.process, { stops: 3, crashes: 1, kills: 2, resumes: 3, repeatedSteps: 0, repeatedUnits: 0, reusedUnits: 5 });
+  assert.deepEqual(numbers.model, { calls: 12, inputTokens: 30000, outputTokens: 4000, costUsd: 0.123 });
+
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  assert.ok(readme.startsWith(`# Title\n\n## Results\n\n${START_MARKER}\n- The night ran from 2026-12-21T13:13 to 2026-12-22T07:24 UTC: 18.2 hours unattended.`));
+  assert.ok(readme.endsWith(`cost $0.12.\n${END_MARKER}\n\n## The crew\n`));
+  assert.ok(readme.includes('| acme/clock.py | test_week53 | 2026-12-28 | 7 |'));
+  assert.ok(readme.includes('| acme/pki.js | cert > is valid | https://github.com/us/pki.js/pull/4 |'));
+  assert.ok(readme.includes('- Process stops: 3 (2 by the watchman, 1 crash). Resumes from a checkpoint: 3.'));
+  assert.ok(!readme.includes('placeholder'));
+
+  assert.equal(await main(['numbers'], ctx), 0);
+  assert.equal(readFileSync(join(root, 'README.md'), 'utf8'), readme, 'a second run changes nothing');
+});
+
+test('a repeated step or unit is a problem; a fix merged without gate OK is not counted as merged', () => {
+  const report = fixtureReport();
+  report.broke.repeatedSteps = 1;
+  report.broke.repeatedUnits = 2;
+  report.fixed.push({ repo: 'a/b', testId: 't', attempts: 1, qualityGate: 'ERROR' });
+  const numbers = collectNumbers(report, []);
+  assert.deepEqual(numberProblems(numbers), ['repeated steps: 1', 'repeated units: 2']);
+  assert.equal(numbers.merged.length, 1);
+  assert.deepEqual(numbers.night, { start: null, end: null, hoursUnattended: 0 });
+  assert.match(renderNumbers(numbers), /^- The night has not run yet\./);
+  assert.doesNotMatch(renderNumbers({ ...numbers, merged: [], refused: [] }), /\| Rule \|/);
+});
+
+test('the README needs both markers in order; a missing report is named', async () => {
+  assert.throws(() => replaceSection('no markers', 'x'), /needs <!-- numbers:start --> followed by <!-- numbers:end -->/);
+  assert.throws(() => replaceSection(`${END_MARKER}\n${START_MARKER}`, 'x'), /needs/);
+  assert.equal(replaceSection(`a${START_MARKER}old${END_MARKER}b`, 'new'), `a${START_MARKER}\nnew\n${END_MARKER}b`);
+  const lines: string[] = [];
+  const root = mkdtempSync(join(tmpdir(), 'tbn-numbers-'));
+  assert.equal(await main(['numbers'], { root, env: {}, out: (line) => lines.push(line) }), 1);
+  assert.match(lines[0], /^error: .*report\.json is missing: run "node src\/cli\.ts report" first$/);
+});

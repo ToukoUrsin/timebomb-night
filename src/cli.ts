@@ -1,4 +1,4 @@
-// Time Bomb Night's command line: night, report, status and replay-check.
+// Time Bomb Night's command line: night, report, status, replay-check and numbers.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
 import { createRunLog, type RunLog } from './log.ts';
+import { numberProblems, writeNumbers } from './numbers.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
@@ -112,6 +113,7 @@ export const USAGE = [
   '  report         write runs/morning-report.md and runs/report.json now',
   '  status         where every repo stands',
   '  replay-check   fail when a finished step or a decision was repeated',
+  '  numbers        write numbers.json from runs/ and rewrite the README results section',
 ].join('\n');
 
 const FLEET_FIELDS = ['cloneUrl', 'language', 'install', 'test', 'format', 'resultFile'] as const;
@@ -234,11 +236,20 @@ async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
   return problems.length ? 1 : 0;
 }
 
+async function numbers(_values: Values, ctx: CliContext): Promise<number> {
+  const jsonPath = join(ctx.root, 'numbers.json');
+  const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
+  ctx.out(`numbers: ${jsonPath}; README results section rewritten`);
+  for (const problem of problems) ctx.out(`must be 0: ${problem}`);
+  return problems.length ? 1 : 0;
+}
+
 const COMMANDS: Record<string, (values: Values, ctx: CliContext) => Promise<number>> = {
   night,
   report,
   status,
   'replay-check': replayCheck,
+  numbers,
 };
 
 const defaultContext = (): CliContext => ({ root: process.env.DATA_DIR ?? process.cwd(), env: process.env, out: (line) => console.log(line) });

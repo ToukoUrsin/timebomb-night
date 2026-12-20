@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-12-22T07:24:00.000Z",
+  "repos": {
+    "checked": 3,
+    "done": 2,
+    "failed": [],
+    "unfinished": [],
+    "cannotRun": [{ "repo": "acme/legacy", "reason": "no test passes today" }]
+  },
+  "found": [
+    { "repo": "acme/pki.js", "testId": "cert > is valid", "firstFailingDate": "2027-03-01T13:40:00.000Z", "daysOfWarning": 68 },
+    { "repo": "acme/clock.py", "testId": "test_week53", "firstFailingDate": "2026-12-28T13:40:00.000Z", "daysOfWarning": 6 }
+  ],
+  "fixed": [
+    { "repo": "acme/pki.js", "testId": "cert > is valid", "attempts": 1, "pr": { "number": 4, "url": "https://github.com/us/pki.js/pull/4" }, "qualityGate": "OK" }
+  ],
+  "refused": [
+    { "repo": "acme/clock.py", "testId": "test_week53", "attempts": 2, "rule": "b policy date-bump", "reason": "policy date-bump at tests/test_week.py:9" }
+  ],
+  "undecided": [],
+  "broke": { "stops": 3, "resumes": 3, "repeatedSteps": 0, "reusedUnits": 5, "repeatedUnits": 0, "modelFallbacks": 1, "flaky": [] },
+  "cost": { "modelCalls": 12, "inputTokens": 30000, "outputTokens": 4000, "costUsd": 0.123 },
+  "opening": "A quiet night."
+}

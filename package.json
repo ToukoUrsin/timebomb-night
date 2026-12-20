@@ -9,7 +9,9 @@
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
-    "night": "node src/cli.ts night"
+    "night": "node src/cli.ts night",
+    "numbers": "node src/cli.ts numbers",
+    "try": "node scripts/try.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.8.0",

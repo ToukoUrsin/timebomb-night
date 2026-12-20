@@ -1,0 +1,10 @@
+{
+  "name": "bomb-repo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A tiny repo with one real date bomb, for npm run try in Time Bomb Night.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
