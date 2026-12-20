@@ -32,6 +32,7 @@ Each repo is one Omega workflow (`defineWorkflow` from @future-agi/omega-core), 
 - Before it edits, Tirion reads the fork's open SonarQube issues through Sonar's hosted SonarQube MCP server. It reaches that server through a local proxy (`/mcp/sonarqube` in `src/server.ts`) that adds the token, so Tirion holds no token.
 - Nothing merges until the pull request's SonarQube quality gate passes. If the gate fails, its issues go back to Tirion once; a second failure is a refusal.
 - The fix policy is plain code (`src/policy.ts`, unit-tested). It refuses a diff that freezes or mocks the clock, only bumps a date or year further into the future, skips, deletes or weakens tests, or touches files outside the source and test folders. Every refusal names the rule and the line.
+- This repo is analysed by SonarQube Cloud too (project `toukoursin_timebomb-night`). On every push to `main` and every pull request, `.github/workflows/sonarcloud.yml` runs the tests with coverage (`coverage/lcov.info`) and then the scan; `sonar-project.properties` holds the settings. It needs the `SONAR_TOKEN` repository secret.
 
 This reaches the "Best" level of the brief: Tirion fixes, and SonarQube decides what merges.
 
