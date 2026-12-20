@@ -45,6 +45,14 @@ test('job records persist across ledger instances', () => {
   });
 });
 
+test('jobs lists every job record by repo, and none before the first', () => {
+  const ledger = new Ledger({ dir: tempDir() });
+  assert.deepEqual(ledger.jobs(), []);
+  ledger.saveJob('z/z', { status: 'done', step: 7 });
+  ledger.saveJob('a/a', { status: 'running', step: 2 });
+  assert.deepEqual(ledger.jobs().map((j) => [j.repo, j.status]), [['a/a', 'running'], ['z/z', 'done']]);
+});
+
 test('idempotency keys survive a restart', () => {
   const dir = tempDir();
   const ledger = new Ledger({ dir });

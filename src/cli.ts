@@ -1,0 +1,257 @@
+// Time Bomb Night's command line: night, report, status and replay-check.
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import type { ModelProvider } from '@future-agi/omega-core';
+import { FUTURE_DATES } from './clock.ts';
+import { CREW_STEPS, crewModel, resumePoint, runRepo, scoutQueue, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
+import { dateRiskSignals, realTools, sonarProjectKey } from './crew-tools.ts';
+import { GitHub } from './github.ts';
+import { Ledger } from './ledger.ts';
+import { createRunLog, type RunLog } from './log.ts';
+import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
+import { SonarClient, sonarConfigFromEnv } from './sonar.ts';
+import { watch } from './watchman.ts';
+
+const CLI_PATH = fileURLToPath(import.meta.url);
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** A repo that stops on an error gets one more try per night. */
+const PASSES = 2;
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// ---------- the night ----------
+
+export interface NightOptions {
+  fleet: FleetEntry[];
+  until: Date;
+  dates: string[];
+  deps: CrewDeps;
+  /** The Scout's SonarQube date/time issues of one repo. */
+  signals: (repo: string) => Promise<string[]>;
+}
+
+export interface NightResult {
+  results: Record<string, RepoResult>;
+  /** True when the deadline came before every repo was finished. */
+  deadline: boolean;
+}
+
+async function scoutSignals(options: NightOptions): Promise<Record<string, string[]>> {
+  const signals: Record<string, string[]> = {};
+  for (const { repo } of options.fleet) {
+    try {
+      signals[repo] = await options.signals(repo);
+    } catch (error) {
+      options.deps.log.write('scout', `${repo}: no SonarQube signals (${message(error)})`, { repo });
+    }
+  }
+  return signals;
+}
+
+/** `work`, or "deadline" when the deadline comes first (the crew's checkpoints make stopping safe). */
+function beforeDeadline<T>(work: Promise<T>, until: Date, now: () => Date): Promise<T | 'deadline'> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<'deadline'>((done) => {
+    timer = setTimeout(() => done('deadline'), Math.min(MAX_TIMER_MS, Math.max(0, until.getTime() - now().getTime())));
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+/** Run the fleet until the deadline: finished repos are skipped, unfinished ones resume from their checkpoint. */
+export async function runNight(options: NightOptions): Promise<NightResult> {
+  const { deps, until } = options;
+  const now = deps.now ?? (() => new Date());
+  const queue = scoutQueue(options.fleet, await scoutSignals(options), options.dates);
+  deps.log.write('crew', `night starts: ${queue.length} repo(s), deadline ${until.toISOString()}`, { event: 'night.start' });
+  const results: Record<string, RepoResult> = {};
+  let pending = queue;
+  for (let pass = 1; pass <= PASSES && pending.length; pass++) {
+    for (const job of pending) {
+      const result = now() < until ? await beforeDeadline(runRepo(job, deps), until, now) : 'deadline';
+      if (result === 'deadline') {
+        deps.log.write('crew', `deadline reached during ${job.repo}; it resumes next time`, { event: 'deadline', repo: job.repo });
+        return { results, deadline: true };
+      }
+      if (result === 'skipped') deps.log.write('crew', `${job.repo}: finished on an earlier run, skipped`, { repo: job.repo, event: 'skipped' });
+      results[job.repo] = result;
+    }
+    pending = pending.filter((job) => results[job.repo] === 'failed');
+  }
+  deps.log.write('crew', 'every repo had its turn', { event: 'night.end' });
+  return { results, deadline: false };
+}
+
+// ---------- arguments ----------
+
+export interface CliContext {
+  /** Where state/, runs/ and work/ live. */
+  root: string;
+  env: NodeJS.ProcessEnv;
+  out: (line: string) => void;
+  /** The crew's tools; the real ones (crew-tools.ts) by default. */
+  tools?: (ledger: Ledger) => CrewTools;
+  signals?: (repo: string) => Promise<string[]>;
+  /** The LLM; from OMEGA_* by default. */
+  model?: ModelProvider;
+  now?: () => Date;
+}
+
+interface Values {
+  fleet?: string;
+  until?: string;
+  chaos?: string;
+  dates?: string;
+}
+
+export const USAGE = [
+  'usage: node src/cli.ts <command>',
+  '  night --fleet fleet.json --until <ISO time> [--chaos N] [--dates d1,d2,...]',
+  '  report         write runs/morning-report.md and runs/report.json now',
+  '  status         where every repo stands',
+  '  replay-check   fail when a finished step or a decision was repeated',
+].join('\n');
+
+const FLEET_FIELDS = ['repo', 'cloneUrl', 'language', 'test', 'format'] as const;
+
+export function readFleet(path: string): FleetEntry[] {
+  const fleet: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (!Array.isArray(fleet)) throw new Error(`${path}: expected a JSON array of repos`);
+  fleet.forEach((entry: Record<string, unknown> | null, i) => {
+    const missing = FLEET_FIELDS.filter((field) => typeof entry?.[field] !== 'string');
+    if (missing.length) throw new Error(`${path}: repo ${i + 1} is missing ${missing.join(', ')}`);
+  });
+  return fleet as FleetEntry[];
+}
+
+function isoTime(value: string, what: string): string {
+  if (Number.isNaN(Date.parse(value))) throw new Error(`${what} is not a date and time: ${value}`);
+  return value;
+}
+
+export function parseDates(value: string | undefined): string[] {
+  if (value === undefined) return [...FUTURE_DATES];
+  return value.split(',').map((date) => isoTime(date.trim(), '--dates'));
+}
+
+function parseChaos(value: string): number {
+  if (!/^\d+$/.test(value)) throw new Error(`--chaos needs a number of kills, not ${value}`);
+  return Number(value);
+}
+
+// ---------- commands ----------
+
+const stateDir = (ctx: CliContext) => join(ctx.root, 'state');
+const runsDir = (ctx: CliContext) => join(ctx.root, 'runs');
+const eventsPath = (ctx: CliContext) => join(runsDir(ctx), 'events.jsonl');
+const clock = (ctx: CliContext) => ctx.now ?? (() => new Date());
+
+/** The night's log file is named after the night's first start, kept in the ledger so restarts share it. */
+function nightLog(ctx: CliContext, ledger: Ledger, until: Date): RunLog {
+  const key = `night:${until.toISOString()}`;
+  if (!ledger.has(key)) ledger.mark(key, clock(ctx)().toISOString().slice(0, 10));
+  return createRunLog({ dir: runsDir(ctx), now: ctx.now, nightDate: String(ledger.get(key)) });
+}
+
+/** The Scout's code part on our fork's SonarQube project; no signals without SONAR_TOKEN and SONAR_ORG. */
+function forkSignals(sonar: SonarClient | undefined, github: GitHub | undefined) {
+  return async (repo: string): Promise<string[]> => {
+    if (!sonar) return [];
+    const fork = github ? `${await github.owner()}/${repo.split('/')[1]}` : repo;
+    return dateRiskSignals(sonar, sonarProjectKey(fork));
+  };
+}
+
+function crewSetup(ctx: CliContext, ledger: Ledger) {
+  const { env } = ctx;
+  const github = env.GITHUB_TOKEN ? new GitHub({ ledger }) : undefined;
+  const sonar = env.SONAR_TOKEN && env.SONAR_ORG ? new SonarClient(sonarConfigFromEnv(env)) : undefined;
+  return {
+    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, workDir: join(ctx.root, 'work'), now: ctx.now }),
+    signals: ctx.signals ?? forkSignals(sonar, github),
+    model: ctx.model ?? crewModel(env),
+  };
+}
+
+async function chaosNight(values: Values, fleetPath: string, until: Date, log: RunLog, ctx: CliContext): Promise<number> {
+  const args = [CLI_PATH, 'night', '--fleet', fleetPath, '--until', until.toISOString(), ...(values.dates ? ['--dates', values.dates] : [])];
+  const kills = parseChaos(values.chaos ?? '0');
+  const summary = await watch({ command: process.execPath, args, cwd: ctx.root, until, kills, log, stateDir: stateDir(ctx) });
+  ctx.out(`watchman: ${summary.kills} kill(s), ${summary.crashes} crash(es)`);
+  return summary.exitCode;
+}
+
+async function night(values: Values, ctx: CliContext): Promise<number> {
+  if (!values.fleet || !values.until) throw new Error('night needs --fleet <fleet.json> and --until <ISO time>');
+  const fleetPath = resolve(ctx.root, values.fleet);
+  const fleet = readFleet(fleetPath);
+  const until = new Date(isoTime(values.until, '--until'));
+  const dates = parseDates(values.dates);
+  const ledger = new Ledger({ dir: stateDir(ctx) });
+  const log = nightLog(ctx, ledger, until);
+  if (values.chaos !== undefined) return chaosNight(values, fleetPath, until, log, ctx);
+
+  const { tools, signals, model } = crewSetup(ctx, ledger);
+  const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now };
+  const result = await runNight({ fleet, until, dates, deps, signals });
+  const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${report.markdownPath}`);
+  return 0;
+}
+
+async function report(_values: Values, ctx: CliContext): Promise<number> {
+  const ledger = new Ledger({ dir: stateDir(ctx) });
+  const log = createRunLog({ dir: runsDir(ctx), now: ctx.now });
+  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model: ctx.model ?? crewModel(ctx.env), log, now: ctx.now });
+  ctx.out(`report: ${written.markdownPath} and ${written.jsonPath}`);
+  return 0;
+}
+
+async function status(_values: Values, ctx: CliContext): Promise<number> {
+  const ledger = new Ledger({ dir: stateDir(ctx) });
+  const jobs = ledger.jobs();
+  if (!jobs.length) ctx.out('no repos yet');
+  for (const job of jobs) ctx.out(`${job.repo}: ${job.status}, step ${job.step} of ${CREW_STEPS.length}`);
+  const point = resumePoint(stateDir(ctx));
+  if (point) ctx.out(`picks up again at ${point.repo}, step ${point.step} of ${point.of}`);
+  const data = collectReport(ledger, readEvents(eventsPath(ctx)), clock(ctx)());
+  ctx.out(`found ${data.found.length}, fixed ${data.fixed.length}, refused ${data.refused.length}, process stops ${data.broke.stops}`);
+  return 0;
+}
+
+async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
+  const problems = replayProblems(readEvents(eventsPath(ctx)));
+  for (const problem of problems) ctx.out(`repeated: ${problem}`);
+  ctx.out(problems.length ? `replay check failed: ${problems.length} repeated` : 'replay check passed: no finished step or decision was repeated');
+  return problems.length ? 1 : 0;
+}
+
+const COMMANDS: Record<string, (values: Values, ctx: CliContext) => Promise<number>> = {
+  night,
+  report,
+  status,
+  'replay-check': replayCheck,
+};
+
+const defaultContext = (): CliContext => ({ root: process.cwd(), env: process.env, out: (line) => console.log(line) });
+
+/** Run one command; returns the exit code. */
+export async function main(argv: string[], ctx: CliContext = defaultContext()): Promise<number> {
+  try {
+    const options = { fleet: { type: 'string' }, until: { type: 'string' }, chaos: { type: 'string' }, dates: { type: 'string' } } as const;
+    const { positionals, values } = parseArgs({ args: argv, options, allowPositionals: true });
+    const command = Object.hasOwn(COMMANDS, positionals[0] ?? '') ? COMMANDS[positionals[0]] : undefined;
+    if (!command) {
+      ctx.out(USAGE);
+      return 2;
+    }
+    return await command(values, ctx);
+  } catch (error) {
+    ctx.out(`error: ${message(error)}`);
+    return 1;
+  }
+}
+
+// The night may leave a repo's work cut off at the deadline (it resumes next time), so exit explicitly.
+if (process.argv[1] && resolve(process.argv[1]) === CLI_PATH) process.exit(await main(process.argv.slice(2)));

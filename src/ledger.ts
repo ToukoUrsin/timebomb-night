@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
@@ -67,6 +67,20 @@ export class Ledger {
     const record: JobRecord = { repo, ...update, updatedAt: this.#now().toISOString() };
     writeJsonAtomic(this.#jobPath(repo), record);
     return record;
+  }
+
+  /** Every job record, sorted by repo. */
+  jobs(): JobRecord[] {
+    let files: string[];
+    try {
+      files = readdirSync(join(this.dir, 'jobs')).filter((f) => f.endsWith('.json'));
+    } catch {
+      return [];
+    }
+    return files
+      .map((f) => readJson<JobRecord | undefined>(join(this.dir, 'jobs', f), undefined))
+      .filter((job): job is JobRecord => job !== undefined)
+      .sort((a, b) => a.repo.localeCompare(b.repo));
   }
 
   has(key: string): boolean {
