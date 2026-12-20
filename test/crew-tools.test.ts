@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TODAY } from '../src/clock.ts';
-import { realTools, refusalRule, sonarProjectKey } from '../src/crew-tools.ts';
+import { realTools, refusalRule } from '../src/crew-tools.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import type { ProcessRequest, ProcessRunner } from '../src/process.ts';
 import { collectReport, readEvents, replayProblems } from '../src/report.ts';
+import { sonarProjectKey } from '../src/sonar.ts';
 import { JOB } from './fixtures/fake-crew.ts';
 
 const TAP_TODAY = 'TAP version 13\nok 1 - cert valid\nok 2 - parse\n1..2\n';
@@ -172,9 +173,9 @@ test('the gate hands a date-bump back once, then refuses with rule b, never publ
   assert.ok(!seen.some((r) => r.command === 'gh' || r.command === 'sonar-scanner'));
 });
 
-test('refusalRule names the first broken gate rule; sonarProjectKey follows SonarQube Cloud', () => {
+test('refusalRule names the first broken gate rule; sonarProjectKey puts our organization before the fork', () => {
   assert.equal(refusalRule(['1 test(s) fail at today'], ['policy clock-mock at a:1']), 'a suite');
   assert.equal(refusalRule([], ['policy clock-mock at a:1']), 'b policy clock-mock');
   assert.equal(refusalRule([], []), 'c quality gate');
-  assert.equal(sonarProjectKey('us/pki.js'), 'us_pki.js');
+  assert.equal(sonarProjectKey('night-org', 'us/pki.js'), 'night-org_us_pki.js');
 });

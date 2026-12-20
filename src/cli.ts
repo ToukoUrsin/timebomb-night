@@ -6,13 +6,13 @@ import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
 import { CREW_STEPS, crewModel, resumePoint, runRepo, scoutQueue, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
-import { dateRiskSignals, realTools, sonarProjectKey } from './crew-tools.ts';
+import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
 import { createRunLog, type RunLog } from './log.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
-import { SonarClient, sonarConfigFromEnv } from './sonar.ts';
+import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
 import { watch } from './watchman.ts';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
@@ -161,7 +161,7 @@ function forkSignals(sonar: SonarClient | undefined, github: GitHub | undefined)
   return async (repo: string): Promise<string[]> => {
     if (!sonar) return [];
     const fork = github ? `${await github.owner()}/${repo.split('/')[1]}` : repo;
-    return dateRiskSignals(sonar, sonarProjectKey(fork));
+    return dateRiskSignals(sonar, sonarProjectKey(sonar.organization, fork));
   };
 }
 

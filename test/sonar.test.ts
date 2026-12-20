@@ -56,7 +56,7 @@ test('createProject posts a form and treats an existing project as not created',
   const post = fake.calls[0];
   assert.equal(post.init?.method, 'POST');
   assert.equal(post.url.pathname, '/api/projects/create');
-  assert.equal(post.init?.body, 'organization=night-org&project=night-org_x&name=x');
+  assert.equal(post.init?.body, 'organization=night-org&project=night-org_x&name=x&visibility=public');
 });
 
 test('API errors become SonarError with the server message or status text', async () => {

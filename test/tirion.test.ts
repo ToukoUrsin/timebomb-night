@@ -26,10 +26,12 @@ test('fixerTask carries the diagnosis, command, policy, SonarQube check and hand
     sonarProjectKey: 'org_r',
     handBack: 'policy date-bump at test/a.js:3',
   });
-  for (const part of ['certs > valid', 'No diagnosis', 'FAKETIME="@2027-01-01 00:00:05" npm test', 'expected true', 'SonarQube issues of project org_r', 'freezes or mocks the clock', 'handed back: policy date-bump']) {
+  for (const part of ['certs > valid', 'No diagnosis', 'FAKETIME="@2027-01-01 00:00:05" npm test', 'expected true', 'SonarQube issues of project org_r', '"sonarqube" MCP server', 'freezes or mocks the clock', 'handed back: policy date-bump']) {
     assert.ok(task.includes(part), part);
   }
-  assert.ok(fixerTask({ repo: 'o/r', testId: 't', firstFailingDate: 'd', failingCommand: 'c', sonarProjectKey: 'k', diagnosis: 'Cert valid 1 year.' }).includes('Diagnosis: Cert valid 1 year.'));
+  const plain = fixerTask({ repo: 'o/r', testId: 't', firstFailingDate: 'd', failingCommand: 'c', diagnosis: 'Cert valid 1 year.' });
+  assert.ok(plain.includes('Diagnosis: Cert valid 1 year.'));
+  assert.ok(plain.includes('SonarQube is not available for this repository'));
 });
 
 test('fixerProfile runs tirion with the result-json format and the timeout', () => {
@@ -63,16 +65,18 @@ test('runFixer hands the task to the runner in a sandbox rooted at the worktree'
 test('runFixer runs a real command through CommandSubagentRunner without leaking secrets', async () => {
   const dir = tempDir();
   const bin = join(dir, 'fake-tirion');
-  writeFileSync(bin, `#!/bin/sh\necho "{\\"final_text\\": \\"$2|$GITHUB_TOKEN|$SONAR_ORG\\", \\"outcome\\": \\"completed\\"}"\n`);
+  writeFileSync(bin, `#!/bin/sh\necho "{\\"final_text\\": \\"$2|$GITHUB_TOKEN|$SONAR_TOKEN|$SONAR_ORG\\", \\"outcome\\": \\"completed\\"}"\n`);
   chmodSync(bin, 0o755);
   process.env.GITHUB_TOKEN = 'must-not-leak';
+  process.env.SONAR_TOKEN = 'must-not-leak';
   process.env.SONAR_ORG = 'night-org';
   try {
     const result = await runFixer('fix it', { worktree: dir, bin, timeoutS: 5 });
     assert.equal(result.status, 'succeeded');
-    assert.equal(result.finalText, 'fix it||night-org');
+    assert.equal(result.finalText, 'fix it|||', 'SonarQube goes through the local MCP proxy: Tirion holds no token');
   } finally {
     delete process.env.GITHUB_TOKEN;
+    delete process.env.SONAR_TOKEN;
     delete process.env.SONAR_ORG;
   }
 });
@@ -89,7 +93,7 @@ test('runFixer with runAs starts Tirion as that account, with its HOME and witho
   try {
     const result = await runFixer('fix it', { worktree: dir, bin, timeoutS: 5, runAs });
     assert.equal(result.status, 'succeeded');
-    assert.equal(result.finalText, `${runAs.home}||night-org|${runAs.uid}|${dir}`);
+    assert.equal(result.finalText, `${runAs.home}|||${runAs.uid}|${dir}`);
   } finally {
     delete process.env.GITHUB_TOKEN;
     delete process.env.SONAR_ORG;

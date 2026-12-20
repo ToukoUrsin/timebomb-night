@@ -21,6 +21,8 @@ export interface FixedBomb {
   attempts: number;
   pr?: PullRequest;
   qualityGate?: string | null;
+  /** The page of our fork's SonarQube Cloud project. */
+  sonarProject?: string;
 }
 
 export interface RefusedBomb {
@@ -29,6 +31,9 @@ export interface RefusedBomb {
   attempts: number;
   rule?: string;
   reason?: string;
+  /** Set when the fix got as far as a pull request (a quality gate refusal). */
+  pr?: PullRequest;
+  sonarProject?: string;
 }
 
 export interface ReportData {
@@ -129,8 +134,9 @@ function foundBombs(ledger: Ledger): FoundBomb[] {
   );
 }
 
-const toFixed = ({ repo, testId, attempts, pr, qualityGate }: BombOutcome): FixedBomb => ({ repo, testId, attempts, pr, qualityGate });
-const toRefused = ({ repo, testId, attempts, rule, reason }: BombOutcome): RefusedBomb => ({ repo, testId, attempts, rule, reason });
+const toFixed = ({ repo, testId, attempts, pr, qualityGate, sonarProject }: BombOutcome): FixedBomb => ({ repo, testId, attempts, pr, qualityGate, sonarProject });
+const toRefused = ({ repo, testId, attempts, rule, reason, pr, sonarProject }: BombOutcome): RefusedBomb =>
+  ({ repo, testId, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }) });
 
 /** Everything the report says, from the ledger and the events only. */
 export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = new Date()): ReportData {
@@ -239,10 +245,10 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     '',
     ...table('Found', ['Repo', 'Test', 'First failing date', 'Days of warning'],
       data.found.map((b) => [b.repo, b.testId, b.firstFailingDate.slice(0, 10), b.daysOfWarning]), 'No time bombs found.'),
-    ...table('Fixed', ['Repo', 'Test', 'Pull request', 'Quality gate'],
-      data.fixed.map((b) => [b.repo, b.testId, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown']), 'Nothing was merged.'),
-    ...table('Refused', ['Repo', 'Test', 'Rule', 'Reason'],
-      data.refused.map((b) => [b.repo, b.testId, b.rule ?? 'gate', b.reason ?? '']), 'Nothing was refused.'),
+    ...table('Fixed', ['Repo', 'Test', 'Pull request', 'Quality gate', 'SonarQube project'],
+      data.fixed.map((b) => [b.repo, b.testId, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none']), 'Nothing was merged.'),
+    ...table('Refused', ['Repo', 'Test', 'Rule', 'Reason', 'Pull request', 'SonarQube project'],
+      data.refused.map((b) => [b.repo, b.testId, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none']), 'Nothing was refused.'),
     ...table('Not decided yet', ['Repo', 'Test', 'First failing date', 'Days of warning'],
       data.undecided.map((b) => [b.repo, b.testId, b.firstFailingDate.slice(0, 10), b.daysOfWarning]), 'Every time bomb found got a decision.'),
     ...brokeSection(data),

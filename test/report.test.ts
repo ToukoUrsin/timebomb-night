@@ -8,7 +8,7 @@ import { runRepo } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
 import { collectReport, fallbackOpening, honestOpening, readEvents, replayProblems, reportFacts, writeReport } from '../src/report.ts';
-import { JOB, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
+import { JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const NOW = () => new Date('2026-12-21T07:24:00Z');
 
@@ -31,7 +31,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
     ['t1', '2026-12-31T00:00:00.000Z', 10],
     ['t2', '2026-12-31T00:00:00.000Z', 10],
   ]);
-  assert.deepEqual(data.fixed, [{ repo: JOB.repo, testId: 't1', attempts: 1, pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK' }]);
+  assert.deepEqual(data.fixed, [{ repo: JOB.repo, testId: 't1', attempts: 1, pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT }]);
   assert.deepEqual(data.refused.map((b) => [b.testId, b.rule, b.attempts]), [['t2', 'b policy date-bump', 2]]);
   assert.deepEqual(data.undecided, []);
   assert.deepEqual(data.broke, { stops: 0, resumes: 0, repeatedSteps: 0, reusedUnits: 0, repeatedUnits: 0, modelFallbacks: 2, flaky: [{ repo: JOB.repo, testId: 't3' }] });
@@ -40,8 +40,8 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const md = readFileSync(written.markdownPath, 'utf8');
   assert.match(md, /^# Morning report, 2026-12-21/);
   assert.match(md, /The clocks went forward on 1 repo and 2 time bombs went off\./);
-  assert.match(md, /\| acme\/pki\.js \| t1 \| https:\/\/github\.com\/us\/pki\.js\/pull\/7 \| OK \|/);
-  assert.match(md, /\| acme\/pki\.js \| t2 \| b policy date-bump \| policy date-bump at test\/a\.js:4 \|/);
+  assert.ok(md.includes(`| acme/pki.js | t1 | https://github.com/us/pki.js/pull/7 | OK | ${SONAR_PROJECT} |`));
+  assert.ok(md.includes('| acme/pki.js | t2 | b policy date-bump | policy date-bump at test/a.js:4 | none | none |'));
   assert.match(md, /Flaky tests dropped: t3 \(acme\/pki\.js\)/);
   assert.deepEqual(JSON.parse(readFileSync(written.jsonPath, 'utf8')), { ...data, opening: written.opening });
 });

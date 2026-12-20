@@ -110,3 +110,37 @@ test('chat completions go to the relay with RELAY_KEY and the stream passes thro
   }
   assert.deepEqual(seen, [{ url: '/v1/chat/completions', auth: 'Bearer test-relay-key', body: '{"stream":true}' }]);
 });
+
+test('the SonarQube MCP proxy adds the token, keeps the MCP session headers and streams the answer back', async () => {
+  const seen: Array<{ method?: string; headers: Record<string, unknown>; body: string }> = [];
+  const sonar = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { authorization, accept, 'content-type': type, 'mcp-session-id': session } = req.headers;
+    seen.push({ method: req.method, headers: { authorization, accept, type, session }, body });
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's-1' });
+    res.write('event: message\ndata: {"jsonrpc":"2.0","id":1}\n\n');
+    setTimeout(() => res.end(), 20);
+  });
+  const sonarBase = await listen(sonar);
+  try {
+    await withServer({ SONAR_MCP_URL: `${sonarBase}/mcp`, SONAR_TOKEN: 'test-sonar-token' }, async (base) => {
+      const headers = { accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'mcp-session-id': 's-1' };
+      const answer = await fetch(`${base}/mcp/sonarqube`, { method: 'POST', headers, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+      assert.equal(answer.headers.get('content-type'), 'text/event-stream');
+      assert.equal(answer.headers.get('mcp-session-id'), 's-1');
+      assert.equal(await answer.text(), 'event: message\ndata: {"jsonrpc":"2.0","id":1}\n\n');
+      assert.equal((await fetch(`${base}/mcp/sonarqube`, { method: 'DELETE' })).status, 405);
+    });
+    await withServer({ SONAR_MCP_URL: `${sonarBase}/mcp` }, async (base) => {
+      assert.equal((await fetch(`${base}/mcp/sonarqube`, { method: 'POST', body: '{}' })).status, 503);
+    });
+  } finally {
+    sonar.close();
+  }
+  assert.deepEqual(seen, [{
+    method: 'POST',
+    headers: { authorization: 'Bearer test-sonar-token', accept: 'application/json, text/event-stream', type: 'application/json', session: 's-1' },
+    body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+  }]);
+});

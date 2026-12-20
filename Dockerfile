@@ -27,13 +27,16 @@ ENV PATH=/home/night/.local/bin:/home/night/.tirion/bin:$PATH
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev \
+ && npm install -g @sonar/scan \
+ && ln -sf "$(npm root -g)/@sonar/scan/bin/sonar-scanner.js" /usr/local/bin/sonar-scanner \
+ && chmod +x /usr/local/bin/sonar-scanner
 COPY src ./src
 COPY web ./web
 COPY scripts ./scripts
 COPY fleet.json fleet-dry.json ./
 
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080 \
-    npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv
+    SONAR_USER_HOME=/data/cache/sonar npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv
 EXPOSE 8080
 CMD ["sh", "/app/scripts/start.sh"]

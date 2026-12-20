@@ -17,8 +17,6 @@ import { safeName } from './ledger.ts';
 import { runProcess, type Account, type ProcessRunner } from './process.ts';
 
 export const FIXER_TIMEOUT_S = 900;
-/** Host variables Tirion gets for its SonarQube tools; nothing else of ours reaches it. */
-export const FIXER_ENV = ['SONAR_TOKEN', 'SONAR_ORG'];
 export const NO_DIAGNOSIS = 'No diagnosis: work from the failing output below.';
 
 const POLICY_TEXT = [
@@ -46,7 +44,8 @@ export interface FixerTaskInput {
   failingCommand: string;
   diagnosis?: string;
   failureOutput?: string;
-  sonarProjectKey: string;
+  /** Our fork's SonarQube project, which Tirion reads through the "sonarqube" MCP server; unset when there is none. */
+  sonarProjectKey?: string;
   /** Why the Gatekeeper handed the previous attempt back. */
   handBack?: string;
 }
@@ -57,7 +56,9 @@ export function fixerTask(input: FixerTaskInput): string {
     `Diagnosis: ${input.diagnosis?.trim() || NO_DIAGNOSIS}`,
     `Reproduce it with:\n${input.failingCommand}`,
     ...(input.failureOutput ? [`Failing output (tail):\n${input.failureOutput}`] : []),
-    `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools.`,
+    input.sonarProjectKey
+      ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server).`
+      : 'SonarQube is not available for this repository: skip that check.',
     'Fix the code (or the fixture) so the suite passes today and at every future date. Commit nothing.',
     POLICY_TEXT,
     ...(input.handBack ? [`Your previous attempt was handed back: ${input.handBack}`] : []),
@@ -124,28 +125,23 @@ export function parseResultJson(stdout: string): Pick<FixerResult, 'finalText' |
   };
 }
 
-function fixerEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  return Object.fromEntries(FIXER_ENV.flatMap((name) => (parent[name] === undefined ? [] : [[name, parent[name]]])));
-}
-
 /**
- * A sandbox that starts Tirion as another account through runProcess (scrubbed environment plus FIXER_ENV).
+ * A sandbox that starts Tirion as another account through runProcess (scrubbed environment: no token of ours).
  * CommandSubagentRunner only uses a sandbox's mode and run, so this is all of it that the runner sees.
  */
 function accountSandbox(root: string, account: Account): Sandbox {
   const run = async (command: SandboxRunCommand): Promise<SandboxCommandResult> => {
     const cwd = resolve(root, command.cwd ?? '.');
-    const env = { ...fixerEnv(), ...command.env };
-    const { exitCode, stdout, stderr, timedOut } = await runProcess({ command: command.command, args: command.args, cwd, env, runAs: account, timeoutMs: command.timeoutMs });
+    const { exitCode, stdout, stderr, timedOut } = await runProcess({ command: command.command, args: command.args, cwd, env: command.env, runAs: account, timeoutMs: command.timeoutMs });
     return { exitCode, stdout, stderr, timedOut };
   };
   return { mode: 'local', run } as unknown as Sandbox;
 }
 
-/** Run Tirion in the worktree, in a sandbox that passes only FIXER_ENV of our environment (as options.runAs if set). */
+/** Run Tirion in the worktree, in a sandbox that passes none of our environment (as options.runAs if set). */
 export async function runFixer(task: string, options: FixerOptions): Promise<FixerResult> {
   if (options.runAs) return runIn(accountSandbox(options.worktree, options.runAs), task, options);
-  const sandbox = new LocalSandbox({ mode: 'local', root: options.worktree, inheritEnv: false, secretEnv: FIXER_ENV });
+  const sandbox = new LocalSandbox({ mode: 'local', root: options.worktree, inheritEnv: false });
   try {
     return await runIn(sandbox, task, options);
   } finally {

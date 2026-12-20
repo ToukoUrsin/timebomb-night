@@ -1,9 +1,11 @@
 // The public page and its JSON (GET /, /api/report, /api/events, /healthz), plus a model shim for Tirion
-// in the container that only answers this machine (GET /v1/models, POST /v1/chat/completions, POST /v1/responses).
+// in the container that only answers this machine (GET /v1/models, POST /v1/chat/completions, POST /v1/responses),
+// and a SonarQube MCP proxy for Tirion (GET/POST /mcp/sonarqube) that adds our token, so Tirion never holds it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { CREW_STEPS } from './crew.ts';
 import { Ledger, readJson } from './ledger.ts';
@@ -12,6 +14,10 @@ import { collectReport, readEvents } from './report.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const LOG_LINES = 50;
+/** Sonar's hosted SonarQube MCP Server (JSON-RPC over HTTP); SONAR_MCP_URL overrides it. */
+export const SONAR_MCP_URL = 'https://api.sonarcloud.io/mcp';
+/** The MCP request headers passed on; the session and protocol headers keep one MCP session across requests. */
+const MCP_REQUEST_HEADERS = ['mcp-session-id', 'mcp-protocol-version', 'accept', 'content-type'];
 
 export interface ServerOptions {
   /** Where state/ and runs/ live (DATA_DIR). */
@@ -84,13 +90,47 @@ async function relay(req: IncomingMessage, res: ServerResponse, env: NodeJS.Proc
     headers: { 'content-type': 'application/json', authorization: `Bearer ${env.RELAY_KEY ?? ''}` },
     body: await readBody(req),
   });
-  res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
+  return passThrough(res, upstream);
+}
+
+/** The upstream status, content type and `headers`, then its body as it arrives (JSON or text/event-stream). */
+async function passThrough(res: ServerResponse, upstream: Response, headers: string[] = []): Promise<void> {
+  const copied = headers.flatMap((name) => {
+    const value = upstream.headers.get(name);
+    return value ? [[name, value]] : [];
+  });
+  res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json', ...Object.fromEntries(copied) });
   if (!upstream.body) return void res.end();
-  Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream).pipe(res);
+  // A client that hangs up mid-stream aborts the upstream request; that is not our error.
+  await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res).catch(() => res.destroy());
+}
+
+/** Answers 403 to anyone but this machine; true when it did. */
+function refuseRemote(req: IncomingMessage, res: ServerResponse): boolean {
+  if (isLocal(req.socket.remoteAddress)) return false;
+  send(res, 403, JSON.stringify({ error: 'only for this machine' }));
+  return true;
+}
+
+/** GET/POST /mcp/sonarqube to Sonar's MCP server with SONAR_TOKEN added; the MCP session headers travel both ways. */
+async function sonarMcp(req: IncomingMessage, res: ServerResponse, env: NodeJS.ProcessEnv): Promise<void> {
+  if (refuseRemote(req, res)) return;
+  if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, '');
+  if (!env.SONAR_TOKEN) return send(res, 503, JSON.stringify({ error: 'SONAR_TOKEN is not set' }));
+  const headers: Record<string, string> = { authorization: `Bearer ${env.SONAR_TOKEN}` };
+  for (const name of MCP_REQUEST_HEADERS) {
+    const value = req.headers[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
+  const aborted = new AbortController();
+  res.on('close', () => aborted.abort());
+  const body = req.method === 'POST' ? await readBody(req) : undefined;
+  const upstream = await fetch(env.SONAR_MCP_URL || SONAR_MCP_URL, { method: req.method, headers, body, signal: aborted.signal });
+  return passThrough(res, upstream, ['mcp-session-id']);
 }
 
 async function modelShim(req: IncomingMessage, res: ServerResponse, path: string, env: NodeJS.ProcessEnv): Promise<void> {
-  if (!isLocal(req.socket.remoteAddress)) return send(res, 403, JSON.stringify({ error: 'only for this machine' }));
+  if (refuseRemote(req, res)) return;
   if (req.method === 'GET' && path === '/v1/models') {
     return sendJson(res, { object: 'list', data: [{ id: env.OMEGA_MODEL ?? '', object: 'model' }] });
   }
@@ -102,6 +142,7 @@ async function route(req: IncomingMessage, res: ServerResponse, options: ServerO
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
   if (path.startsWith('/v1/')) return modelShim(req, res, path, options.env);
+  if (path === '/mcp/sonarqube') return sonarMcp(req, res, options.env);
   if (req.method !== 'GET') return send(res, 405, '');
   if (path === '/') return send(res, 200, readFileSync(join(WEB_DIR, 'index.html'), 'utf8'), 'text/html; charset=utf-8');
   if (path === '/healthz') return send(res, 200, 'ok\n', 'text/plain');

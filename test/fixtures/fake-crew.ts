@@ -52,13 +52,15 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
     },
     async gate(_job, bomb, _before, attempt): Promise<GateVerdict> {
       note(`gate ${bomb.testId} ${attempt}`);
-      if (bomb.testId === 't1') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK' };
+      if (bomb.testId === 't1') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT };
       if (attempt === 1) return { action: 'retry', reason: 'policy date-bump at test/a.js:3' };
       if (options.crashInGate) process.kill(process.pid, 'SIGKILL');
       return { action: 'refuse', rule: 'b policy date-bump', reason: 'policy date-bump at test/a.js:4' };
     },
   };
 }
+
+export const SONAR_PROJECT = 'https://sonarcloud.io/project/overview?id=night-org_us_pki.js';
 
 export function fakeModel(callsFile: string): ModelProvider {
   return {

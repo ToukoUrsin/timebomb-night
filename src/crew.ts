@@ -93,6 +93,8 @@ export interface GateVerdict {
   rule?: string;
   pr?: PullRequest;
   qualityGate?: string | null;
+  /** The page of our fork's SonarQube Cloud project. */
+  sonarProject?: string;
 }
 
 export interface BombOutcome {
@@ -106,6 +108,7 @@ export interface BombOutcome {
   rule?: string;
   pr?: PullRequest;
   qualityGate?: string | null;
+  sonarProject?: string;
 }
 
 /** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */

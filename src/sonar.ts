@@ -54,7 +54,8 @@ export interface CeTask {
 }
 
 export interface WaitOptions {
-  pullRequest: string;
+  /** The pull request analysed; without one, the analysis of the main branch. */
+  pullRequest?: string;
   /** Ignore analyses submitted before this moment (an earlier push of the same pull request). */
   submittedAfter?: Date;
   timeoutMs?: number;
@@ -83,6 +84,11 @@ function parseBody(text: string): Record<string, unknown> {
   } catch {
     return {}; // an HTML error page or an empty body
   }
+}
+
+/** Our key for a fork's SonarQube Cloud project: <organization>_<owner>_<name>. */
+export function sonarProjectKey(organization: string, fork: string): string {
+  return `${organization}_${fork.replace('/', '_')}`;
 }
 
 export function sonarConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SonarConfig {
@@ -127,10 +133,15 @@ export class SonarClient {
     }
   }
 
-  /** Create the project; an existing project is not an error (`created: false`). */
+  /** The project's page on SonarQube Cloud. */
+  projectUrl(projectKey: string): string {
+    return `${this.baseUrl}/project/overview?${query({ id: projectKey })}`;
+  }
+
+  /** Create a public project; an existing project is not an error (`created: false`). */
   async createProject(organization: string, key: string, name: string): Promise<{ created: boolean }> {
     try {
-      await this.#call('POST', 'api/projects/create', { organization, project: key, name });
+      await this.#call('POST', 'api/projects/create', { organization, project: key, name, visibility: 'public' });
       return { created: true };
     } catch (error) {
       if (error instanceof SonarError && error.status === 400 && /already exists/i.test(error.message)) return { created: false };
@@ -146,13 +157,13 @@ export class SonarClient {
     return { status: body.projectStatus.status, conditions: body.projectStatus.conditions ?? [] };
   }
 
-  /** Poll the compute engine until the newest analysis of the pull request finished; returns that task. */
+  /** Poll the compute engine until the newest analysis of the pull request (or main branch) finished; returns that task. */
   async waitForAnalysis(projectKey: string, options: WaitOptions): Promise<CeTask> {
     const deadline = this.#now() + (options.timeoutMs ?? 600_000);
     for (;;) {
       const task = await this.#latestTask(projectKey, options);
       if (task && FINISHED.has(task.status)) return task;
-      if (this.#now() >= deadline) throw new SonarError(0, `no finished analysis for pull request ${options.pullRequest}`);
+      if (this.#now() >= deadline) throw new SonarError(0, `no finished analysis for ${options.pullRequest ? `pull request ${options.pullRequest}` : 'the main branch'}`);
       await this.#sleep(options.intervalMs ?? 10_000);
     }
   }
@@ -183,22 +194,22 @@ export class SonarClient {
   }
 }
 
-export interface PullRequestScan {
+export interface ScanTarget {
   projectKey: string;
   organization: string;
-  pullRequest: { key: string; branch: string; base: string };
+  /** A pull request analysis; without it, the baseline analysis of the main branch. */
+  pullRequest?: { key: string; branch: string; base: string };
   baseUrl?: string;
 }
 
-/** The sonar-scanner command line for a pull request analysis. The token travels in SONAR_TOKEN, never in argv. */
-export function scannerCommand(scan: PullRequestScan): { command: string; args: string[] } {
+/** The sonar-scanner command line (from @sonar/scan). The token travels in SONAR_TOKEN, never in argv. */
+export function scannerCommand(scan: ScanTarget): { command: string; args: string[] } {
+  const pr = scan.pullRequest;
   const properties = {
     'sonar.projectKey': scan.projectKey,
     'sonar.organization': scan.organization,
     'sonar.host.url': scan.baseUrl ?? SONAR_BASE_URL,
-    'sonar.pullrequest.key': scan.pullRequest.key,
-    'sonar.pullrequest.branch': scan.pullRequest.branch,
-    'sonar.pullrequest.base': scan.pullRequest.base,
+    ...(pr ? { 'sonar.pullrequest.key': pr.key, 'sonar.pullrequest.branch': pr.branch, 'sonar.pullrequest.base': pr.base } : {}),
   };
   return { command: 'sonar-scanner', args: Object.entries(properties).map(([name, value]) => `-D${name}=${value}`) };
 }

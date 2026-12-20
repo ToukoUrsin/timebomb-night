@@ -43,6 +43,15 @@ max_output_tokens = 8000
 build = "night"
 utility = "night"
 
+[mcp.servers.sonarqube]
+enabled = true
+transport = "http"
+url = "http://127.0.0.1:${PORT:-8080}/mcp/sonarqube"
+required = false
+
+[mcp.servers.sonarqube.permissions]
+default = "allow"
+
 [telemetry]
 enabled = false
 

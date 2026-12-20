@@ -13,7 +13,7 @@ import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
 import { checkPolicy } from './policy.ts';
 import { runProcess, type Account, type ProcessRunner } from './process.ts';
-import { DATE_RISK_RULES, SonarClient, scannerCommand } from './sonar.ts';
+import { DATE_RISK_RULES, SonarClient, scannerCommand, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
 import { shortHash, unitsOnce, type Unit } from './units.ts';
 
@@ -44,11 +44,6 @@ export interface RealToolsOptions {
   runner?: Account;
   /** Tirion starts as this account (NIGHT_ACCOUNT). */
   night?: Account;
-}
-
-/** SonarQube Cloud's usual key for a GitHub repository: owner_name. */
-export function sonarProjectKey(repo: string): string {
-  return repo.replace('/', '_');
 }
 
 /** The Scout's code part: open SonarQube date/time issues of a project, one line each. */
@@ -166,25 +161,65 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return sh('git', ['diff', '--cached', 'origin/HEAD'], cwd);
   }
 
-  async function publish(job: RepoJob, cwd: string, bomb: DatedBomb) {
+  function publishing(): { github: GitHub; sonar: SonarClient } {
     if (!options.github || !options.sonar) throw new Error('GITHUB_TOKEN, SONAR_TOKEN and SONAR_ORG are needed to publish a fix');
+    return { github: options.github, sonar: options.sonar };
+  }
+
+  /** One sonar-scanner run in `cwd` (with SONAR_TOKEN), then the wait for its background task. */
+  async function analyse(cwd: string, target: ScanTarget): Promise<CeTask> {
+    const submittedAfter = new Date();
+    const scan = scannerCommand(target);
+    await sh(scan.command, scan.args, cwd, true);
+    return publishing().sonar.waitForAnalysis(target.projectKey, { pullRequest: target.pullRequest?.key, submittedAfter });
+  }
+
+  const describeTask = (task: CeTask) => `analysis ${task.status}`;
+
+  /**
+   * Our fork and its public SonarQube Cloud project, created when missing (both keyed in the ledger), with one
+   * baseline analysis of the default branch per repo (a durable unit), so pull requests have something to compare to.
+   */
+  async function sonarFork(job: RepoJob): Promise<{ fork: string; projectKey: string }> {
+    const { github, sonar } = publishing();
+    const fork = await github.ensureFork(job.repo);
+    const projectKey = sonarProjectKey(sonar.organization, fork);
+    const created = `sonar-project:${projectKey}`;
+    if (!options.ledger.has(created)) options.ledger.mark(created, await sonar.createProject(sonar.organization, projectKey, fork));
+    const dir = repoDir(job);
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-baseline', commit: await commitOf(dir), at: projectKey, label: 'the SonarQube baseline analysis' };
+    await once(unit, () => analyse(dir, { projectKey, organization: sonar.organization }), { describe: describeTask });
+    return { fork, projectKey };
+  }
+
+  /** The fork's project for Tirion's task; the fix goes on without SonarQube when it cannot be set up. */
+  async function fixerProjectKey(job: RepoJob): Promise<string | undefined> {
+    try {
+      return (await sonarFork(job)).projectKey;
+    } catch (error) {
+      say('fixer', job)(`no SonarQube project for Tirion (${error instanceof Error ? error.message : String(error)})`, { event: 'sonar.unavailable' });
+      return undefined;
+    }
+  }
+
+  /** Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate. */
+  async function publish(job: RepoJob, cwd: string, bomb: DatedBomb) {
+    const { github, sonar } = publishing();
+    const { fork, projectKey } = await sonarFork(job);
     const branch = fixBranch(job.repo, bomb.testId);
     if ((await sh('git', ['status', '--porcelain'], cwd)).trim()) {
       await sh('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', 'commit', '-m', `Fix time bomb in ${bomb.testId}`], cwd);
     }
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
-    const fork = await options.github.ensureFork(job.repo);
-    await options.github.pushBranch(cwd, fork, branch);
+    const sha = await github.pushBranch(cwd, fork, branch);
     const body = `The test \`${bomb.testId}\` fails from ${bomb.firstFailingDate}. Fixed by Tirion, checked by the Gatekeeper.`;
-    const pr = await options.github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${bomb.testId}`, body);
-    const projectKey = sonarProjectKey(fork);
-    await options.sonar.createProject(options.sonar.organization, projectKey, fork);
-    const submittedAfter = new Date();
-    const scan = scannerCommand({ projectKey, organization: options.sonar.organization, pullRequest: { key: String(pr.number), branch, base } });
-    await sh(scan.command, scan.args, cwd, true);
-    await options.sonar.waitForAnalysis(projectKey, { pullRequest: String(pr.number), submittedAfter });
-    const gate = await options.sonar.qualityGateStatus(projectKey, { pullRequest: String(pr.number) });
-    return { fork, pr, qualityGate: gate.status };
+    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${bomb.testId}`, body);
+    const pullRequest = { key: String(pr.number), branch, base };
+    const label = `the SonarQube analysis of pull request #${pr.number}`;
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${projectKey}#${pr.number}`, label };
+    await once(unit, () => analyse(cwd, { projectKey, organization: sonar.organization, pullRequest }), { describe: describeTask });
+    const gate = await sonar.qualityGateStatus(projectKey, { pullRequest: pullRequest.key });
+    return { fork, pr, qualityGate: gate.status, sonarProject: sonar.projectUrl(projectKey) };
   }
 
   return {
@@ -225,7 +260,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
         failingCommand: faketimeCommandLine(plan(job).test, new Date(bomb.firstFailingDate), env),
         diagnosis,
         failureOutput: bomb.output,
-        sonarProjectKey: sonarProjectKey(job.repo),
+        sonarProjectKey: await fixerProjectKey(job),
         handBack,
       });
       const result = await runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night });
@@ -243,7 +278,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const decision = decide({ before, after, policy, qualityGate: published?.qualityGate ?? null, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const rule = decision.action === 'merge' ? undefined : refusalRule(suiteIssues, policyIssues);
-      return { ...decision, rule, pr: published?.pr, qualityGate: published?.qualityGate ?? null };
+      return { ...decision, rule, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject: published?.sonarProject };
     },
   };
 }
