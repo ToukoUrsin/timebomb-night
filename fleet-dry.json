@@ -1,5 +1,20 @@
 [
   {
-    "repo": "PeculiarVentures/PKI.js"
+    "repo": "cg-zhou/holiday-calendar"
+  },
+  {
+    "repo": "s12v/hasher"
+  },
+  {
+    "repo": "jsGanttImproved/jsgantt-improved"
+  },
+  {
+    "repo": "MIZHOUCL/MizTrace"
+  },
+  {
+    "repo": "jdum/odfdo"
+  },
+  {
+    "repo": "rcsb/py-rcsb_db"
   }
 ]
