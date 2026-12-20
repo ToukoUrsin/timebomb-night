@@ -65,6 +65,25 @@ test('a repeated step or unit is a problem; a fix merged without gate OK is not 
   assert.doesNotMatch(renderNumbers({ ...numbers, merged: [], refused: [] }), /\| Rule \|/);
 });
 
+test('a report.json from an older version or a minimal one still gives numbers, with what it could not read counted', async () => {
+  const root = setup();
+  const old = {
+    repos: { checked: 2 },
+    found: [{ repo: 'a/a', group: 'g', testIds: ['t'], firstFailingDate: '2027-01-01T00:00:00.000Z', daysOfWarning: 10 }, { repo: 'a/a', group: 'h' }],
+    fixed: [{ repo: 'a/a', group: 'g', attempts: 1, pr: { number: 1, url: 'https://github.com/us/a/pull/1' }, qualityGate: 'OK' }, 'x'],
+  };
+  writeFileSync(join(root, 'runs', 'report.json'), JSON.stringify(old));
+  const ctx = { root, env: {}, out: () => undefined };
+  assert.equal(await main(['numbers'], ctx), 0);
+  const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
+  assert.deepEqual([numbers.repos, numbers.timeBombs.length, numbers.merged.length, numbers.unreadableRecords], [{ checked: 2, cannotRun: 0 }, 1, 1, 2]);
+  assert.ok(readFileSync(join(root, 'README.md'), 'utf8').includes('- Records the report could not read (skipped): 2.'));
+
+  writeFileSync(join(root, 'runs', 'report.json'), JSON.stringify({ generatedAt: '2026-12-22T07:24:00.000Z', opening: 'x', error: 'boom' }));
+  assert.equal(await main(['numbers'], ctx), 0);
+  assert.equal((JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers).timeBombs.length, 0);
+});
+
 test('the README needs both markers in order; a missing report is named', async () => {
   assert.throws(() => replaceSection('no markers', 'x'), /needs <!-- numbers:start --> followed by <!-- numbers:end -->/);
   assert.throws(() => replaceSection(`${END_MARKER}\n${START_MARKER}`, 'x'), /needs/);

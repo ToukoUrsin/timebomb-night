@@ -3,60 +3,125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Time Bomb Night</title>
+<title>Time Bomb Night · morning report</title>
 <style>
-  body { margin: 0; background: #fbfaf7; color: #222; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 42rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-  h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 .25rem; }
-  h2 { font-size: 1.05rem; font-weight: 600; margin: 2rem 0 .5rem; }
-  p { margin: .25rem 0; }
-  .quiet { color: #6b6b6b; font-size: .9rem; }
-  .bar { position: relative; height: 2rem; margin: 1rem 0 .25rem; background: #e9e6df; border-radius: 4px; }
-  .tick { position: absolute; top: .35rem; width: 2px; height: 1.3rem; background: #555; }
-  .tick.found { background: #b5651d; }
-  .tick.merged { background: #2f7d4f; }
-  .tick.refused { background: #8a8a8a; }
-  .tick.crash { background: #b03a2e; }
-  .tick.resume { background: #3b6ea5; }
-  .now { position: absolute; top: -.3rem; width: 3px; height: 2.6rem; background: #222; }
-  .ends { display: flex; justify-content: space-between; }
-  .numbers { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem; }
-  .number { flex: 1 1 9rem; padding: .75rem; border: 1px solid #e2ded5; border-radius: 4px; background: #fff; }
-  .number b { display: block; font-size: 1.8rem; font-weight: 600; }
-  ul { padding-left: 1.2rem; margin: .25rem 0; }
-  li { margin: .4rem 0; }
-  pre { background: #f1efe9; border: 1px solid #e2ded5; border-radius: 4px; padding: .75rem; font-size: .8rem; color: #444; white-space: pre-wrap; word-break: break-word; }
-  a { color: #3b6ea5; }
+  :root { --paper: #F6F4EF; --ink: #15171A; --muted: #6B6F76; --line: #DEDAD1; --red: #C2410C; --green: #15803D; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 56px; }
+  a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: var(--ink); }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .red { color: var(--red); }
+  .green { color: var(--green); }
+  .top { margin: 0; }
+  .headline { font-size: 24px; line-height: 1.4; font-weight: 600; letter-spacing: -0.01em; margin: 16px 0 0; min-height: 3em; }
+  section { margin-top: 48px; }
+  h2 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+
+  .night { position: relative; margin: 36px 0 0; height: 44px; }
+  .night .rule { position: absolute; left: 0; right: 0; top: 12px; height: 1px; background: var(--ink); opacity: .35; }
+  .night .tick { position: absolute; top: 5px; width: 2px; height: 15px; margin-left: -1px; }
+  .tick.found { background: var(--red); }
+  .tick.merged { background: var(--green); }
+  .tick.crash, .tick.resume { background: var(--muted); opacity: .7; }
+  .night .now { position: absolute; top: 7px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--ink); border: 2px solid var(--paper); }
+  .night .hour { position: absolute; top: 24px; transform: translateX(-50%); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .legend { margin: 6px 0 0; }
+  .legend i { display: inline-block; width: 2px; height: 10px; margin: 0 6px 0 0; vertical-align: -1px; }
+  .legend span { margin-right: 14px; white-space: nowrap; }
+
+  ul.rows { list-style: none; padding: 0; margin: 0; }
+  .rows li { padding: 14px 0; border-top: 1px solid var(--line); }
+  .rows li:last-child { border-bottom: 1px solid var(--line); }
+  .bomb .what { overflow-wrap: anywhere; }
+  .bomb .when, .bomb .links { font-size: 14px; }
+  .bomb .status { font-size: 14px; font-weight: 600; }
+  .bomb .links a { margin-right: 14px; }
+  .more { margin-top: 12px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; cursor: pointer; }
+  .wrong li { padding: 8px 0; overflow-wrap: anywhere; }
+
+  .figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .figure b { display: block; font-size: 28px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .figure span { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); }
+
+  details summary { cursor: pointer; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  pre.log { margin: 12px 0 0; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: #FBFAF7; color: #3A3D42; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  footer a { margin-right: 16px; }
+  footer p { margin: 6px 0; }
+
+  .sk { display: block; height: .9em; margin: .45em 0; border-radius: 4px; background: #E7E3DA; }
+  .sk.w60 { width: 60%; } .sk.w80 { width: 80%; } .sk.w40 { width: 40%; }
+
+  @media (max-width: 480px) {
+    main { padding: 28px 18px 44px; }
+    .headline { font-size: 21px; }
+    .figure b { font-size: 24px; }
+    .figures { gap: 8px; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1>The longest night: 21-22 December 2026, Helsinki, sunset 15:13 to sunrise 09:24</h1>
-  <p class="quiet">A crew of agents moves the clock forward on open-source test suites and fixes the tests that would break.</p>
-  <div class="bar" id="bar"></div>
-  <div class="ends quiet"><span>sunset 15:13</span><span>sunrise 09:24</span></div>
-  <p class="quiet">Marks: found, merged, refused, crash, resume. <span id="current"></span></p>
+  <p class="top small muted">The longest night · Helsinki · 21-22 December 2026 · sunset 15:13 → sunrise 09:24</p>
+  <p class="headline" id="headline"><span class="sk w80"></span><span class="sk w60"></span></p>
 
-  <div class="numbers">
-    <div class="number"><b id="found">-</b>time bombs found</div>
-    <div class="number"><b id="merged">-</b>fixes merged with the SonarQube gate passed</div>
-    <div class="number"><b id="refused">-</b>fixes refused</div>
-  </div>
+  <div class="night" id="night" aria-label="The night from sunset to sunrise"><div class="rule"></div></div>
+  <p class="legend small muted">
+    <span><i style="background:var(--red)"></i>bomb found</span>
+    <span><i style="background:var(--green)"></i>fix merged</span>
+    <span><i style="background:var(--muted)"></i>crash or resume</span>
+  </p>
 
-  <h2>Finds</h2>
-  <ul id="finds"><li class="quiet">Nothing yet.</li></ul>
+  <section>
+    <h2>Time bombs</h2>
+    <ul class="rows" id="bombs"><li><span class="sk w60"></span><span class="sk w40"></span></li><li><span class="sk w60"></span><span class="sk w40"></span></li></ul>
+    <button class="more" id="more" type="button" hidden></button>
+  </section>
 
-  <h2>What went wrong tonight</h2>
-  <ul id="wrong"><li class="quiet">Nothing yet.</li></ul>
+  <section>
+    <h2>What went wrong tonight</h2>
+    <ul class="rows wrong" id="wrong"><li><span class="sk w80"></span></li></ul>
+  </section>
 
-  <h2>Latest log lines</h2>
-  <pre id="log">Waiting for the night to start.</pre>
-  <p class="quiet" id="updated"></p>
+  <section>
+    <h2>Numbers</h2>
+    <div class="figures">
+      <div class="figure"><b id="n-repos">–</b><span>repos checked</span></div>
+      <div class="figure"><b id="n-bombs">–</b><span>bombs found</span></div>
+      <div class="figure"><b id="n-merged">–</b><span>fixes merged</span></div>
+      <div class="figure"><b id="n-repeated">–</b><span>repeated steps after crashes</span></div>
+    </div>
+  </section>
+
+  <section>
+    <details id="logbox">
+      <summary>Log</summary>
+      <pre class="log" id="log">Waiting for the first lines.</pre>
+    </details>
+    <p class="small muted" id="updated"></p>
+  </section>
+
+  <footer>
+    <p><a href="https://github.com/ToukoUrsin/timebomb-night">GitHub repository</a><a href="https://sonarcloud.io/project/overview?id=toukoursin_timebomb-night">SonarQube project</a></p>
+    <p>Built with Tirion and Omega.</p>
+  </footer>
 </main>
 <script>
-  // Sunset 15:13 and sunrise 09:24 Helsinki time (UTC+2).
+  // Helsinki is UTC+2 in December: sunset 15:13 is 13:13 UTC, sunrise 09:24 is 07:24 UTC.
   var SUNSET = Date.parse('2026-12-21T13:13:00Z');
   var SUNRISE = Date.parse('2026-12-22T07:24:00Z');
+  var FIRST_LABEL = Date.parse('2026-12-21T14:00:00Z'); // 16:00 Helsinki
+  var HOUR = 3600000, DAY = 24 * HOUR;
+  var SHOWN_BOMBS = 8, LOG_LINES = 30;
+  var expanded = false;
+  var latest = null;
+
+  function $(id) { return document.getElementById(id); }
 
   function esc(text) {
     return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
@@ -64,77 +129,172 @@
     });
   }
 
-  function place(time) {
-    var share = (time - SUNSET) / (SUNRISE - SUNSET);
-    return share < 0 || share > 1 ? null : (share * 100).toFixed(2) + '%';
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+
+  function longDate(iso) {
+    return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   }
 
-  function list(id, items) {
-    document.getElementById(id).innerHTML = items.length ? items.join('') : '<li class="quiet">Nothing yet.</li>';
+  function daysFromNow(iso) { return Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / DAY)); }
+
+  function share(time) {
+    var part = (time - SUNSET) / (SUNRISE - SUNSET);
+    return part < 0 || part > 1 ? null : (part * 100).toFixed(2) + '%';
   }
 
-  function drawBar(ticks) {
-    var html = '';
+  // ---------- the data, read defensively ----------
+
+  function same(a, b) { return a.repo === b.repo && a.group === b.group; }
+  function fixedOf(r, bomb) { return (r.fixed || []).filter(function (f) { return same(f, bomb); })[0]; }
+  function refusedOf(r, bomb) { return (r.refused || []).filter(function (f) { return same(f, bomb); })[0]; }
+  function merged(r) { return (r.fixed || []).filter(function (f) { return f.qualityGate === 'OK'; }); }
+  function bombs(r) {
+    return (r.found || []).slice().sort(function (a, b) { return Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate); });
+  }
+  function testCount(found) {
+    return found.reduce(function (sum, b) { return sum + Math.max(1, (b.testIds || []).length); }, 0);
+  }
+  function distinct(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
+
+  // ---------- the sentence ----------
+
+  function morningSentence(r) {
+    var found = bombs(r);
+    if (!found.length) return 'Overnight the crew checked ' + plural((r.repos || {}).checked || 0, 'repo') + ' and found no time bombs.';
+    var repos = distinct(found.map(function (b) { return b.repo; }));
+    var where = repos.length === 1 ? 'in ' + repos[0] : 'across ' + repos.length + ' repos';
+    var first = found[0].firstFailingDate;
+    var oneDate = found.every(function (b) { return b.firstFailingDate.slice(0, 10) === first.slice(0, 10); });
+    var tests = testCount(found);
+    var when = (oneDate ? (tests === 1 ? ' that breaks on ' : ' that break on ') : ', the first breaking on ') +
+      longDate(first) + ', ' + plural(daysFromNow(first), 'day') + ' from now';
+    var fixed = r.fixed || [];
+    var fixes = !fixed.length ? '. None were fixed tonight.'
+      : fixed.length >= found.length ? ', and fixed ' + (tests === 1 ? 'it.' : 'them.')
+      : ', and fixed ' + fixed.length + ' of the ' + found.length + ' groups.';
+    var gate = !fixed.length ? '' : merged(r).length === fixed.length ? " SonarQube's gate passed." : " SonarQube's gate did not pass on every fix.";
+    return 'Overnight the crew found ' + plural(tests, 'test') + ' ' + where + when + fixes + gate;
+  }
+
+  function nightSentence(r) {
+    var soFar = 'so far it has found ' + plural((r.found || []).length, 'time bomb') + ' and merged ' + plural(merged(r).length, 'fix', 'fixes') + '.';
+    if (r.current) return 'Right now the crew is on step ' + r.current.step + ' of ' + r.current.of + ' in ' + r.current.repo + '; ' + soFar;
+    return 'The night shift is working through the repos; ' + soFar;
+  }
+
+  function sentence(r) {
+    var now = Date.now();
+    var started = (r.log || []).length > 0;
+    if (!r.final && now < SUNSET && !started) return 'The night shift starts at sunset, 15:13 Helsinki time.';
+    if (!r.final && now < SUNRISE) return nightSentence(r);
+    return morningSentence(r);
+  }
+
+  // ---------- the night bar ----------
+
+  function drawNight(ticks) {
+    var html = '<div class="rule"></div>';
+    for (var i = 0; i < 9; i++) {
+      var at = share(FIRST_LABEL + i * 2 * HOUR);
+      var hour = (16 + i * 2) % 24;
+      if (at) html += '<span class="hour" style="left:' + at + '">' + (hour < 10 ? '0' : '') + hour + '</span>';
+    }
     (ticks || []).forEach(function (tick) {
-      var left = place(Date.parse(tick.ts));
+      var left = tick.kind === 'refused' ? null : share(Date.parse(tick.ts));
       if (left) html += '<span class="tick ' + esc(tick.kind) + '" title="' + esc(tick.kind) + '" style="left:' + left + '"></span>';
     });
-    var now = place(Date.now());
+    var now = share(Date.now());
     if (now) html += '<span class="now" title="now" style="left:' + now + '"></span>';
-    document.getElementById('bar').innerHTML = html;
+    $('night').innerHTML = html;
   }
 
-  function outcomeOf(report, find) {
-    var same = function (o) { return o.repo === find.repo && o.group === find.group; };
-    var fixed = (report.fixed || []).filter(same)[0];
-    if (fixed) {
-      var link = fixed.pr ? '<a href="' + esc(fixed.pr.url) + '">pull request #' + esc(fixed.pr.number) + '</a>' : 'pull request';
-      return link + ', quality gate ' + esc(fixed.qualityGate || 'not known');
-    }
-    var refused = (report.refused || []).filter(same)[0];
-    return refused ? 'fix refused: ' + esc(refused.reason || refused.rule || 'no reason given') : 'not decided yet';
+  // ---------- time bombs ----------
+
+  function status(r, bomb) {
+    var fixed = fixedOf(r, bomb);
+    if (fixed) return fixed.qualityGate === 'OK' ? '<span class="green">Fixed · gate passed</span>' : 'Fixed · gate ' + esc(fixed.qualityGate || 'not known');
+    var refused = refusedOf(r, bomb);
+    if (refused) return '<span class="red">Refused: ' + esc(refused.rule || 'quality gate') + '</span>';
+    var waiting = !r.final && bomb.tonight !== false;
+    return '<span class="muted">' + (waiting ? 'Found, fix in progress' : 'Found, not fixed tonight') + '</span>';
   }
 
-  function findItem(report, find) {
-    return '<li><b>' + esc(find.repo) + '</b>: ' + esc(find.group) + '<br><span class="quiet">breaks on ' +
-      esc(String(find.firstFailingDate).slice(0, 10)) + ', ' + esc(find.daysOfWarning) + ' days of warning, ' +
-      outcomeOf(report, find) + '</span></li>';
+  function links(r, bomb) {
+    var decided = fixedOf(r, bomb) || refusedOf(r, bomb) || {};
+    var html = '';
+    if (decided.pr && decided.pr.url) html += '<a href="' + esc(decided.pr.url) + '">pull request</a>';
+    if (decided.sonarProject) html += '<a href="' + esc(decided.sonarProject) + '">SonarQube</a>';
+    return html ? '<div class="links">' + html + '</div>' : '';
   }
 
-  function wrongItems(report) {
-    var broke = report.broke || {};
-    var items = [];
-    if (broke.stops) items.push('<li>' + esc(broke.stops) + ' crash(es) or forced stop(s)</li>');
-    if (broke.resumes) items.push('<li>' + esc(broke.resumes) + ' resume(s) from the last saved step</li>');
-    (broke.flaky || []).forEach(function (f) { items.push('<li>flaky test: ' + esc(f.repo) + ', ' + esc(f.testId) + '</li>'); });
-    (report.refused || []).forEach(function (r) {
-      items.push('<li>refused: ' + esc(r.repo) + ', ' + esc(r.group) + ': ' + esc(r.reason || r.rule || 'no reason given') + '</li>');
-    });
-    ((report.repos || {}).failed || []).forEach(function (repo) { items.push('<li>stopped on an error: ' + esc(repo) + '</li>'); });
-    return items;
+  function bombRow(r, bomb) {
+    var file = String(bomb.group).split('@')[0];
+    return '<li class="bomb"><div class="what"><b>' + esc(bomb.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
+      '<div class="when muted">breaks on ' + esc(longDate(bomb.firstFailingDate)) + ' · ' + esc(plural(bomb.daysOfWarning, 'day')) + ' of warning</div>' +
+      '<div class="status">' + status(r, bomb) + '</div>' + links(r, bomb) + '</li>';
   }
 
-  function show(report) {
-    var found = report.found || [];
-    document.getElementById('found').textContent = found.length;
-    document.getElementById('merged').textContent = (report.fixed || []).length;
-    document.getElementById('refused').textContent = (report.refused || []).length;
-    document.getElementById('current').textContent = report.current
-      ? 'Now working on ' + report.current.repo + ', step ' + report.current.step + ' of ' + report.current.of + '.'
-      : report.final ? 'The night is over; this is the morning report.' : '';
-    drawBar(report.ticks);
-    list('finds', found.map(function (find) { return findItem(report, find); }));
-    list('wrong', wrongItems(report));
-    if (report.log && report.log.length) document.getElementById('log').textContent = report.log.join('\n');
-    document.getElementById('updated').textContent = 'Updated ' + new Date().toLocaleTimeString() + '.';
+  function drawBombs(r) {
+    var found = bombs(r);
+    var shown = expanded ? found : found.slice(0, SHOWN_BOMBS);
+    $('bombs').innerHTML = found.length ? shown.map(function (b) { return bombRow(r, b); }).join('')
+      : '<li class="muted">' + (r.final ? 'No time bombs were found.' : 'None found yet.') + '</li>';
+    var hidden = found.length - shown.length;
+    $('more').hidden = hidden <= 0;
+    $('more').textContent = 'and ' + hidden + ' more';
+  }
+
+  // ---------- what went wrong ----------
+
+  function wrongLines(r) {
+    var lines = (r.interruptions || []).slice();
+    var repos = r.repos || {};
+    var broke = r.broke || {};
+    (repos.cannotRun || []).forEach(function (c) { lines.push(c.repo + ': its suite cannot run here (' + c.reason + ')'); });
+    (repos.failed || []).forEach(function (repo) { lines.push(repo + ': stopped on an error'); });
+    if (r.final) (repos.unfinished || []).forEach(function (repo) { lines.push(repo + ': not finished by sunrise'); });
+    (r.refused || []).forEach(function (f) { lines.push('Refused a fix for ' + f.repo + ' ' + f.group + ': ' + (f.reason || f.rule || 'no reason given')); });
+    (broke.flaky || []).forEach(function (f) { lines.push('Flaky test dropped: ' + f.repo + ' ' + f.testId); });
+    if (broke.modelFallbacks) lines.push(plural(broke.modelFallbacks, 'model answer') + ' replaced by a code fallback');
+    if (broke.repeatedSteps) lines.push(plural(broke.repeatedSteps, 'step') + ' ran twice after a crash');
+    if (r.unreadableRecords) lines.push(plural(r.unreadableRecords, 'record') + ' the report could not read (skipped)');
+    if (r.error) lines.push('The morning report could not be written in full: ' + r.error);
+    return lines;
+  }
+
+  function drawWrong(r) {
+    var lines = wrongLines(r);
+    $('wrong').innerHTML = lines.length ? lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('')
+      : '<li>Nothing has gone wrong' + (r.final ? ' tonight.' : ' so far.') + '</li>';
+  }
+
+  // ---------- page ----------
+
+  function show(r) {
+    latest = r;
+    $('headline').textContent = sentence(r);
+    drawNight(r.ticks);
+    drawBombs(r);
+    drawWrong(r);
+    $('n-repos').textContent = (r.repos || {}).checked || 0;
+    $('n-bombs').textContent = (r.found || []).length;
+    $('n-merged').textContent = merged(r).length;
+    $('n-repeated').textContent = (r.broke || {}).repeatedSteps || 0;
+    var log = (r.log || []).slice(-LOG_LINES);
+    $('log').textContent = log.length ? log.join('\n') : 'The log is empty until the night starts.';
+    $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '; refreshes every 30 seconds.';
   }
 
   function refresh() {
-    fetch('/api/report').then(function (r) { return r.json(); }).then(show).catch(function () {
-      document.getElementById('updated').textContent = 'Could not reach the server; trying again in 30 seconds.';
+    fetch('/api/report', { cache: 'no-store' }).then(function (res) { return res.json(); }).then(show).catch(function () {
+      if (!latest) $('headline').textContent = 'The report is not reachable right now; trying again in 30 seconds.';
+      $('updated').textContent = 'Could not reach the server; trying again in 30 seconds.';
     });
   }
 
+  $('more').addEventListener('click', function () { expanded = true; if (latest) drawBombs(latest); });
+  $('logbox').open = window.matchMedia('(min-width: 600px)').matches;
+  drawNight([]);
   refresh();
   setInterval(refresh, 30000);
 </script>

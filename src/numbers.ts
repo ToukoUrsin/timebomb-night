@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './ledger.ts';
 import type { LogEvent } from './log.ts';
-import { readEvents, type ReportData } from './report.ts';
+import { readEvents, readReportJson, type ReportData } from './report.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -30,6 +30,8 @@ export interface Numbers {
   refused: Array<{ repo: string; group: string; rule: string; reason: string }>;
   process: { stops: number; crashes: number; kills: number; resumes: number; repeatedSteps: number; repeatedUnits: number; reusedUnits: number };
   model: { calls: number; inputTokens: number; outputTokens: number; costUsd: number };
+  /** Records the report could not read (another version's, or cut short); skipped. */
+  unreadableRecords: number;
 }
 
 const kind = (event: LogEvent) => event.data?.event;
@@ -75,6 +77,7 @@ export function collectNumbers(report: ReportData, events: LogEvent[]): Numbers 
       reusedUnits: broke.reusedUnits,
     },
     model: { calls: cost.modelCalls, inputTokens: cost.inputTokens, outputTokens: cost.outputTokens, costUsd: cost.costUsd },
+    unreadableRecords: report.unreadableRecords,
   };
 }
 
@@ -118,6 +121,7 @@ export function renderNumbers(numbers: Numbers): string {
     `- Process stops: ${p.stops} (${p.kills} by the watchman, ${p.crashes} ${p.crashes === 1 ? 'crash' : 'crashes'}). Resumes from a checkpoint: ${p.resumes}.`,
     `- Repeated steps: ${p.repeatedSteps}. Repeated units of work: ${p.repeatedUnits}. Units reused after a stop: ${p.reusedUnits}.`,
     `- Model calls: ${model.calls} (${model.inputTokens} input and ${model.outputTokens} output tokens), cost $${model.costUsd.toFixed(2)}.`,
+    ...(numbers.unreadableRecords ? [`- Records the report could not read (skipped): ${numbers.unreadableRecords}.`] : []),
   ].join('\n');
 }
 
@@ -141,7 +145,7 @@ export interface NumbersPaths {
 export function writeNumbers(paths: NumbersPaths): Numbers {
   const reportPath = join(paths.runsDir, 'report.json');
   if (!existsSync(reportPath)) throw new Error(`${reportPath} is missing: run "node src/cli.ts report" first`);
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as ReportData;
+  const report = readReportJson(JSON.parse(readFileSync(reportPath, 'utf8')));
   const numbers = collectNumbers(report, readEvents(join(paths.runsDir, 'events.jsonl')));
   writeJsonAtomic(paths.jsonPath, numbers);
   const readme = readFileSync(paths.readmePath, 'utf8');

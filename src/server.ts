@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { CREW_STEPS } from './crew.ts';
 import { Ledger, readJson } from './ledger.ts';
 import { formatLine, type LogEvent } from './log.ts';
-import { collectReport, readEvents } from './report.ts';
+import { collectReport, readEvents, readReportJson } from './report.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const LOG_LINES = 50;
@@ -45,6 +45,9 @@ export function eventTicks(events: LogEvent[]): Array<{ ts: string; kind: TickKi
   });
 }
 
+/** Events for "what went wrong": stops, where the crew picked up again, give-ups and report errors. */
+const INTERRUPTIONS = new Set(['stopped', 'picked-up', 'gave-up', 'report.error']);
+
 /** What the page shows: runs/report.json when the night wrote one, on top of the live numbers from the ledger. */
 export function liveReport(root: string, now: Date): Record<string, unknown> {
   const ledger = new Ledger({ dir: join(root, 'state') });
@@ -55,10 +58,13 @@ export function liveReport(root: string, now: Date): Record<string, unknown> {
     current: running ? { repo: running.repo, step: running.step, of: CREW_STEPS.length } : null,
     ticks: eventTicks(events),
     log: events.slice(-LOG_LINES).map(formatLine),
+    interruptions: events.filter((event) => INTERRUPTIONS.has(String(event.data?.event))).map(formatLine),
     final: false,
   };
   const written = readJson<Record<string, unknown> | undefined>(join(root, 'runs', 'report.json'), undefined);
-  return written ? { ...live, ...written, final: true } : live;
+  if (!written) return live;
+  // A minimal report (written after an error) claims nothing, so the live numbers stay; any other is read as this version reads it.
+  return { ...live, ...written, ...(written.error ? {} : readReportJson(written)), final: true };
 }
 
 /** Event lines from line number `since` on, and the number to ask from next time. */

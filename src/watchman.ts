@@ -1,6 +1,7 @@
 // The night watchman (--chaos N): runs the crew as a child process, kills it with SIGKILL N times at
 // random moments before the deadline, and restarts it after every kill or crash. The crew resumes
-// from its checkpoints, so the log shows each stop and where the crew picked up again.
+// from its checkpoints, so the log shows each stop and where the crew picked up again. A crew that fails after
+// the deadline is not restarted: its night is over.
 import { spawn, type StdioOptions } from 'node:child_process';
 import { resumePoint } from './crew.ts';
 import type { RunLog } from './log.ts';
@@ -96,7 +97,12 @@ export async function watch(options: WatchmanOptions): Promise<WatchSummary> {
     if (exit.code === 0) return summary;
     logStop(options.log, exit);
     if (exit.killedByUs) summary.kills++;
-    else if (++summary.crashes > maxCrashes) {
+    else summary.crashes++;
+    if (!exit.killedByUs && now() >= options.until) {
+      options.log.write('system', 'the deadline has passed; not restarting the crew', { event: 'gave-up', reason: 'deadline' });
+      return { ...summary, exitCode: exit.code ?? 1 };
+    }
+    if (summary.crashes > maxCrashes) {
       options.log.write('system', `gave up after ${summary.crashes} crashes`, { event: 'gave-up' });
       return { ...summary, exitCode: exit.code ?? 1 };
     }

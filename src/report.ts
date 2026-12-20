@@ -3,9 +3,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
-import { reporterOpening, type BombOutcome, type FoundGroup } from './crew.ts';
+import { reporterOpening, type BombOutcome } from './crew.ts';
 import type { PullRequest } from './github.ts';
-import { writeJsonAtomic, type Ledger } from './ledger.ts';
+import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
 
 /** A bomb group: the tests of one file that first fail on the same day. */
@@ -70,17 +70,24 @@ export interface ReportData {
     flaky: Array<{ repo: string; testId: string }>;
   };
   cost: { modelCalls: number; inputTokens: number; outputTokens: number; costUsd: number };
+  /** Records the report could not read (written by another version, or cut short): skipped, never trusted. */
+  unreadableRecords: number;
 }
 
 // ---------- events ----------
 
-/** The events of runs/events.jsonl; a line cut short by a kill is skipped. */
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isEvent = (value: unknown): value is LogEvent => isObject(value) && isText(value.ts) && isText(value.role) && isText(value.message);
+
+/** The events of runs/events.jsonl; a line cut short by a kill, or one that is not an event, is skipped. */
 export function readEvents(path: string): LogEvent[] {
   if (!existsSync(path)) return [];
   const events: LogEvent[] = [];
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     try {
-      if (line.trim()) events.push(JSON.parse(line) as LogEvent);
+      const event: unknown = line.trim() ? JSON.parse(line) : undefined;
+      if (isEvent(event)) events.push(event);
     } catch {
       // a partial last line
     }
@@ -136,54 +143,142 @@ function modelCost(events: LogEvent[]): ReportData['cost'] & { fallbacks: number
   };
 }
 
-// ---------- the ledger ----------
+// ---------- reading records of any version ----------
 
-function perRepo<T>(ledger: Ledger, prefix: string): Array<[repo: string, items: T[]]> {
-  return ledger.entries(prefix).map(([key, value]) => [key.slice(prefix.length), Array.isArray(value) ? (value as T[]) : []]);
+/** Keeps the items `read` understands and counts the rest; a missing list is empty, anything else not a list is one unreadable record. */
+class Skipped {
+  count = 0;
+
+  keep<T>(list: unknown, read: (item: unknown) => T | undefined): T[] {
+    if (list === undefined) return [];
+    if (!Array.isArray(list)) {
+      this.count++;
+      return [];
+    }
+    return list.flatMap((item) => {
+      const value = read(item);
+      if (value === undefined) this.count++;
+      return value === undefined ? [] : [value];
+    });
+  }
 }
 
-function foundBombs(ledger: Ledger): FoundBomb[] {
-  return perRepo<FoundGroup>(ledger, 'found:').flatMap(([repo, groups]) =>
-    groups.map(({ group, testIds, firstFailingDate, daysOfWarning, tonight }) => ({ repo, group, testIds, firstFailingDate, daysOfWarning, tonight })),
-  );
+const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+const texts = (value: unknown) => (Array.isArray(value) ? value.filter(isText) : []);
+
+/**
+ * A found group; the ledger keeps the repo in the key, report.json in the item. Older groups without "tonight" were
+ * all worked on; older ones without test ids keep an empty list (only repo, group and dates are needed).
+ */
+function readFound(item: unknown, repo: unknown = (item as Partial<FoundBomb> | null)?.repo): FoundBomb | undefined {
+  if (!isObject(item) || !isText(repo)) return undefined;
+  const { group, testIds, firstFailingDate, daysOfWarning } = item;
+  if (!isText(group) || !isText(firstFailingDate) || typeof daysOfWarning !== 'number') return undefined;
+  return { repo, group, testIds: texts(testIds), firstFailingDate, daysOfWarning, tonight: item.tonight !== false };
 }
 
-const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject }: BombOutcome): FixedBomb => ({ repo, group, attempts, pr, qualityGate, sonarProject });
-const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject }: BombOutcome): RefusedBomb =>
+type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'>;
+
+function readDecision(item: unknown): Decision | undefined {
+  if (!isObject(item) || !isText(item.repo) || !isText(item.group) || (item.status !== 'fixed' && item.status !== 'refused')) return undefined;
+  const pr = isObject(item.pr) && isText(item.pr.url) ? (item.pr as unknown as PullRequest) : undefined;
+  const optionalText = (value: unknown) => (isText(value) ? value : undefined);
+  return {
+    repo: item.repo,
+    group: item.group,
+    status: item.status,
+    attempts: amount(item.attempts),
+    rule: optionalText(item.rule),
+    reason: optionalText(item.reason),
+    pr,
+    qualityGate: optionalText(item.qualityGate),
+    sonarProject: optionalText(item.sonarProject),
+  };
+}
+
+const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject }: Decision): FixedBomb => ({ repo, group, attempts, pr, qualityGate, sonarProject });
+const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject }: Decision): RefusedBomb =>
   ({ repo, group, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }) });
 
-/** Everything the report says, from the ledger and the events only. */
+const readCannotRun = (item: unknown) => (isObject(item) && isText(item.repo) ? { repo: item.repo, reason: String(item.reason ?? '') } : undefined);
+const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
+
+// ---------- the ledger ----------
+
+const perRepo = (ledger: Ledger, prefix: string) => ledger.entries(prefix).map(([key, value]) => [key.slice(prefix.length), value] as const);
+
+function reposSection(jobs: JobRecord[]): ReportData['repos'] {
+  return {
+    checked: jobs.length,
+    done: jobs.filter((j) => j.status === 'done').length,
+    failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
+    unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running').map((j) => j.repo),
+    cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
+  };
+}
+
+function brokeCounts(events: LogEvent[], fallbacks: number): Omit<ReportData['broke'], 'flaky'> {
+  return {
+    stops: events.filter((e) => eventKind(e) === 'stopped').length,
+    resumes: events.filter((e) => eventKind(e) === 'resume').length,
+    repeatedSteps: extra(repeats(events)),
+    reusedUnits: events.filter((e) => eventKind(e) === 'unit.reused').length,
+    repeatedUnits: extra(unitRepeats(events)),
+    modelFallbacks: fallbacks,
+  };
+}
+
+/** Everything the report says, from the ledger and the events only; records it cannot read are skipped and counted. */
 export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = new Date()): ReportData {
-  const jobs = ledger.jobs();
-  const found = foundBombs(ledger);
-  const outcomes = ledger.entries('outcome:').map(([, value]) => value as BombOutcome);
-  const decided = new Set(outcomes.map((o) => `${o.repo}\n${o.group}`));
+  const skipped = new Skipped();
+  const jobs = skipped.keep(ledger.jobFiles(), (job) => (isJob(job) ? job : undefined)).sort((a, b) => a.repo.localeCompare(b.repo));
+  const found = perRepo(ledger, 'found:').flatMap(([repo, groups]) => skipped.keep(groups, (group) => readFound(group, repo)));
+  const decisions = skipped.keep(ledger.entries('outcome:').map(([, value]) => value), readDecision);
+  const decided = new Set(decisions.map((o) => `${o.repo}\n${o.group}`));
+  const flaky = perRepo(ledger, 'flaky:').flatMap(([repo, ids]) => skipped.keep(ids, (testId) => readFlaky({ repo, testId })));
   const { fallbacks, ...cost } = modelCost(events);
   return {
     generatedAt: now.toISOString(),
-    repos: {
-      checked: jobs.length,
-      done: jobs.filter((j) => j.status === 'done').length,
-      failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
-      unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running').map((j) => j.repo),
-      cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
-    },
+    repos: reposSection(jobs),
     found,
-    fixed: outcomes.filter((o) => o.status === 'fixed').map(toFixed),
-    refused: outcomes.filter((o) => o.status === 'refused').map(toRefused),
+    fixed: decisions.filter((o) => o.status === 'fixed').map(toFixed),
+    refused: decisions.filter((o) => o.status === 'refused').map(toRefused),
     undecided: found.filter((b) => b.tonight && !decided.has(`${b.repo}\n${b.group}`)),
     notTonight: found.filter((b) => !b.tonight),
-    broke: {
-      stops: events.filter((e) => eventKind(e) === 'stopped').length,
-      resumes: events.filter((e) => eventKind(e) === 'resume').length,
-      repeatedSteps: extra(repeats(events)),
-      reusedUnits: events.filter((e) => eventKind(e) === 'unit.reused').length,
-      repeatedUnits: extra(unitRepeats(events)),
-      modelFallbacks: fallbacks,
-      flaky: perRepo<string>(ledger, 'flaky:').flatMap(([repo, ids]) => ids.map((testId) => ({ repo, testId }))),
-    },
+    broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
+    unreadableRecords: skipped.count,
   };
+}
+
+// ---------- report.json of any version ----------
+
+const section = (value: unknown) => (isObject(value) ? value : {});
+const decidedAs = (status: Decision['status']) => (item: unknown) => (isObject(item) ? readDecision({ ...item, status }) : undefined);
+
+/** runs/report.json as this version reads it: what it cannot read is left out and counted; a minimal report claims nothing. */
+export function readReportJson(value: unknown): ReportData {
+  const json = section(value);
+  const [repos, broke, cost] = [section(json.repos), section(json.broke), section(json.cost)];
+  const skipped = new Skipped();
+  const data: ReportData = {
+    generatedAt: isText(json.generatedAt) ? json.generatedAt : '',
+    repos: { checked: amount(repos.checked), done: amount(repos.done), failed: texts(repos.failed), unfinished: texts(repos.unfinished), cannotRun: skipped.keep(repos.cannotRun, readCannotRun) },
+    found: skipped.keep(json.found, (item) => readFound(item)),
+    fixed: skipped.keep(json.fixed, decidedAs('fixed')).map(toFixed),
+    refused: skipped.keep(json.refused, decidedAs('refused')).map(toRefused),
+    undecided: skipped.keep(json.undecided, (item) => readFound(item)),
+    notTonight: skipped.keep(json.notTonight, (item) => readFound(item)),
+    broke: { ...brokeFrom(broke), flaky: skipped.keep(broke.flaky, readFlaky) },
+    cost: { modelCalls: amount(cost.modelCalls), inputTokens: amount(cost.inputTokens), outputTokens: amount(cost.outputTokens), costUsd: amount(cost.costUsd) },
+    unreadableRecords: 0,
+  };
+  return { ...data, unreadableRecords: amount(json.unreadableRecords) + skipped.count };
+}
+
+function brokeFrom(broke: Record<string, unknown>): Omit<ReportData['broke'], 'flaky'> {
+  const fields = ['stops', 'resumes', 'repeatedSteps', 'reusedUnits', 'repeatedUnits', 'modelFallbacks'] as const;
+  return Object.fromEntries(fields.map((field) => [field, amount(broke[field])])) as Omit<ReportData['broke'], 'flaky'>;
 }
 
 // ---------- the opening ----------
@@ -203,6 +298,7 @@ export function reportFacts(data: ReportData): string {
     `repeated steps: ${data.broke.repeatedSteps}`,
     `units of work reused after a stop: ${data.broke.reusedUnits}`,
     `units of work repeated: ${data.broke.repeatedUnits}`,
+    `records the report could not read: ${data.unreadableRecords}`,
     ...(soonest ? [`soonest time bomb: ${soonest.group} in ${soonest.repo}, ${soonest.daysOfWarning} days of warning`] : []),
   ].join('\n');
 }
@@ -249,6 +345,7 @@ function brokeSection(data: ReportData): string[] {
     `- Model answers replaced by a fallback: ${broke.modelFallbacks}`,
     `- Repos stopped by an error: ${repos.failed.join(', ') || 'none'}; unfinished: ${repos.unfinished.join(', ') || 'none'}`,
     `- Suites that do not run here (skipped, no dates compared): ${cannotRun}`,
+    `- Records the report could not read (written by another version, or cut short; skipped): ${data.unreadableRecords}`,
     '',
   ];
 }
@@ -295,22 +392,45 @@ export interface ReportOptions {
 }
 
 export interface WrittenReport {
-  data: ReportData;
+  /** Null when the report could not be written in full and a minimal one was written instead. */
+  data: ReportData | null;
   opening: string;
   markdownPath: string;
   jsonPath: string;
 }
 
-export async function writeReport(options: ReportOptions): Promise<WrittenReport> {
-  const data = collectReport(options.ledger, readEvents(options.eventsPath), (options.now ?? (() => new Date()))());
+const paths = (dir: string) => ({ markdownPath: join(dir, 'morning-report.md'), jsonPath: join(dir, 'report.json') });
+
+async function writeFullReport(options: ReportOptions, now: Date): Promise<WrittenReport> {
+  const data = collectReport(options.ledger, readEvents(options.eventsPath), now);
   const facts = reportFacts(data);
   const fallback = fallbackOpening(data);
   const said = await reporterOpening(facts, fallback, { model: options.model, log: options.log });
   const opening = honestOpening(said, facts, fallback);
-  const markdownPath = join(options.dir, 'morning-report.md');
-  const jsonPath = join(options.dir, 'report.json');
+  const { markdownPath, jsonPath } = paths(options.dir);
   writeJsonAtomic(jsonPath, { ...data, opening });
   writeFileSync(markdownPath, renderMarkdown(data, opening));
   options.log?.write('reporter', `morning report written: ${data.found.length} found, ${data.fixed.length} fixed, ${data.refused.length} refused`, { event: 'report' });
   return { data, opening, markdownPath, jsonPath };
+}
+
+/** A report that claims nothing but the error, so the page and the numbers still read the ledger's live numbers. */
+function writeMinimalReport(options: ReportOptions, now: Date, error: unknown): WrittenReport {
+  const reason = error instanceof Error ? error.message : String(error);
+  options.log?.write('reporter', `the morning report could not be written in full: ${reason}; wrote a minimal one`, { event: 'report.error', error: reason });
+  const opening = `The morning report could not be written in full (${reason}). Every step of the night is in the log.`;
+  const { markdownPath, jsonPath } = paths(options.dir);
+  writeJsonAtomic(jsonPath, { generatedAt: now.toISOString(), opening, error: reason });
+  writeFileSync(markdownPath, `# Morning report, ${now.toISOString().slice(0, 10)}\n\n${opening}\n`);
+  return { data: null, opening, markdownPath, jsonPath };
+}
+
+/** The morning report; an error while writing it is logged and leaves a minimal report, never a failed night. */
+export async function writeReport(options: ReportOptions): Promise<WrittenReport> {
+  const now = (options.now ?? (() => new Date()))();
+  try {
+    return await writeFullReport(options, now);
+  } catch (error) {
+    return writeMinimalReport(options, now, error);
+  }
 }

@@ -46,6 +46,7 @@ test('the page, the health check and a live report from the ledger and the event
     assert.equal(report.found[0].group, 'test/cert.js@2027-01-01');
     assert.deepEqual(report.ticks.map((t: { kind: string }) => t.kind), ['found', 'crash', 'resume']);
     assert.equal(report.log.length, 4);
+    assert.equal(report.interruptions.length, 2);
     assert.match(report.log[0], /^18:00 crew night starts/);
   });
 });

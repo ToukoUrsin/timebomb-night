@@ -64,3 +64,12 @@ test('a crash is restarted too, and the watchman gives up after too many crashes
   assert.equal(always.starts(), 3);
   assert.match(readFileSync(always.log.humanPath, 'utf8'), /system gave up after 3 crashes/);
 });
+
+test('a crew that fails after the deadline is not restarted', async () => {
+  const late = setup('crash', 0, { until: new Date(Date.now() - 1000) });
+  assert.deepEqual(await watch(late.options), { kills: 0, crashes: 1, exitCode: 3 });
+  assert.equal(late.starts(), 1);
+  const log = readFileSync(late.log.humanPath, 'utf8');
+  assert.match(log, /system the deadline has passed; not restarting the crew/);
+  assert.doesNotMatch(log, /picked up again/);
+});

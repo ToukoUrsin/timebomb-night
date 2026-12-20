@@ -42,6 +42,12 @@ export interface JobRecord {
   detail?: Record<string, unknown>;
 }
 
+/** A job file with the fields every version writes. */
+export function isJob(value: unknown): value is JobRecord {
+  const job = value as Partial<JobRecord> | null;
+  return typeof job?.repo === 'string' && typeof job.status === 'string';
+}
+
 export type JobUpdate = Pick<JobRecord, 'status' | 'step' | 'detail'>;
 
 export interface LedgerOptions {
@@ -70,18 +76,26 @@ export class Ledger {
     return record;
   }
 
-  /** Every job record, sorted by repo. */
-  jobs(): JobRecord[] {
+  /** Every job file as it was read, null when it is not JSON: a file written by another version may hold anything. */
+  jobFiles(): unknown[] {
     let files: string[];
     try {
       files = readdirSync(join(this.dir, 'jobs')).filter((f) => f.endsWith('.json'));
     } catch {
       return [];
     }
-    return files
-      .map((f) => readJson<JobRecord | undefined>(join(this.dir, 'jobs', f), undefined))
-      .filter((job): job is JobRecord => job !== undefined)
-      .sort((a, b) => a.repo.localeCompare(b.repo));
+    return files.map((f) => {
+      try {
+        return readJson<unknown>(join(this.dir, 'jobs', f), null);
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Every job record, sorted by repo. */
+  jobs(): JobRecord[] {
+    return this.jobFiles().filter(isJob).sort((a, b) => a.repo.localeCompare(b.repo));
   }
 
   has(key: string): boolean {

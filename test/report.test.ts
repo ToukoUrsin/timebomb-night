@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { runRepo } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
-import { collectReport, fallbackOpening, honestOpening, readEvents, replayProblems, reportFacts, writeReport } from '../src/report.ts';
+import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, replayProblems, reportFacts, writeReport } from '../src/report.ts';
 import { JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const NOW = () => new Date('2026-12-21T07:24:00Z');
@@ -26,6 +26,8 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const { dir, ledger, log } = await nightDone();
   const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: join(dir, 'runs'), log, now: NOW });
   const { data } = written;
+  assert.ok(data);
+  assert.equal(data.unreadableRecords, 0);
   assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [] });
   assert.deepEqual(data.found.map((b) => [b.group, b.testIds, b.firstFailingDate, b.daysOfWarning, b.tonight]), [
     ['test/a.js@2027-01-01', ['test/a.js::t1'], '2026-12-31T00:00:00.000Z', 10, true],
@@ -64,6 +66,7 @@ test('the Reporter writes the opening, but a number not in the facts brings back
   const honest = await writeReport({ ...options, model: saying('Found 3 bomb groups, fixed 1. One said no. Coffee.') });
   assert.equal(honest.opening, 'Found 3 bomb groups, fixed 1. One said no. Coffee.');
   const liar = await writeReport({ ...options, model: saying('We fixed 99 bombs. Wow. Really.') });
+  assert.ok(liar.data);
   assert.equal(liar.opening, fallbackOpening(liar.data));
   assert.match(reportFacts(liar.data), /soonest time bomb: test\/a\.js@2027-01-01 in acme\/pki\.js, 10 days of warning/);
   assert.equal(honestOpening('  ', 'a: 1', 'fallback'), 'fallback');
@@ -96,4 +99,62 @@ test('events: a cut-off line is skipped; stops, resumes and repeated work are co
   assert.deepEqual([stops, resumes, repeatedSteps, reusedUnits, repeatedUnits], [1, 1, 2, 1, 1]);
   assert.deepEqual(data.cost, { modelCalls: 1, inputTokens: 100, outputTokens: 20, costUsd: 0.01 });
   assert.deepEqual(readEvents(join(path, '..', 'missing.jsonl')), []);
+});
+
+/** A ledger written partly by an older version: some records lack fields, some are not records at all. */
+function olderLedger(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-old-ledger-'));
+  mkdirSync(join(dir, 'jobs'));
+  writeFileSync(join(dir, 'jobs', 'a_a.json'), JSON.stringify({ repo: 'a/a', status: 'done', step: 7, updatedAt: 'x' }));
+  writeFileSync(join(dir, 'jobs', 'old.json'), JSON.stringify({ name: 'b/b' }));
+  writeFileSync(join(dir, 'jobs', 'cut.json'), '{"repo": "c/');
+  const valid = { group: 'test/a.js@2027-01-01', testIds: ['test/a.js::t1'], firstFailingDate: '2026-12-31T00:00:00.000Z', daysOfWarning: 10 };
+  writeFileSync(join(dir, 'keys.json'), JSON.stringify({
+    'found:a/a': [valid, { group: 'test/b.js@2027-01-01' }, null],
+    'found:b/b': 'not a list',
+    'outcome:a/a': { repo: 'a/a', group: valid.group, status: 'fixed', attempts: 1, pr: { number: 1, url: 'https://github.com/us/a/pull/1' }, qualityGate: 'OK' },
+    'outcome:old': { repo: 'a/a', group: 'test/b.js@2027-01-01' },
+    'outcome:junk': 'fixed',
+    'flaky:a/a': ['t9', 3],
+  }));
+  return dir;
+}
+
+test('a ledger with unknown or partial records: they are skipped and counted, the rest is reported', async () => {
+  const dir = olderLedger();
+  const written = await writeReport({ ledger: new Ledger({ dir }), eventsPath: join(dir, 'none.jsonl'), dir: join(dir, 'runs'), now: NOW });
+  const { data } = written;
+  assert.ok(data);
+  assert.equal(data.unreadableRecords, 8);
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [] });
+  assert.deepEqual(data.found.map((b) => [b.repo, b.group, b.tonight]), [['a/a', 'test/a.js@2027-01-01', true]]);
+  assert.deepEqual(data.fixed.map((b) => [b.group, b.pr?.url, b.qualityGate]), [['test/a.js@2027-01-01', 'https://github.com/us/a/pull/1', 'OK']]);
+  assert.deepEqual(data.broke.flaky, [{ repo: 'a/a', testId: 't9' }]);
+  assert.match(reportFacts(data), /records the report could not read: 8/);
+  assert.match(readFileSync(written.markdownPath, 'utf8'), /Records the report could not read \(written by another version, or cut short; skipped\): 8/);
+  assert.deepEqual(readReportJson(JSON.parse(readFileSync(written.jsonPath, 'utf8'))), { ...data, unreadableRecords: 8 });
+});
+
+test('a report that cannot be written in full is logged and leaves a minimal report instead of failing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-report-error-'));
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
+  // The events path is a folder, so reading the events fails.
+  const written = await writeReport({ ledger: new Ledger({ dir: join(dir, 'state') }), eventsPath: dir, dir: join(dir, 'runs'), log, now: NOW });
+  assert.equal(written.data, null);
+  assert.match(written.opening, /^The morning report could not be written in full \(EISDIR/);
+  const json = JSON.parse(readFileSync(written.jsonPath, 'utf8'));
+  assert.deepEqual(Object.keys(json), ['generatedAt', 'opening', 'error']);
+  assert.equal(readFileSync(written.markdownPath, 'utf8'), `# Morning report, 2026-12-21\n\n${written.opening}\n`);
+  assert.ok(readEvents(log.eventsPath).some((e) => e.data?.event === 'report.error'));
+  const minimal = readReportJson(json);
+  assert.equal(minimal.found.length + minimal.fixed.length + minimal.repos.checked + minimal.unreadableRecords, 0);
+});
+
+test('report.json of any shape reads as a report: missing parts are empty, unreadable items are counted', () => {
+  const data = readReportJson({ repos: { checked: 2, cannotRun: 'x' }, found: [{ repo: 'a/a' }], refused: [{ repo: 'a/a', group: 'g', rule: 'b policy' }], broke: { stops: 'three' }, unreadableRecords: 1 });
+  assert.deepEqual(data.repos, { checked: 2, done: 0, failed: [], unfinished: [], cannotRun: [] });
+  assert.deepEqual(data.refused, [{ repo: 'a/a', group: 'g', attempts: 0, rule: 'b policy', reason: undefined }]);
+  assert.equal(data.broke.stops, 0);
+  assert.equal(data.unreadableRecords, 3);
+  assert.equal(readReportJson(null).generatedAt, '');
 });
