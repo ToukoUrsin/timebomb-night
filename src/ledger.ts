@@ -1,0 +1,92 @@
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+
+/** Write JSON durably: write a temp file next to the target, fsync it, then rename over the target. */
+export function writeJsonAtomic(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  const fd = openSync(tmp, 'w');
+  try {
+    writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+/** Read JSON, or return the fallback when the file does not exist yet. */
+export function readJson<T>(path: string, fallback: T): T {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    throw error;
+  }
+}
+
+/** File-name-safe form of a repo name such as "owner/repo". */
+export function safeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface JobRecord {
+  repo: string;
+  status: JobStatus;
+  step: number;
+  updatedAt: string;
+  detail?: Record<string, unknown>;
+}
+
+export type JobUpdate = Pick<JobRecord, 'status' | 'step' | 'detail'>;
+
+export interface LedgerOptions {
+  dir?: string;
+  now?: () => Date;
+}
+
+export class Ledger {
+  readonly dir: string;
+  readonly #now: () => Date;
+  readonly #keys: Record<string, unknown>;
+
+  constructor(options: LedgerOptions = {}) {
+    this.dir = options.dir ?? 'state';
+    this.#now = options.now ?? (() => new Date());
+    this.#keys = readJson<Record<string, unknown>>(this.#keysPath(), {});
+  }
+
+  job(repo: string): JobRecord | undefined {
+    return readJson<JobRecord | undefined>(this.#jobPath(repo), undefined);
+  }
+
+  saveJob(repo: string, update: JobUpdate): JobRecord {
+    const record: JobRecord = { repo, ...update, updatedAt: this.#now().toISOString() };
+    writeJsonAtomic(this.#jobPath(repo), record);
+    return record;
+  }
+
+  has(key: string): boolean {
+    return Object.hasOwn(this.#keys, key);
+  }
+
+  get(key: string): unknown {
+    return this.#keys[key];
+  }
+
+  mark(key: string, value: unknown = true): void {
+    this.#keys[key] = value;
+    writeJsonAtomic(this.#keysPath(), this.#keys);
+  }
+
+  #keysPath(): string {
+    return join(this.dir, 'keys.json');
+  }
+
+  #jobPath(repo: string): string {
+    return join(this.dir, 'jobs', `${safeName(repo)}.json`);
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+.env
+.ref/
+work/
+state/
+*.log.tmp

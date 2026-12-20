@@ -1,0 +1,19 @@
+{
+  "name": "timebomb-night",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Time Bomb Night: an Omega agent crew that finds and fixes date time bombs in open-source test suites overnight.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "night": "node src/cli.ts night"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "^1.8.0",
+    "@future-agi/omega-memory": "^1.8.0",
+    "@future-agi/omega-sdk": "^1.8.0"
+  }
+}
