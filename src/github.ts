@@ -87,6 +87,15 @@ export class GitHub {
     return pr;
   }
 
+  /** Replace the body of a pull request of our fork; skipped when that body is already recorded. */
+  async updatePullRequestBody(forkRepo: string, number: number, body: string): Promise<void> {
+    await this.#assertOurFork(forkRepo);
+    const key = `pr-body:${forkRepo}#${number}`;
+    if (this.#ledger.get(key) === body) return;
+    await this.#gh(['pr', 'edit', String(number), '--repo', forkRepo, '--body', body]);
+    this.#ledger.mark(key, body);
+  }
+
   /** Squash-merge a pull request of our fork; returns false when it was already merged. */
   async mergePullRequest(forkRepo: string, number: number): Promise<boolean> {
     await this.#assertOurFork(forkRepo);

@@ -214,7 +214,8 @@
     var fixed = fixedOf(r, bomb);
     if (fixed) return fixed.qualityGate === 'OK' ? '<span class="green">Fixed · gate passed</span>' : 'Fixed · gate ' + esc(fixed.qualityGate || 'not known');
     var refused = refusedOf(r, bomb);
-    if (refused) return '<span class="red">Refused: ' + esc(refused.rule || 'quality gate') + '</span>';
+    if (refused) return '<span class="red">Refused: ' + esc(refused.rule || 'quality gate') + '</span>' +
+      (refused.reason ? '<div class="muted">' + esc(refused.reason) + '</div>' : '');
     var waiting = !r.final && bomb.tonight !== false;
     return '<span class="muted">' + (waiting ? 'Found, fix in progress' : 'Found, not fixed tonight') + '</span>';
   }

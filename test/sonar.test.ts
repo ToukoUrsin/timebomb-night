@@ -29,6 +29,11 @@ test('the date-risk rules are SonarQube rule keys', () => {
   for (const rule of DATE_RISK_RULES) assert.match(rule, /^[a-z]+:S\d+$/);
 });
 
+test('pullRequestUrl is the page of the pull request\'s analysis', () => {
+  const url = client(fakeFetch()).pullRequestUrl('night-org_us_pki.js', '3');
+  assert.equal(url, 'https://sonarcloud.io/summary/new_code?id=night-org_us_pki.js&pullRequest=3');
+});
+
 test('searchIssues sends the filter with a bearer token and follows pages', async () => {
   const fake = fakeFetch(
     [200, { issues: Array.from({ length: 500 }, (_, i) => issue(`a${i}`)), paging: { total: 501 } }],

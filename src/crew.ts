@@ -87,12 +87,14 @@ export interface TravelReport {
 export interface DatedGroup extends BombGroup {
   firstFailingDate: string;
   daysOfWarning: number;
+  /** The day (YYYY-MM-DD) the Bisector dated the group. */
+  foundOn: string;
   /** False for the groups past MAX_FIXES_PER_REPO: found, not fixed tonight. */
   tonight: boolean;
 }
 
 /** What the ledger keeps of a found group ("found:<repo>"): the group without its failure output. */
-export type FoundGroup = Omit<DatedGroup, 'output' | 'id' | 'failsAt' | 'passesAt'> & { group: string };
+export type FoundGroup = Omit<DatedGroup, 'output' | 'id' | 'failsAt' | 'passesAt' | 'foundOn'> & { group: string };
 
 /** One file the fix changed, with its added and removed lines. */
 export interface FileChange {
@@ -104,7 +106,7 @@ export interface FileChange {
 export interface GateVerdict {
   action: 'merge' | 'retry' | 'refuse';
   reason?: string;
-  /** Which gate rule refused: "b policy <rule>", "a suite", "slower-suite", "c quality gate" or "error". */
+  /** Which gate rule refused: "no-change", "b policy <rule>", "a suite", "slower-suite", "c quality gate" or "error". */
   rule?: string;
   /** The files Tirion changed. */
   files?: FileChange[];
@@ -323,13 +325,15 @@ const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonigh
  */
 async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
   const now = (deps.now ?? (() => new Date()))().getTime();
+  const foundOn = new Date(now).toISOString().slice(0, 10);
   const dated: Array<Omit<DatedGroup, 'tonight'>> = [];
   for (const group of groupBombs(travel.bombs ?? [], travel.before ?? {})) {
     const day = await once(deps.ledger, `bisect:${job.repo}:${group.id}`, async () => {
       const firstFailingDate = await deps.tools.bisect(job, group);
-      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS) };
+      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn };
     });
-    dated.push({ ...group, ...day });
+    // A bisect recorded by an older version has no foundOn: it was dated tonight.
+    dated.push({ foundOn, ...group, ...day });
   }
   const limit = maxFixesPerRepo();
   const groups: DatedGroup[] = dated

@@ -138,6 +138,11 @@ export class SonarClient {
     return `${this.baseUrl}/project/overview?${query({ id: projectKey })}`;
   }
 
+  /** The page of a pull request's analysis on SonarQube Cloud. */
+  pullRequestUrl(projectKey: string, pullRequest: string): string {
+    return `${this.baseUrl}/summary/new_code?${query({ id: projectKey, pullRequest })}`;
+  }
+
   /** Create a public project; an existing project is not an error (`created: false`). */
   async createProject(organization: string, key: string, name: string): Promise<{ created: boolean }> {
     try {

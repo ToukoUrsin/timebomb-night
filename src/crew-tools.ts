@@ -13,6 +13,7 @@ import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
 import { checkPolicy, isTestPath, parseDiff } from './policy.ts';
+import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck } from './pr-body.ts';
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
@@ -26,7 +27,7 @@ function installHash(dir: string, command: string): string {
   return shortHash([command, ...inputs].join('\n'));
 }
 
-const dayOf = (date: string) => (date === TODAY ? 'today' : date.slice(0, 10));
+const EXPLANATION_CHARS = 600;
 const failedCount = (results: TestResults | null) => (results ? `${Object.values(results).filter((o) => o === 'fail').length} failed` : 'no results');
 
 export interface RealToolsOptions {
@@ -94,6 +95,21 @@ interface Checked {
   problems: string[];
   rule?: string;
   gatePath: string;
+  /** The gate runs on the fix, in order, with their pass counts. */
+  runs: GateRunCount[];
+  speed?: SpeedCheck;
+}
+
+/** How many of a run's tests passed. */
+function counted(what: string, date: string, results: TestResults | null): GateRunCount {
+  const outcomes = Object.values(results ?? {});
+  return { what, date, passed: outcomes.filter((o) => o === 'pass').length, total: outcomes.length };
+}
+
+/** The refusal of a fix that changes no file, with Tirion's own reason. */
+export function noChange(explanation: string): GateVerdict {
+  const why = explanation.trim() || 'it gave no reason';
+  return { action: 'refuse', rule: 'no-change', reason: `Tirion changed no file: ${why}`, files: [], gatePath: 'stopped: Tirion changed no file', qualityGate: null };
 }
 
 const listed = (paths: string[]) => (paths.length > 3 ? `${paths.slice(0, 3).join(', ')} and ${paths.length - 3} more` : paths.join(', '));
@@ -225,11 +241,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** The gate's runs on the fix (keyed by the hash of its diff) at these dates; the first date with a problem ends them. */
-  async function datesChecked(job: RepoJob, cwd: string, run: GateRun, before: Record<string, TestResults>, dates: string[]): Promise<string[]> {
+  async function datesChecked(job: RepoJob, cwd: string, run: GateRun, before: Record<string, TestResults>, dates: string[], runs: GateRunCount[]): Promise<string[]> {
     const what = run.files ? `the gate run of ${run.files.length} changed test file(s)` : 'the gate run';
     for (const date of dates) {
       const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, label: `${what} at ${dayOf(date)}` };
       const results = await resultsOnce(job, unit, cwd, failedCount);
+      runs.push(counted(run.files ? `Changed test files (${run.files.length})` : 'Whole suite', date, results));
       const problems = suiteProblems(onlyFiles(before, run.files), results ? { [date]: results } : {}, run.mustPass, [date]);
       if (problems.length) return problems;
     }
@@ -240,13 +257,14 @@ export function realTools(options: RealToolsOptions): CrewTools {
    * Stage b: the group's own files at its first failing date and at today, on the fix. Returns the problems and the
    * run at today, which the speed check compares.
    */
-  async function groupChecked(job: RepoJob, cwd: string, group: DatedGroup, fix: string): Promise<{ problems: string[]; today?: TimedResults }> {
+  async function groupChecked(job: RepoJob, cwd: string, group: DatedGroup, fix: string, counts: GateRunCount[]): Promise<{ problems: string[]; today?: TimedResults }> {
     const files = filesOf(group);
     if (!files) return { problems: [] };
     const runs: Record<string, TimedResults> = {};
     for (const date of [group.firstFailingDate, TODAY]) {
       const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files, label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
       runs[date] = await timedOnce(job, unit, cwd);
+      counts.push(counted(`The group's file ${group.file}`, date, runs[date].results));
       const problems = groupProblems(runs[date].results, group.testIds, date);
       if (problems.length) return { problems };
     }
@@ -254,10 +272,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. */
-  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults): Promise<string[]> {
+  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults): Promise<{ problems: string[]; speed: SpeedCheck }> {
     const files = filesOf(group);
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, label: `the run of ${groupLabel(group)} at today before the fix` };
-    return speedProblems((await timedOnce(job, unit, repoDir(job))).ms, withFix.ms);
+    const speed = { beforeMs: (await timedOnce(job, unit, repoDir(job))).ms, afterMs: withFix.ms };
+    return { problems: speedProblems(speed.beforeMs, speed.afterMs), speed };
   }
 
   /**
@@ -268,17 +287,19 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function checks(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, diff: string): Promise<Checked> {
     const fix = shortHash(diff);
     const policy = policyProblems(checkPolicy(diff));
-    if (policy.length) return { problems: policy, rule: refusalRule([], policy), gatePath: 'stopped at the fix policy' };
+    if (policy.length) return { problems: policy, rule: refusalRule([], policy), gatePath: 'stopped at the fix policy', runs: [] };
     const run = gateRun(diff, group, fix);
     const note = say('gatekeeper', job);
     note(`gate path for ${groupLabel(group)}: ${run.gatePath}`, { event: 'gate.path', groupId: group.id, path: run.gatePath });
-    const grouped = await groupChecked(job, cwd, group, fix);
+    const runs: GateRunCount[] = [];
+    const grouped = await groupChecked(job, cwd, group, fix, runs);
     // Stage b covers the first failing date only for a group with files of its own.
     const dates = [...new Set([...Object.keys(before), ...(filesOf(group) ? [] : [group.firstFailingDate])])];
-    const suite = grouped.problems.length ? grouped.problems : await datesChecked(job, cwd, run, before, dates);
-    if (suite.length) return { problems: suite, rule: refusalRule(suite, []), gatePath: run.gatePath };
-    const slower = grouped.today ? await speedChecked(job, group, grouped.today) : [];
-    return { problems: slower, rule: slower.length ? 'slower-suite' : undefined, gatePath: run.gatePath };
+    const suite = grouped.problems.length ? grouped.problems : await datesChecked(job, cwd, run, before, dates, runs);
+    if (suite.length) return { problems: suite, rule: refusalRule(suite, []), gatePath: run.gatePath, runs };
+    if (!grouped.today) return { problems: [], gatePath: run.gatePath, runs };
+    const { problems, speed } = await speedChecked(job, group, grouped.today);
+    return { problems, rule: problems.length ? 'slower-suite' : undefined, gatePath: run.gatePath, runs, speed };
   }
 
   /** Stage everything, then the diff of the fix against the cloned upstream head. */
@@ -334,8 +355,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
     }
   }
 
-  /** Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate. */
-  async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string) {
+  /**
+   * Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate, then
+   * put that status into the pull request's body (before any merge).
+   */
+  async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string, checked: Checked, explanation: string) {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
     const inclusions = scanFiles(diff, group.file);
@@ -347,14 +371,15 @@ export function realTools(options: RealToolsOptions): CrewTools {
     }
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
     const sha = await github.pushBranch(cwd, fork, branch);
-    const tests = group.testIds.map((id) => `- \`${id}\``).join('\n');
-    const body = `These tests of ${name} fail from ${group.firstFailingDate}:\n${tests}\n\nFixed by Tirion, checked by the Gatekeeper.`;
-    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body);
+    const { gatePath, runs, speed } = checked;
+    const body = (qualityGate?: QualityGateLink) => prBody({ group, explanation, files: diffStat(diff), gatePath, runs, speed, qualityGate });
+    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body());
     const pullRequest = { key: String(pr.number), branch, base };
     const label = `the SonarQube analysis of pull request #${pr.number}`;
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${projectKey}#${pr.number}`, label };
     await once(unit, () => analyse(cwd, { projectKey, organization: sonar.organization, pullRequest, inclusions }), { describe: describeTask });
     const gate = await sonar.qualityGateStatus(projectKey, { pullRequest: pullRequest.key });
+    await github.updatePullRequestBody(fork, pr.number, body({ status: gate.status, url: sonar.pullRequestUrl(projectKey, pullRequest.key) }));
     return { fork, pr, qualityGate: gate.status, sonarProject: sonar.projectUrl(projectKey) };
   }
 
@@ -394,9 +419,10 @@ export function realTools(options: RealToolsOptions): CrewTools {
     /** Stages a to d on the fix (put back first if it was made before a stop), then (e) the pull request and its quality gate. */
     async gate(job, group, before, attempt): Promise<GateVerdict> {
       const dir = worktree(job, group);
-      const { diff } = await fixOnce(job, group, attempt, async () => 'the worktree as the gate found it');
+      const { diff, explanation = '' } = await fixOnce(job, group, attempt, async () => ({ summary: 'the worktree as the gate found it', explanation: '' }));
+      if (!diff.trim()) return noChange(explanation);
       const checked = await checks(job, dir, group, before, diff);
-      const published = checked.problems.length ? undefined : await publish(job, dir, group, diff);
+      const published = checked.problems.length ? undefined : await publish(job, dir, group, diff, checked, explanation);
       const decision = decide({ problems: checked.problems, qualityGate: published?.qualityGate ?? null, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const rule = decision.action === 'merge' ? undefined : (checked.rule ?? refusalRule([], []));
@@ -405,8 +431,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
     },
   };
 
-  /** Tirion's run on one group in its worktree; returns a short summary. */
-  async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<string> {
+  /** Tirion's run on one group in its worktree; returns a short summary and Tirion's own words about the fix. */
+  async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<TirionNote> {
       const dir = worktree(job, group);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, group.id), run);
       await install(job, dir, 'fixer');
@@ -423,20 +449,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
         handBack,
       });
       const result = await heavy(() => runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night }));
-      return `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`;
+      const explanation = result.finalText.trim().slice(0, EXPLANATION_CHARS);
+      return { summary: `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`, explanation };
   }
 
   /**
    * The fix of one group and attempt as a durable unit: its diff against the base and Tirion's summary, keyed by repo,
    * commit, group and attempt. Done before a stop, its diff is put back into a fresh worktree and Tirion is not run again.
    */
-  async function fixOnce(job: RepoJob, group: DatedGroup, attempt: number, work: () => Promise<string>): Promise<SavedFix> {
+  async function fixOnce(job: RepoJob, group: DatedGroup, attempt: number, work: () => Promise<TirionNote>): Promise<SavedFix> {
     const unit: Unit = { role: 'fixer', repo: job.repo, kind: 'fix', commit: await commitOf(repoDir(job)), at: `${group.id}#${attempt}`, label: `the fix of ${group.id}` };
     let ran = false;
     const made = async () => {
       ran = true;
-      const summary = await work();
-      return { diff: await fixDiff(worktree(job, group)), summary };
+      const note = await work();
+      return { diff: await fixDiff(worktree(job, group)), ...note };
     };
     const reused = () => `${group.id} fixed before the stop, diff re-applied, Tirion not run again`;
     const fix = await once(unit, made, { describe: (f) => f.summary, reused });
@@ -463,7 +490,15 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 }
 
+interface TirionNote {
+  summary: string;
+  /** Tirion's final words: what it changed, or why it changed nothing. */
+  explanation: string;
+}
+
 interface SavedFix {
   diff: string;
   summary: string;
+  /** Unset in a fix recorded by an older version. */
+  explanation?: string;
 }

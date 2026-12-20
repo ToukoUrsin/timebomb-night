@@ -12,6 +12,7 @@ import { createRunLog } from '../src/log.ts';
 import type { ProcessRequest, ProcessRunner } from '../src/process.ts';
 import { collectReport, readEvents, replayProblems } from '../src/report.ts';
 import { sonarProjectKey } from '../src/sonar.ts';
+import type { FixerRunner } from '../src/tirion.ts';
 import { JOB } from './fixtures/fake-crew.ts';
 
 const TAP_TODAY = 'TAP version 13\nok 1 - cert valid\nok 2 - parse\n1..2\n';
@@ -29,7 +30,7 @@ const CLEAN_FIX = ['diff --git a/src/cert.js b/src/cert.js', '--- a/src/cert.js'
 
 /** The one bomb group of these bombs, dated by the Bisector. */
 function dated(bombs: Bomb[], before: Record<string, TestResults>, firstFailingDate = '2027-01-01T00:00:00.000Z'): DatedGroup {
-  return { ...groupBombs(bombs, before)[0], firstFailingDate, daysOfWarning: 12, tonight: true };
+  return { ...groupBombs(bombs, before)[0], firstFailingDate, daysOfWarning: 12, foundOn: '2026-12-20', tonight: true };
 }
 
 function fakeRunner(seen: ProcessRequest[]): ProcessRunner {
@@ -191,6 +192,27 @@ test('the gate checks the policy first: a date-bump is handed back once, then re
   const second = await t.gate(job, group, before, 2);
   assert.equal(second.action, 'refuse');
   assert.equal(second.qualityGate, null);
+  assert.ok(!seen.some((r) => r.shell || r.command === 'gh' || r.command === 'sonar-scanner'));
+});
+
+test('a fix that changes no file is refused at once with rule no-change and Tirion\'s own reason, running nothing', async () => {
+  const seen: ProcessRequest[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-nochange-'));
+  const fake = fakeRunner(seen);
+  const run: ProcessRunner = async (request) => {
+    if (request.args?.[0] === 'worktree') mkdirSync(request.args.at(-1) ?? '', { recursive: true });
+    if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+    return fake(request);
+  };
+  const why = 'The test vectors are signed by a key we do not have, so they cannot be regenerated.';
+  const fixer = { run: async () => ({ status: 'completed', exitCode: 0, stdout: JSON.stringify({ final_text: why, outcome: 'done' }) }) } as unknown as FixerRunner;
+  const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {}, fixer });
+  const job = { ...JOB, format: 'tap' as const };
+  const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
+  await t.fix(job, group, 'diagnosis', undefined, 1);
+  const verdict = await t.gate(job, group, before, 1);
+  assert.deepEqual(verdict, { action: 'refuse', rule: 'no-change', reason: `Tirion changed no file: ${why}`, files: [], gatePath: 'stopped: Tirion changed no file', qualityGate: null });
   assert.ok(!seen.some((r) => r.shell || r.command === 'gh' || r.command === 'sonar-scanner'));
 });
 

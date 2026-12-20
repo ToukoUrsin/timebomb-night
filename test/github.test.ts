@@ -66,6 +66,17 @@ test('a replay never opens a second pull request or merges twice', async () => {
   assert.ok(gh.calls.includes('git push --force https://github.com/night-bot/pki.js.git HEAD:refs/heads/timebomb/x/cert'));
 });
 
+test('updatePullRequestBody edits the body with gh pr edit once per body, only on our fork', async () => {
+  const gh = fakeGh();
+  const github = new GitHub({ ledger: tempLedger(), run: gh.run });
+  const fork = await github.ensureFork('Peculiar/pki.js');
+  const pr = await github.ensurePullRequest(fork, 'timebomb/x/cert', 'main', 'Fix cert', 'pending');
+  await github.updatePullRequestBody(fork, pr.number, 'gate OK');
+  await github.updatePullRequestBody(fork, pr.number, 'gate OK');
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith('gh pr edit')), ['gh pr edit 1 --repo night-bot/pki.js --body gate OK']);
+  await assert.rejects(github.updatePullRequestBody('Peculiar/pki.js', 1, 'x'), /not our fork/);
+});
+
 test('ensurePullRequest returns an open pull request found on the fork', async () => {
   const gh = fakeGh();
   const github = new GitHub({ ledger: tempLedger(), run: gh.run });
