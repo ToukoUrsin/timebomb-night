@@ -60,6 +60,13 @@ uploads_enabled = false
 EOF
 [ -n "${NIGHT_ACCOUNT:-}" ] && chown -R night:work "$TIRION_HOME"
 
+# git pushes to our forks go through the gh credential helper (root only; GITHUB_TOKEN never reaches "runner" or "night").
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  gh auth setup-git >/dev/null 2>&1 || echo "start.sh: gh auth setup-git failed"
+  git config --global user.name "Time Bomb Night"
+  git config --global user.email "ToukoUrsin@users.noreply.github.com"
+fi
+
 node "$APP_DIR/src/server.ts" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' INT TERM
