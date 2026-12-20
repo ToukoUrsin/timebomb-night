@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time Bomb Night</title>
+<style>
+  body { margin: 0; background: #fbfaf7; color: #222; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; font-weight: 600; margin: 2rem 0 .5rem; }
+  p { margin: .25rem 0; }
+  .quiet { color: #6b6b6b; font-size: .9rem; }
+  .bar { position: relative; height: 2rem; margin: 1rem 0 .25rem; background: #e9e6df; border-radius: 4px; }
+  .tick { position: absolute; top: .35rem; width: 2px; height: 1.3rem; background: #555; }
+  .tick.found { background: #b5651d; }
+  .tick.merged { background: #2f7d4f; }
+  .tick.refused { background: #8a8a8a; }
+  .tick.crash { background: #b03a2e; }
+  .tick.resume { background: #3b6ea5; }
+  .now { position: absolute; top: -.3rem; width: 3px; height: 2.6rem; background: #222; }
+  .ends { display: flex; justify-content: space-between; }
+  .numbers { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem; }
+  .number { flex: 1 1 9rem; padding: .75rem; border: 1px solid #e2ded5; border-radius: 4px; background: #fff; }
+  .number b { display: block; font-size: 1.8rem; font-weight: 600; }
+  ul { padding-left: 1.2rem; margin: .25rem 0; }
+  li { margin: .4rem 0; }
+  pre { background: #f1efe9; border: 1px solid #e2ded5; border-radius: 4px; padding: .75rem; font-size: .8rem; color: #444; white-space: pre-wrap; word-break: break-word; }
+  a { color: #3b6ea5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The longest night: 21-22 December 2026, Helsinki, sunset 15:13 to sunrise 09:24</h1>
+  <p class="quiet">A crew of agents moves the clock forward on open-source test suites and fixes the tests that would break.</p>
+  <div class="bar" id="bar"></div>
+  <div class="ends quiet"><span>sunset 15:13</span><span>sunrise 09:24</span></div>
+  <p class="quiet">Marks: found, merged, refused, crash, resume. <span id="current"></span></p>
+
+  <div class="numbers">
+    <div class="number"><b id="found">-</b>time bombs found</div>
+    <div class="number"><b id="merged">-</b>fixes merged with the SonarQube gate passed</div>
+    <div class="number"><b id="refused">-</b>fixes refused</div>
+  </div>
+
+  <h2>Finds</h2>
+  <ul id="finds"><li class="quiet">Nothing yet.</li></ul>
+
+  <h2>What went wrong tonight</h2>
+  <ul id="wrong"><li class="quiet">Nothing yet.</li></ul>
+
+  <h2>Latest log lines</h2>
+  <pre id="log">Waiting for the night to start.</pre>
+  <p class="quiet" id="updated"></p>
+</main>
+<script>
+  // Sunset 15:13 and sunrise 09:24 Helsinki time (UTC+2).
+  var SUNSET = Date.parse('2026-12-21T13:13:00Z');
+  var SUNRISE = Date.parse('2026-12-22T07:24:00Z');
+
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function place(time) {
+    var share = (time - SUNSET) / (SUNRISE - SUNSET);
+    return share < 0 || share > 1 ? null : (share * 100).toFixed(2) + '%';
+  }
+
+  function list(id, items) {
+    document.getElementById(id).innerHTML = items.length ? items.join('') : '<li class="quiet">Nothing yet.</li>';
+  }
+
+  function drawBar(ticks) {
+    var html = '';
+    (ticks || []).forEach(function (tick) {
+      var left = place(Date.parse(tick.ts));
+      if (left) html += '<span class="tick ' + esc(tick.kind) + '" title="' + esc(tick.kind) + '" style="left:' + left + '"></span>';
+    });
+    var now = place(Date.now());
+    if (now) html += '<span class="now" title="now" style="left:' + now + '"></span>';
+    document.getElementById('bar').innerHTML = html;
+  }
+
+  function outcomeOf(report, find) {
+    var same = function (o) { return o.repo === find.repo && o.testId === find.testId; };
+    var fixed = (report.fixed || []).filter(same)[0];
+    if (fixed) {
+      var link = fixed.pr ? '<a href="' + esc(fixed.pr.url) + '">pull request #' + esc(fixed.pr.number) + '</a>' : 'pull request';
+      return link + ', quality gate ' + esc(fixed.qualityGate || 'not known');
+    }
+    var refused = (report.refused || []).filter(same)[0];
+    return refused ? 'fix refused: ' + esc(refused.reason || refused.rule || 'no reason given') : 'not decided yet';
+  }
+
+  function findItem(report, find) {
+    return '<li><b>' + esc(find.repo) + '</b>: ' + esc(find.testId) + '<br><span class="quiet">breaks on ' +
+      esc(String(find.firstFailingDate).slice(0, 10)) + ', ' + esc(find.daysOfWarning) + ' days of warning, ' +
+      outcomeOf(report, find) + '</span></li>';
+  }
+
+  function wrongItems(report) {
+    var broke = report.broke || {};
+    var items = [];
+    if (broke.stops) items.push('<li>' + esc(broke.stops) + ' crash(es) or forced stop(s)</li>');
+    if (broke.resumes) items.push('<li>' + esc(broke.resumes) + ' resume(s) from the last saved step</li>');
+    (broke.flaky || []).forEach(function (f) { items.push('<li>flaky test: ' + esc(f.repo) + ', ' + esc(f.testId) + '</li>'); });
+    (report.refused || []).forEach(function (r) {
+      items.push('<li>refused: ' + esc(r.repo) + ', ' + esc(r.testId) + ': ' + esc(r.reason || r.rule || 'no reason given') + '</li>');
+    });
+    ((report.repos || {}).failed || []).forEach(function (repo) { items.push('<li>stopped on an error: ' + esc(repo) + '</li>'); });
+    return items;
+  }
+
+  function show(report) {
+    var found = report.found || [];
+    document.getElementById('found').textContent = found.length;
+    document.getElementById('merged').textContent = (report.fixed || []).length;
+    document.getElementById('refused').textContent = (report.refused || []).length;
+    document.getElementById('current').textContent = report.current
+      ? 'Now working on ' + report.current.repo + ', step ' + report.current.step + ' of ' + report.current.of + '.'
+      : report.final ? 'The night is over; this is the morning report.' : '';
+    drawBar(report.ticks);
+    list('finds', found.map(function (find) { return findItem(report, find); }));
+    list('wrong', wrongItems(report));
+    if (report.log && report.log.length) document.getElementById('log').textContent = report.log.join('\n');
+    document.getElementById('updated').textContent = 'Updated ' + new Date().toLocaleTimeString() + '.';
+  }
+
+  function refresh() {
+    fetch('/api/report').then(function (r) { return r.json(); }).then(show).catch(function () {
+      document.getElementById('updated').textContent = 'Could not reach the server; trying again in 30 seconds.';
+    });
+  }
+
+  refresh();
+  setInterval(refresh, 30000);
+</script>
+</body>
+</html>

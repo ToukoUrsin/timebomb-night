@@ -113,14 +113,15 @@ export const USAGE = [
   '  replay-check   fail when a finished step or a decision was repeated',
 ].join('\n');
 
-const FLEET_FIELDS = ['repo', 'cloneUrl', 'language', 'test', 'format'] as const;
+const FLEET_FIELDS = ['cloneUrl', 'language', 'install', 'test', 'format', 'resultFile'] as const;
 
 export function readFleet(path: string): FleetEntry[] {
   const fleet: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (!Array.isArray(fleet)) throw new Error(`${path}: expected a JSON array of repos`);
   fleet.forEach((entry: Record<string, unknown> | null, i) => {
-    const missing = FLEET_FIELDS.filter((field) => typeof entry?.[field] !== 'string');
-    if (missing.length) throw new Error(`${path}: repo ${i + 1} is missing ${missing.join(', ')}`);
+    if (typeof entry?.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(entry.repo)) throw new Error(`${path}: repo ${i + 1} needs "repo": "owner/name"`);
+    const wrong = FLEET_FIELDS.filter((field) => entry[field] !== undefined && typeof entry[field] !== 'string');
+    if (wrong.length) throw new Error(`${path}: repo ${i + 1} has a non-text ${wrong.join(', ')}`);
   });
   return fleet as FleetEntry[];
 }
@@ -234,7 +235,7 @@ const COMMANDS: Record<string, (values: Values, ctx: CliContext) => Promise<numb
   'replay-check': replayCheck,
 };
 
-const defaultContext = (): CliContext => ({ root: process.cwd(), env: process.env, out: (line) => console.log(line) });
+const defaultContext = (): CliContext => ({ root: process.env.DATA_DIR ?? process.cwd(), env: process.env, out: (line) => console.log(line) });
 
 /** Run one command; returns the exit code. */
 export async function main(argv: string[], ctx: CliContext = defaultContext()): Promise<number> {

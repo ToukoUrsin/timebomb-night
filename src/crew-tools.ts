@@ -3,8 +3,9 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, faketimeCommandLine, runSuite, timeTravel, type Bomb, type ClockOptions, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, faketimeCommandLine, runSuite, suiteTimeoutMs, timeTravel, type Bomb, type ClockOptions, type SuiteSpec, type TestResults } from './clock.ts';
 import type { CrewTools, DatedBomb, GateVerdict, RepoJob } from './crew.ts';
+import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
 import { decide, policyProblems, suiteProblems } from './gatekeeper.ts';
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
@@ -50,7 +51,27 @@ export function realTools(options: RealToolsOptions): CrewTools {
   const workDir = resolve(options.workDir ?? 'work');
   const repoDir = (job: RepoJob) => join(workDir, safeName(job.repo));
   const worktree = (job: RepoJob, testId: string) => join(workDir, 'fixes', safeName(job.repo), testSlug(testId));
-  const suite = (job: RepoJob, cwd: string): SuiteSpec => ({ command: job.test, cwd, format: job.format, resultFile: job.resultFile });
+
+  /** The fleet entry's own suite, else the detected one; kept in the ledger so every step and resume uses the same. */
+  function detection(job: RepoJob): Detection {
+    if (job.test && job.format) {
+      return { plan: { language: job.language ?? 'unknown', install: job.install ?? '', test: job.test, format: job.format, resultFile: job.resultFile } };
+    }
+    const key = `detect:${job.repo}`;
+    if (!options.ledger.has(key)) options.ledger.mark(key, detectSuite(repoDir(job), { venv: join(workDir, 'venvs', safeName(job.repo)) }));
+    return options.ledger.get(key) as Detection;
+  }
+
+  function plan(job: RepoJob): SuitePlan {
+    const detected = detection(job);
+    if (!detected.plan) throw new Error(`cannot tell how to test ${job.repo}: ${detected.reason}`);
+    return detected.plan;
+  }
+
+  const suite = (job: RepoJob, cwd: string): SuiteSpec => {
+    const { test, format, resultFile } = plan(job);
+    return { command: test, cwd, format, resultFile };
+  };
 
   async function sh(command: string, args: string[], cwd?: string, keepSecrets = false): Promise<string> {
     const result = await run({ command, args, cwd, keepSecrets });
@@ -58,14 +79,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return result.stdout;
   }
 
-  /** Shallow clone (skipped when present) and install with the real clock. */
-  async function checkout(job: RepoJob): Promise<string> {
+  /** Install with the real clock and the scrubbed environment (other people's code never sees our secrets). */
+  async function install(job: RepoJob, dir: string): Promise<void> {
+    const command = plan(job).install;
+    if (!command) return;
+    const installed = await run({ command, shell: true, cwd: dir, timeoutMs: suiteTimeoutMs(env) });
+    if (installed.exitCode !== 0) throw new Error(`install failed: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
+  }
+
+  /** Shallow clone (skipped when present); the detection's reason when the crew cannot tell how to test it. */
+  async function checkout(job: RepoJob): Promise<string | { skipped: string }> {
     const dir = repoDir(job);
-    if (!existsSync(dir)) await sh('git', ['clone', '--depth', '1', job.cloneUrl, dir]);
-    if (job.install) {
-      const installed = await run({ command: job.install, shell: true, cwd: dir });
-      if (installed.exitCode !== 0) throw new Error(`install failed: ${installed.stderr.trim().slice(-500)}`);
-    }
+    if (!existsSync(dir)) await sh('git', ['clone', '--depth', '1', job.cloneUrl ?? `https://github.com/${job.repo}.git`, dir]);
+    const detected = detection(job);
+    if (!detected.plan) return { skipped: detected.reason };
+    await install(job, dir);
     return dir;
   }
 
@@ -107,7 +135,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   return {
     async traveller(job) {
-      const travel = await timeTravel(suite(job, await checkout(job)), { ...clock, dates: job.dates });
+      const dir = await checkout(job);
+      if (typeof dir !== 'string') {
+        return { bombs: [], flaky: [], brokenDates: [], before: {}, summary: `skipped: ${dir.skipped}`, error: dir.skipped };
+      }
+      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates });
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
       const failing = travel.bombs.length;
@@ -124,11 +156,16 @@ export function realTools(options: RealToolsOptions): CrewTools {
     async fix(job, bomb, diagnosis, handBack) {
       const dir = worktree(job, bomb.testId);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, bomb.testId), run);
+      const installed = `installed:${job.repo}:${testSlug(bomb.testId)}`;
+      if (!options.ledger.has(installed)) {
+        await install(job, dir);
+        options.ledger.mark(installed);
+      }
       const task = fixerTask({
         repo: job.repo,
         testId: bomb.testId,
         firstFailingDate: bomb.firstFailingDate,
-        failingCommand: faketimeCommandLine(job.test, new Date(bomb.firstFailingDate), env),
+        failingCommand: faketimeCommandLine(plan(job).test, new Date(bomb.firstFailingDate), env),
         diagnosis,
         failureOutput: bomb.output,
         sonarProjectKey: sonarProjectKey(job.repo),

@@ -1,0 +1,42 @@
+# Candidate repos for the fleet (public, real). Gathered 2026-12-20 from GitHub code search for test files
+# that hardcode a date in late 2026 / 2027 (queries in docs/fleet.md), kept if >= 100 stars and not archived,
+# plus three repos with public reports of tests that break in 2027 (PKI.js #603, israeli-bank-scrapers #1315, py-rcsb_db #114).
+# A hardcoded date is only a signal: the crew decides by running the suite.
+PeculiarVentures/PKI.js
+eshaham/israeli-bank-scrapers
+rcsb/py-rcsb_db
+garrytan/gstack
+OpenWhispr/openwhispr
+tdurieux/anonymous_github
+zone-eu/wildduck
+sassanix/Warracker
+c1overzz/dsh-bili-scroll
+abetusk/neatocal
+Storybloq/storybloq
+AnonCatalyst/Ominis-OSINT
+RamezIssac/django-slick-reporting
+Lumidarin/agy-capsule
+jsGanttImproved/jsgantt-improved
+agent-next/polymarket-paper-trader
+jin-zi-xuan/kaobuddy-pwa
+KaguraNanaga/kaogong-study-tracker
+3DStreet/3dstreet
+machina-sports/sports-skills
+Samin100/codex-ios-assistant
+fkguo/zotero-inspire
+jeffcaldwellca/mkcertWeb
+Suysker/Ctrip-Crawler
+zh667/TokenLedger
+bardesss/arr-mcp
+jonnymaserati/welleng
+Tthanh2k6/turbo-browser-mcp
+dev-mirzabicer/ticktick-sdk
+cg-zhou/holiday-calendar
+inbrainfun/inbrain
+WeCarbon/noddit
+jdum/odfdo
+s12v/hasher
+chen86860/surge-vless-bridge
+MIZHOUCL/MizTrace
+Defiabell/yixi
+B1Z0N/homelander

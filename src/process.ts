@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
 
-/** Variables that never reach a child unless the request asks for them (test suites run untrusted code). */
-export const SECRET_ENV = ['GITHUB_TOKEN', 'GH_TOKEN', 'SONAR_TOKEN', 'OMEGA_API_KEY'];
+/**
+ * The only variables of ours a child sees unless the request keeps the full environment: installs and test
+ * suites run other people's code, so they get a scrubbed environment (plus CI=1 and the request's own variables).
+ */
+export const PASSED_ENV = ['PATH', 'HOME', 'LANG', 'TZ', 'npm_config_cache', 'NPM_CONFIG_CACHE', 'PIP_CACHE_DIR', 'UV_CACHE_DIR'];
 
 export interface ProcessRequest {
   command: string;
@@ -9,9 +12,9 @@ export interface ProcessRequest {
   /** Run `command` through the shell (for test commands from fleet.json). */
   shell?: boolean;
   cwd?: string;
-  /** Added on top of this process's environment. */
+  /** Added on top of the child's environment (e.g. the faketime variables). */
   env?: Record<string, string>;
-  /** Keep SECRET_ENV in the child's environment (gh, git push, sonar-scanner). */
+  /** Pass this process's whole environment, secrets included (gh, git push, sonar-scanner). */
   keepSecrets?: boolean;
   /** Kill the whole process group after this many milliseconds. */
   timeoutMs?: number;
@@ -26,10 +29,10 @@ export interface ProcessResult {
 
 export type ProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
 
-function childEnv(request: ProcessRequest): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...request.env };
-  if (!request.keepSecrets) for (const name of SECRET_ENV) delete env[name];
-  return env;
+export function childEnv(request: Pick<ProcessRequest, 'env' | 'keepSecrets'>, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (request.keepSecrets) return { ...parent, ...request.env };
+  const passed = PASSED_ENV.filter((name) => parent[name] !== undefined).map((name) => [name, parent[name]]);
+  return { ...Object.fromEntries(passed), CI: '1', ...request.env };
 }
 
 function killGroup(pid: number | undefined): void {

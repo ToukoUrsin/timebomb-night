@@ -1,0 +1,8 @@
+.git
+.env
+.ref
+node_modules
+state
+work
+runs
+test

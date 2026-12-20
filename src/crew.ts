@@ -47,17 +47,18 @@ const SUMMARY_CHARS = 160;
 
 // ---------- the jobs ----------
 
-/** One candidate repo of fleet.json. */
+/** One candidate repo of fleet.json; only `repo` is needed, src/detect.ts fills in the rest after cloning. */
 export interface FleetEntry {
   /** owner/name of the upstream repository. */
   repo: string;
-  cloneUrl: string;
-  language: string;
+  /** https://github.com/<repo>.git by default. */
+  cloneUrl?: string;
+  language?: string;
   /** Install command, run with the real clock. */
   install?: string;
-  /** Test command with a machine reporter. */
-  test: string;
-  format: ReportFormat;
+  /** Test command with a machine reporter; with `format`, it overrides detection. */
+  test?: string;
+  format?: ReportFormat;
   resultFile?: string;
 }
 
@@ -235,7 +236,7 @@ export async function reporterOpening(facts: string, fallback: string, options: 
 /** The night's queue: repos with more date-risk signals go first; ties keep the fleet order. */
 export function scoutQueue(fleet: FleetEntry[], signals: Record<string, string[]>, dates: readonly string[]): RepoJob[] {
   return fleet
-    .map((entry) => ({ ...entry, dates: [...dates], signals: signals[entry.repo] ?? [] }))
+    .map((entry) => ({ language: 'not known yet', ...entry, dates: [...dates], signals: signals[entry.repo] ?? [] }))
     .sort((a, b) => b.signals.length - a.signals.length);
 }
 

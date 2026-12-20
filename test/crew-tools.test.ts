@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TODAY } from '../src/clock.ts';
@@ -36,6 +36,41 @@ function tools(seen: ProcessRequest[]) {
   const options = { ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run: fakeRunner(seen), env: {} };
   return { job, tools: realTools({ ...options, now: () => new Date('2026-12-20T00:00:00Z') }) };
 }
+
+function detectingTools(seen: ProcessRequest[], files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-detect-tools-'));
+  const fake = fakeRunner(seen);
+  const run: ProcessRunner = async (request) => {
+    if (request.args?.[0] === 'clone') {
+      const target = request.args.at(-1) ?? '';
+      mkdirSync(target, { recursive: true });
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(target, name), text);
+    }
+    return fake(request);
+  };
+  const ledger = new Ledger({ dir: join(dir, 'state') });
+  return { ledger, tools: realTools({ ledger, workDir: join(dir, 'work'), run, env: {} }) };
+}
+
+test('a fleet entry with only "repo": the traveller clones from GitHub, detects the suite and keeps the plan', async () => {
+  const seen: ProcessRequest[] = [];
+  const { ledger, tools } = detectingTools(seen, { 'package.json': '{"scripts":{"test":"node --test"}}', 'package-lock.json': '{}' });
+  const travel = await tools.traveller({ repo: 'acme/pki.js', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  assert.deepEqual(seen[0].args, ['clone', '--depth', '1', 'https://github.com/acme/pki.js.git', seen[0].args?.[4]]);
+  assert.equal(seen[1].command, 'npm ci');
+  assert.match(seen[2].command, /node --test --test-reporter=tap/);
+  assert.deepEqual(travel.bombs.map((b) => b.testId), ['cert valid']);
+  assert.equal((ledger.get('detect:acme/pki.js') as { plan: { format: string } }).plan.format, 'tap');
+});
+
+test('a repo the crew cannot tell how to test is skipped with the reason', async () => {
+  const seen: ProcessRequest[] = [];
+  const { tools } = detectingTools(seen, { 'main.go': 'package main' });
+  const travel = await tools.traveller({ repo: 'acme/go', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  assert.deepEqual(travel.bombs, []);
+  assert.match(travel.summary, /^skipped: no package\.json, pyproject\.toml/);
+  assert.equal(seen.length, 1, 'nothing runs after the clone');
+});
 
 test('the traveller clones, installs with the real clock and finds the bomb in 2 of 2 runs', async () => {
   const seen: ProcessRequest[] = [];

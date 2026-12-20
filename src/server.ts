@@ -1,0 +1,125 @@
+// The public page and its JSON (GET /, /api/report, /api/events, /healthz), plus a model shim for Tirion
+// in the container that only answers this machine (GET /v1/models, POST /v1/chat/completions, POST /v1/responses).
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { CREW_STEPS } from './crew.ts';
+import { Ledger, readJson } from './ledger.ts';
+import { formatLine, type LogEvent } from './log.ts';
+import { collectReport, readEvents } from './report.ts';
+
+const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const LOG_LINES = 50;
+
+export interface ServerOptions {
+  /** Where state/ and runs/ live (DATA_DIR). */
+  root: string;
+  env: NodeJS.ProcessEnv;
+  now?: () => Date;
+}
+
+export type TickKind = 'found' | 'merged' | 'refused' | 'crash' | 'resume';
+
+/** The night bar's ticks: one per bomb find, fix decision, crash and resume. */
+export function eventTicks(events: LogEvent[]): Array<{ ts: string; kind: TickKind }> {
+  const kind = (event: LogEvent): TickKind | undefined => {
+    const data = event.data ?? {};
+    if (data.event === 'step.finished' && data.step === 'traveller' && /fail at/.test(event.message)) return 'found';
+    if (event.role === 'gatekeeper' && data.status === 'fixed') return 'merged';
+    if (event.role === 'gatekeeper' && data.status === 'refused') return 'refused';
+    if (data.event === 'stopped' || data.event === 'failed' || data.event === 'gave-up') return 'crash';
+    if (data.event === 'picked-up' || data.event === 'resume') return 'resume';
+    return undefined;
+  };
+  return events.flatMap((event) => {
+    const found = kind(event);
+    return found ? [{ ts: event.ts, kind: found }] : [];
+  });
+}
+
+/** What the page shows: runs/report.json when the night wrote one, on top of the live numbers from the ledger. */
+export function liveReport(root: string, now: Date): Record<string, unknown> {
+  const ledger = new Ledger({ dir: join(root, 'state') });
+  const events = readEvents(join(root, 'runs', 'events.jsonl'));
+  const running = ledger.jobs().find((job) => job.status === 'running');
+  const live = {
+    ...collectReport(ledger, events, now),
+    current: running ? { repo: running.repo, step: running.step, of: CREW_STEPS.length } : null,
+    ticks: eventTicks(events),
+    log: events.slice(-LOG_LINES).map(formatLine),
+    final: false,
+  };
+  const written = readJson<Record<string, unknown> | undefined>(join(root, 'runs', 'report.json'), undefined);
+  return written ? { ...live, ...written, final: true } : live;
+}
+
+/** Event lines from line number `since` on, and the number to ask from next time. */
+export function eventsSince(root: string, since: number): { next: number; events: LogEvent[] } {
+  const events = readEvents(join(root, 'runs', 'events.jsonl'));
+  return { next: events.length, events: events.slice(since) };
+}
+
+export const isLocal = (address: string | undefined) => address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+
+function send(res: ServerResponse, status: number, body: string, type = 'application/json; charset=utf-8'): void {
+  res.writeHead(status, body ? { 'content-type': type } : {});
+  res.end(body);
+}
+
+const sendJson = (res: ServerResponse, value: unknown) => send(res, 200, JSON.stringify(value));
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+/** POST /v1/chat/completions to the relay with our key; the answer, streamed or not, passes straight through. */
+async function relay(req: IncomingMessage, res: ServerResponse, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!env.RELAY_BASE_URL) return send(res, 503, JSON.stringify({ error: 'RELAY_BASE_URL is not set' }));
+  const upstream = await fetch(`${env.RELAY_BASE_URL.replace(/\/+$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.RELAY_KEY ?? ''}` },
+    body: await readBody(req),
+  });
+  res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
+  if (!upstream.body) return void res.end();
+  Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream).pipe(res);
+}
+
+async function modelShim(req: IncomingMessage, res: ServerResponse, path: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!isLocal(req.socket.remoteAddress)) return send(res, 403, JSON.stringify({ error: 'only for this machine' }));
+  if (req.method === 'GET' && path === '/v1/models') {
+    return sendJson(res, { object: 'list', data: [{ id: env.OMEGA_MODEL ?? '', object: 'model' }] });
+  }
+  if (req.method === 'POST' && path === '/v1/chat/completions') return relay(req, res, env);
+  send(res, 404, '');
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, options: ServerOptions): Promise<void> {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const path = url.pathname;
+  if (path.startsWith('/v1/')) return modelShim(req, res, path, options.env);
+  if (req.method !== 'GET') return send(res, 405, '');
+  if (path === '/') return send(res, 200, readFileSync(join(WEB_DIR, 'index.html'), 'utf8'), 'text/html; charset=utf-8');
+  if (path === '/healthz') return send(res, 200, 'ok\n', 'text/plain');
+  if (path === '/api/report') return sendJson(res, liveReport(options.root, (options.now ?? (() => new Date()))()));
+  if (path === '/api/events') return sendJson(res, eventsSince(options.root, Math.max(0, Number(url.searchParams.get('since')) || 0)));
+  send(res, 404, '');
+}
+
+export function nightServer(options: ServerOptions): Server {
+  return createServer((req, res) => {
+    route(req, res, options).catch((error: unknown) => {
+      if (res.headersSent) return void res.destroy();
+      send(res, 500, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+    });
+  });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT ?? 8080);
+  nightServer({ root: process.env.DATA_DIR ?? process.cwd(), env: process.env }).listen(port, () => console.log(`listening on ${port}`));
+}

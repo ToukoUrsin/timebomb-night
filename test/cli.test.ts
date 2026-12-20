@@ -112,7 +112,10 @@ test('readFleet checks every repo; parseDates defaults to the four future dates'
   };
   assert.equal(readFleet(write(FLEET)).length, 2);
   assert.throws(() => readFleet(write({ repos: [] })), /expected a JSON array/);
-  assert.throws(() => readFleet(write([{ repo: 'a/b', test: 'x' }])), /repo 1 is missing cloneUrl, language, format/);
+  assert.deepEqual(readFleet(write([{ repo: 'a/b' }])), [{ repo: 'a/b' }]);
+  assert.throws(() => readFleet(write([{ repo: 'a/b' }, { name: 'c/d' }])), /repo 2 needs "repo": "owner\/name"/);
+  assert.throws(() => readFleet(write([{ repo: 'https://x/a/b' }])), /repo 1 needs/);
+  assert.throws(() => readFleet(write([{ repo: 'a/b', test: 1, format: true }])), /repo 1 has a non-text test, format/);
   assert.deepEqual(parseDates(undefined), [...FUTURE_DATES]);
   assert.deepEqual(parseDates('2027-01-01T00:00:05Z, 2028-02-29T12:00:00Z'), ['2027-01-01T00:00:05Z', '2028-02-29T12:00:00Z']);
 });
