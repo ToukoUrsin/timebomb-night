@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './ledger.ts';
 import type { LogEvent } from './log.ts';
+import { shownPath } from './paths.ts';
 import { readEvents, readReportJson, type ReportData } from './report.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -144,7 +145,7 @@ export interface NumbersPaths {
 
 export function writeNumbers(paths: NumbersPaths): Numbers {
   const reportPath = join(paths.runsDir, 'report.json');
-  if (!existsSync(reportPath)) throw new Error(`${reportPath} is missing: run "node src/cli.ts report" first`);
+  if (!existsSync(reportPath)) throw new Error(`${shownPath(reportPath)} is missing: run "node src/cli.ts report" first`);
   const report = readReportJson(JSON.parse(readFileSync(reportPath, 'utf8')));
   const numbers = collectNumbers(report, readEvents(join(paths.runsDir, 'events.jsonl')));
   writeJsonAtomic(paths.jsonPath, numbers);

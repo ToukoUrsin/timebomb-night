@@ -4,15 +4,15 @@
 // a Node suite, so it moves its Date with the Node date offset; libfaketime is needed only with CLOCK_MODE=faketime.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { main } from '../src/cli.ts';
 import { DEFAULT_FAKETIME_LIB, clockMode } from '../src/clock.ts';
 import { isNodeSuite } from '../src/detect.ts';
 import { FAKE_MODEL, startFakeModel, type FakeModel } from '../src/fake-model.ts';
+import { REPO_ROOT, shownPath } from '../src/paths.ts';
 
-const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TRY_DIR = join(APP_DIR, '.try');
+const TRY_DIR = join(REPO_ROOT, '.try');
 const UPSTREAM = join(TRY_DIR, 'upstream');
 const NIGHT_MINUTES = 10;
 const SUITE = { language: 'javascript', install: '', test: 'node --test --test-concurrency=1 --test-reporter=tap', format: 'tap' } as const;
@@ -30,7 +30,7 @@ function gitBinary(): string {
 /** The example repo as a git repository the crew can clone. */
 function upstream(): void {
   if (existsSync(UPSTREAM)) return;
-  cpSync(join(APP_DIR, 'examples', 'bomb-repo'), UPSTREAM, { recursive: true });
+  cpSync(join(REPO_ROOT, 'examples', 'bomb-repo'), UPSTREAM, { recursive: true });
   const bin = gitBinary();
   const git = (...args: string[]) => execFileSync(bin, ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', ...args], { cwd: UPSTREAM, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
@@ -83,7 +83,7 @@ async function tryNight(args: string[]): Promise<number> {
   try {
     const night = await main(['night', '--fleet', fleet(), '--until', until(), ...args.filter((a) => a !== '--fresh')], ctx);
     const check = await main(['replay-check'], ctx);
-    console.log(`try: the night's log and report are in ${join(TRY_DIR, 'runs')}`);
+    console.log(`try: the night's log and report are in ${shownPath(join(TRY_DIR, 'runs'))}`);
     return night || check;
   } finally {
     await fake?.close();

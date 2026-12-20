@@ -11,6 +11,7 @@ import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
 import { createRunLog, type RunLog } from './log.ts';
 import { numberProblems, writeNumbers } from './numbers.ts';
+import { shownPath } from './paths.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
@@ -118,8 +119,9 @@ export const USAGE = [
 
 const FLEET_FIELDS = ['cloneUrl', 'language', 'install', 'test', 'format', 'resultFile'] as const;
 
-export function readFleet(path: string): FleetEntry[] {
-  const fleet: unknown = JSON.parse(readFileSync(path, 'utf8'));
+export function readFleet(fleetPath: string): FleetEntry[] {
+  const fleet: unknown = JSON.parse(readFileSync(fleetPath, 'utf8'));
+  const path = shownPath(fleetPath);
   if (!Array.isArray(fleet)) throw new Error(`${path}: expected a JSON array of repos`);
   fleet.forEach((entry: Record<string, unknown> | null, i) => {
     if (typeof entry?.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(entry.repo)) throw new Error(`${path}: repo ${i + 1} needs "repo": "owner/name"`);
@@ -223,7 +225,7 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   const result = await runNight({ fleet, until, dates, deps, signals });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
   ledger.mark(RUNNING, false);
-  ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${report.markdownPath}`);
+  ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${shownPath(report.markdownPath)}`);
   return 0;
 }
 
@@ -231,7 +233,7 @@ async function report(_values: Values, ctx: CliContext): Promise<number> {
   const ledger = new Ledger({ dir: stateDir(ctx) });
   const log = createRunLog({ dir: runsDir(ctx), now: ctx.now });
   const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model: ctx.model ?? crewModel(ctx.env), log, now: ctx.now });
-  ctx.out(`report: ${written.markdownPath} and ${written.jsonPath}`);
+  ctx.out(`report: ${shownPath(written.markdownPath)} and ${shownPath(written.jsonPath)}`);
   return 0;
 }
 
@@ -257,7 +259,7 @@ async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
 async function numbers(_values: Values, ctx: CliContext): Promise<number> {
   const jsonPath = join(ctx.root, 'numbers.json');
   const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
-  ctx.out(`numbers: ${jsonPath}; README results section rewritten`);
+  ctx.out(`numbers: ${shownPath(jsonPath)}; README results section rewritten`);
   for (const problem of problems) ctx.out(`must be 0: ${problem}`);
   return problems.length ? 1 : 0;
 }

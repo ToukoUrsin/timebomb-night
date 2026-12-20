@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { shownPath } from './paths.ts';
 
 export interface LogEvent {
   ts: string;
@@ -46,7 +47,7 @@ export function appendLog(path: string, text: string): void {
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, text);
   } catch (error) {
-    process.stderr.write(`cannot write ${path} (${(error as Error).message}): ${text}`);
+    process.stderr.write(`cannot write ${shownPath(path)} (${(error as Error).message}): ${text}`);
   }
 }
 
