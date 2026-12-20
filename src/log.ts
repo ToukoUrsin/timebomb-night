@@ -19,6 +19,8 @@ export interface RunLog {
   readonly humanPath: string;
   readonly eventsPath: string;
   write(role: string, message: string, data?: Record<string, unknown>): LogEvent;
+  /** Only to events.jsonl: bookkeeping a human reader does not need (e.g. each finished unit of work). */
+  record(role: string, message: string, data?: Record<string, unknown>): LogEvent;
 }
 
 /** "2m 13s" (or "4s") for a log line. */
@@ -41,12 +43,17 @@ export function createRunLog(options: RunLogOptions = {}): RunLog {
   const eventsPath = join(dir, 'events.jsonl');
   mkdirSync(dir, { recursive: true });
 
-  function write(role: string, message: string, data?: Record<string, unknown>): LogEvent {
+  function record(role: string, message: string, data?: Record<string, unknown>): LogEvent {
     const event: LogEvent = { ts: now().toISOString(), role, message, ...(data ? { data } : {}) };
-    appendFileSync(humanPath, `${formatLine(event)}\n`);
     appendFileSync(eventsPath, `${JSON.stringify(event)}\n`);
     return event;
   }
 
-  return { humanPath, eventsPath, write };
+  function write(role: string, message: string, data?: Record<string, unknown>): LogEvent {
+    const event = record(role, message, data);
+    appendFileSync(humanPath, `${formatLine(event)}\n`);
+    return event;
+  }
+
+  return { humanPath, eventsPath, write, record };
 }

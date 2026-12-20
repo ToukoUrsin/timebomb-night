@@ -34,7 +34,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   assert.deepEqual(data.fixed, [{ repo: JOB.repo, testId: 't1', attempts: 1, pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK' }]);
   assert.deepEqual(data.refused.map((b) => [b.testId, b.rule, b.attempts]), [['t2', 'b policy date-bump', 2]]);
   assert.deepEqual(data.undecided, []);
-  assert.deepEqual(data.broke, { stops: 0, resumes: 0, repeatedSteps: 0, modelFallbacks: 2, flaky: [{ repo: JOB.repo, testId: 't3' }] });
+  assert.deepEqual(data.broke, { stops: 0, resumes: 0, repeatedSteps: 0, reusedUnits: 0, repeatedUnits: 0, modelFallbacks: 2, flaky: [{ repo: JOB.repo, testId: 't3' }] });
   assert.equal(written.opening, fallbackOpening(data)); // no model: the code-written opening
 
   const md = readFileSync(written.markdownPath, 'utf8');
@@ -77,13 +77,20 @@ test('events: a cut-off line is skipped; stops, resumes and repeated work are co
     event('gatekeeper', { repo: 'a/a', testId: 't1', status: 'fixed' }),
     event('gatekeeper', { repo: 'a/a', testId: 't1', status: 'fixed' }),
     event('model', { agent: 'reporter', fallback: false, inputTokens: 100, outputTokens: 20, costUsd: 0.01 }),
+    event('traveller', { repo: 'a/a', event: 'unit.done', unit: 'u1' }),
+    event('traveller', { repo: 'a/a', event: 'unit.reused', unit: 'u1' }),
+    event('traveller', { repo: 'a/a', event: 'unit.done', unit: 'u2' }),
+    event('traveller', { repo: 'a/a', event: 'unit.done', unit: 'u2', redo: 'its result was gone' }),
+    event('traveller', { repo: 'a/a', event: 'unit.done', unit: 'u3' }),
+    event('traveller', { repo: 'a/a', event: 'unit.done', unit: 'u3' }),
   ];
   appendFileSync(path, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n{"ts":"2026-12-21T03:1`);
   const events = readEvents(path);
   assert.equal(events.length, lines.length);
-  assert.deepEqual(replayProblems(events), ['a/a step traveller finished 2 times', 'a/a t1 decided 2 times']);
+  assert.deepEqual(replayProblems(events), ['a/a step traveller finished 2 times', 'a/a t1 decided 2 times', 'unit u3 2 times']);
   const data = collectReport(new Ledger({ dir: join(path, '..', 'state') }), events, NOW());
-  assert.deepEqual([data.broke.stops, data.broke.resumes, data.broke.repeatedSteps], [1, 1, 2]);
+  const { stops, resumes, repeatedSteps, reusedUnits, repeatedUnits } = data.broke;
+  assert.deepEqual([stops, resumes, repeatedSteps, reusedUnits, repeatedUnits], [1, 1, 2, 1, 1]);
   assert.deepEqual(data.cost, { modelCalls: 1, inputTokens: 100, outputTokens: 20, costUsd: 0.01 });
   assert.deepEqual(readEvents(join(path, '..', 'missing.jsonl')), []);
 });

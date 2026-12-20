@@ -77,6 +77,25 @@ test('runFixer runs a real command through CommandSubagentRunner without leaking
   }
 });
 
+test('runFixer with runAs starts Tirion as that account, with its HOME and without our secrets', async () => {
+  const dir = tempDir();
+  const bin = join(dir, 'fake-tirion');
+  writeFileSync(bin, `#!/bin/sh\necho "{\\"final_text\\": \\"$HOME|$GITHUB_TOKEN|$SONAR_ORG|$(id -u)|$(pwd)\\", \\"outcome\\": \\"completed\\"}"\n`);
+  chmodSync(bin, 0o755);
+  // Our own uid and gid: switching to them needs no root, and it runs the same spawn path as "night".
+  const runAs = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0, home: join(dir, 'night-home') };
+  process.env.GITHUB_TOKEN = 'must-not-leak';
+  process.env.SONAR_ORG = 'night-org';
+  try {
+    const result = await runFixer('fix it', { worktree: dir, bin, timeoutS: 5, runAs });
+    assert.equal(result.status, 'succeeded');
+    assert.equal(result.finalText, `${runAs.home}||night-org|${runAs.uid}|${dir}`);
+  } finally {
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.SONAR_ORG;
+  }
+});
+
 test('prepareWorktree creates the branch once and reuses it after a crash', async () => {
   const repo = tempDir();
   const git = (...args: string[]) => runProcess({ command: 'git', args, cwd: repo });

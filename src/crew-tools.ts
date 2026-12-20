@@ -1,9 +1,10 @@
 // The real code behind the crew's tool steps: clock.ts, bisect.ts, tirion.ts, gatekeeper.ts, github.ts, sonar.ts.
-// Every side effect is either repeatable (clone/worktree reuse, suite runs) or keyed in the ledger (github.ts).
-import { existsSync } from 'node:fs';
+// Every side effect is either repeatable (clone/worktree reuse) or keyed in the ledger (github.ts, units.ts).
+// Installs and suites run as the "runner" account and Tirion as "night" when those are given; git runs as us.
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, faketimeCommandLine, runSuite, suiteTimeoutMs, timeTravel, type Bomb, type ClockOptions, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, faketimeCommandLine, runSuite, suiteTimeoutMs, timeTravel, type Bomb, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import type { CrewTools, DatedBomb, GateVerdict, RepoJob } from './crew.ts';
 import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
 import { decide, policyProblems, suiteProblems } from './gatekeeper.ts';
@@ -11,9 +12,21 @@ import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
 import { checkPolicy } from './policy.ts';
-import { runProcess, type ProcessRunner } from './process.ts';
+import { runProcess, type Account, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, type FixerRunner } from './tirion.ts';
+import { shortHash, unitsOnce, type Unit } from './units.ts';
+
+/** The files an install depends on: the same ones (and command) in the same folder need no second install. */
+const INSTALL_INPUTS = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'pyproject.toml', 'poetry.lock', 'uv.lock', 'requirements.txt', 'setup.py', 'setup.cfg'];
+
+function installHash(dir: string, command: string): string {
+  const inputs = INSTALL_INPUTS.filter((name) => existsSync(join(dir, name))).map((name) => `${name}\n${readFileSync(join(dir, name), 'utf8')}`);
+  return shortHash([command, ...inputs].join('\n'));
+}
+
+const dayOf = (date: string) => (date === TODAY ? 'today' : date.slice(0, 10));
+const failedCount = (results: TestResults | null) => (results ? `${Object.values(results).filter((o) => o === 'fail').length} failed` : 'no results');
 
 export interface RealToolsOptions {
   ledger: Ledger;
@@ -27,6 +40,10 @@ export interface RealToolsOptions {
   /** Gets one line per install and per suite run of the Time Traveller. */
   log?: RunLog;
   now?: () => Date;
+  /** Installs and suite runs start as this account (RUNNER_ACCOUNT). */
+  runner?: Account;
+  /** Tirion starts as this account (NIGHT_ACCOUNT). */
+  night?: Account;
 }
 
 /** SonarQube Cloud's usual key for a GitHub repository: owner_name. */
@@ -49,10 +66,14 @@ export function refusalRule(suite: string[], policy: string[]): string {
 
 export function realTools(options: RealToolsOptions): CrewTools {
   const run = options.run ?? runProcess;
+  /** Other people's code: installs and suites. */
+  const runOthers: ProcessRunner = (request) => run(options.runner ? { ...request, runAs: options.runner } : request);
   const env = options.env ?? process.env;
-  const clock: ClockOptions = { run, env };
+  const clock: ClockOptions = { run: runOthers, env };
+  const once = unitsOnce(options.ledger, options.log, options.now);
   const workDir = resolve(options.workDir ?? 'work');
   const repoDir = (job: RepoJob) => join(workDir, safeName(job.repo));
+  const venv = (job: RepoJob) => join(workDir, 'venvs', safeName(job.repo));
   const worktree = (job: RepoJob, testId: string) => join(workDir, 'fixes', safeName(job.repo), testSlug(testId));
   const say = (role: string, job: RepoJob) => (message: string, data: Record<string, unknown>) =>
     options.log?.write(role, `${job.repo}: ${message}`, { repo: job.repo, ...data });
@@ -63,7 +84,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       return { plan: { language: job.language ?? 'unknown', install: job.install ?? '', test: job.test, format: job.format, resultFile: job.resultFile } };
     }
     const key = `detect:${job.repo}`;
-    if (!options.ledger.has(key)) options.ledger.mark(key, detectSuite(repoDir(job), { venv: join(workDir, 'venvs', safeName(job.repo)) }));
+    if (!options.ledger.has(key)) options.ledger.mark(key, detectSuite(repoDir(job), { venv: venv(job) }));
     return options.ledger.get(key) as Detection;
   }
 
@@ -84,18 +105,32 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return result.stdout;
   }
 
-  /** Install with the real clock and the scrubbed environment (other people's code never sees our secrets). */
+  /** The commit checked out in `cwd` ("unknown" when git cannot tell), part of every unit's key. */
+  async function commitOf(cwd: string): Promise<string> {
+    const result = await run({ command: 'git', args: ['rev-parse', 'HEAD'], cwd });
+    return (result.exitCode === 0 && result.stdout.trim()) || 'unknown';
+  }
+
+  /** One install per folder and lockfile, again only when its node_modules or virtual environment is gone. */
   async function install(job: RepoJob, dir: string, role: string): Promise<void> {
     const command = plan(job).install;
     if (!command) return;
+    const unit: Unit = { role, repo: job.repo, kind: 'install', commit: installHash(dir, command), at: dir, label: 'the install' };
+    const present = () => ['node_modules', '.venv'].some((name) => existsSync(join(dir, name))) || existsSync(venv(job));
+    await once(unit, () => runInstall(job, dir, role, command), { describe: () => 'same lockfile, dependencies present', stillValid: present });
+  }
+
+  /** Install with the real clock and the scrubbed environment (other people's code never sees our secrets). */
+  async function runInstall(job: RepoJob, dir: string, role: string, command: string): Promise<true> {
     const note = say(role, job);
     note(`installing dependencies (${command.slice(0, 80)})`, { event: 'install.start' });
     const started = Date.now();
-    const installed = await run({ command, shell: true, cwd: dir, timeoutMs: suiteTimeoutMs(env) });
+    const installed = await runOthers({ command, shell: true, cwd: dir, timeoutMs: suiteTimeoutMs(env) });
     const durationMs = Date.now() - started;
     const done = installed.exitCode === 0 ? 'installed' : `install failed (exit ${installed.exitCode})`;
     note(`${done} in ${duration(durationMs)}`, { event: 'install.finish', durationMs, exitCode: installed.exitCode });
     if (installed.exitCode !== 0) throw new Error(`install failed: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
+    return true;
   }
 
   /** Shallow clone (skipped when present); the detection's reason when the crew cannot tell how to test it. */
@@ -108,11 +143,19 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return dir;
   }
 
-  async function suiteAt(job: RepoJob, cwd: string, dates: string[]): Promise<Record<string, TestResults>> {
+  /** The suite's results at one date, run once per unit (a bisect probe or a gate run). */
+  function resultsOnce(job: RepoJob, unit: Unit, cwd: string, describe: (results: TestResults | null) => string): Promise<TestResults | null> {
+    const at = unit.at === TODAY ? undefined : new Date(unit.at);
+    return once(unit, async () => (await runSuite(suite(job, cwd), at, clock)).results ?? null, { describe });
+  }
+
+  /** The gate's suite runs on the fix (keyed by the hash of its diff), at every date of `before`. */
+  async function suiteAt(job: RepoJob, cwd: string, dates: string[], fix: string): Promise<Record<string, TestResults>> {
     const after: Record<string, TestResults> = {};
     for (const date of dates) {
-      const result = await runSuite(suite(job, cwd), date === TODAY ? undefined : new Date(date), clock);
-      if (result.results) after[date] = result.results;
+      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: fix, at: date, label: `the gate run at ${dayOf(date)}` };
+      const results = await resultsOnce(job, unit, cwd, failedCount);
+      if (results) after[date] = results;
     }
     return after;
   }
@@ -150,7 +193,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
       if (typeof dir !== 'string') {
         return { bombs: [], flaky: [], brokenDates: [], before: {}, summary: `skipped: ${dir.skipped}`, error: dir.skipped };
       }
-      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job) });
+      const commit = await commitOf(dir);
+      const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit }, work, { describe });
+      const travel = await timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job), once: suiteOnce });
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
       const failing = travel.bombs.length;
@@ -160,18 +205,19 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
     async bisect(job, bomb: Bomb) {
       const now = (options.now ?? (() => new Date()))();
-      const fails = async (at: Date) => (await runSuite(suite(job, repoDir(job)), at, clock)).results?.[bomb.testId] !== 'pass';
+      const commit = await commitOf(repoDir(job));
+      const describe = (results: TestResults | null) => `${bomb.testId}: ${results?.[bomb.testId] ?? 'no result'}`;
+      const fails = async (at: Date) => {
+        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), label: `the probe at ${dayOf(at.toISOString())}` };
+        return (await resultsOnce(job, unit, repoDir(job), describe))?.[bomb.testId] !== 'pass';
+      };
       return (await firstFailingDay(now, new Date(bomb.dates[0]), fails)).toISOString();
     },
 
     async fix(job, bomb, diagnosis, handBack) {
       const dir = worktree(job, bomb.testId);
       await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, bomb.testId), run);
-      const installed = `installed:${job.repo}:${testSlug(bomb.testId)}`;
-      if (!options.ledger.has(installed)) {
-        await install(job, dir, 'fixer');
-        options.ledger.mark(installed);
-      }
+      await install(job, dir, 'fixer');
       const task = fixerTask({
         repo: job.repo,
         testId: bomb.testId,
@@ -182,14 +228,15 @@ export function realTools(options: RealToolsOptions): CrewTools {
         sonarProjectKey: sonarProjectKey(job.repo),
         handBack,
       });
-      const result = await runFixer(task, { worktree: dir, runner: options.fixer });
+      const result = await runFixer(task, { worktree: dir, runner: options.fixer, runAs: options.night });
       return `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`;
     },
 
     async gate(job, bomb, before, attempt): Promise<GateVerdict> {
       const dir = worktree(job, bomb.testId);
-      const after = await suiteAt(job, dir, Object.keys(before));
-      const policy = checkPolicy(await fixDiff(dir));
+      const diff = await fixDiff(dir);
+      const after = await suiteAt(job, dir, Object.keys(before), shortHash(diff));
+      const policy = checkPolicy(diff);
       const suiteIssues = suiteProblems(before, after);
       const policyIssues = policyProblems(policy);
       const published = suiteIssues.length || policyIssues.length ? undefined : await publish(job, dir, bomb);

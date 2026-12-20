@@ -1,16 +1,20 @@
 // The Fixer: Tirion run as a command-line worker through Omega's CommandSubagentRunner (cookbook 52).
 // The export exists in @future-agi/omega-core 1.8, so no child_process fallback is needed.
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   CommandSubagentRunner,
   LocalSandbox,
   createShellSubagentProfile,
+  type Sandbox,
+  type SandboxCommandResult,
+  type SandboxRunCommand,
   type SubagentProfile,
   type SubagentRunInput,
   type SubagentRunResult,
 } from '@future-agi/omega-core';
 import { safeName } from './ledger.ts';
-import { runProcess, type ProcessRunner } from './process.ts';
+import { runProcess, type Account, type ProcessRunner } from './process.ts';
 
 export const FIXER_TIMEOUT_S = 900;
 /** Host variables Tirion gets for its SonarQube tools; nothing else of ours reaches it. */
@@ -70,6 +74,8 @@ export interface FixerOptions {
   /** The tirion executable; TIRION_BIN or "tirion" on PATH by default. */
   bin?: string;
   timeoutS?: number;
+  /** Run Tirion as this account ("night", NIGHT_ACCOUNT), which cannot read the crew's environment. */
+  runAs?: Account;
 }
 
 export interface FixerResult {
@@ -118,16 +124,39 @@ export function parseResultJson(stdout: string): Pick<FixerResult, 'finalText' |
   };
 }
 
-/** Run Tirion in the worktree, in a sandbox that passes only FIXER_ENV of our environment. */
+function fixerEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(FIXER_ENV.flatMap((name) => (parent[name] === undefined ? [] : [[name, parent[name]]])));
+}
+
+/**
+ * A sandbox that starts Tirion as another account through runProcess (scrubbed environment plus FIXER_ENV).
+ * CommandSubagentRunner only uses a sandbox's mode and run, so this is all of it that the runner sees.
+ */
+function accountSandbox(root: string, account: Account): Sandbox {
+  const run = async (command: SandboxRunCommand): Promise<SandboxCommandResult> => {
+    const cwd = resolve(root, command.cwd ?? '.');
+    const env = { ...fixerEnv(), ...command.env };
+    const { exitCode, stdout, stderr, timedOut } = await runProcess({ command: command.command, args: command.args, cwd, env, runAs: account, timeoutMs: command.timeoutMs });
+    return { exitCode, stdout, stderr, timedOut };
+  };
+  return { mode: 'local', run } as unknown as Sandbox;
+}
+
+/** Run Tirion in the worktree, in a sandbox that passes only FIXER_ENV of our environment (as options.runAs if set). */
 export async function runFixer(task: string, options: FixerOptions): Promise<FixerResult> {
+  if (options.runAs) return runIn(accountSandbox(options.worktree, options.runAs), task, options);
   const sandbox = new LocalSandbox({ mode: 'local', root: options.worktree, inheritEnv: false, secretEnv: FIXER_ENV });
   try {
-    const runner = options.runner ?? new CommandSubagentRunner();
-    const result = await runner.run({ task, profile: fixerProfile(task, options), sandbox, stdin: '' });
-    return { status: result.status, exitCode: result.exitCode, ...parseResultJson(result.stdout) };
+    return await runIn(sandbox, task, options);
   } finally {
     await sandbox.dispose();
   }
+}
+
+async function runIn(sandbox: Sandbox, task: string, options: FixerOptions): Promise<FixerResult> {
+  const runner = options.runner ?? new CommandSubagentRunner();
+  const result = await runner.run({ task, profile: fixerProfile(task, options), sandbox, stdin: '' });
+  return { status: result.status, exitCode: result.exitCode, ...parseResultJson(result.stdout) };
 }
 
 /** A git worktree for the fix on its branch; an existing worktree or branch is reused, never reset. */

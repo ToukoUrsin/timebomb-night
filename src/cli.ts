@@ -10,6 +10,7 @@ import { dateRiskSignals, realTools, sonarProjectKey } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
 import { createRunLog, type RunLog } from './log.ts';
+import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
 import { SonarClient, sonarConfigFromEnv } from './sonar.ts';
 import { watch } from './watchman.ts';
@@ -164,12 +165,17 @@ function forkSignals(sonar: SonarClient | undefined, github: GitHub | undefined)
   };
 }
 
+/** The unprivileged accounts of scripts/start.sh: "runner" for installs and suites, "night" for Tirion. */
+function accounts(env: NodeJS.ProcessEnv) {
+  return { runner: accountFromEnv(env.RUNNER_ACCOUNT), night: accountFromEnv(env.NIGHT_ACCOUNT) };
+}
+
 function crewSetup(ctx: CliContext, ledger: Ledger, log: RunLog) {
   const { env } = ctx;
   const github = env.GITHUB_TOKEN ? new GitHub({ ledger }) : undefined;
   const sonar = env.SONAR_TOKEN && env.SONAR_ORG ? new SonarClient(sonarConfigFromEnv(env)) : undefined;
   return {
-    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, log, workDir: join(ctx.root, 'work'), now: ctx.now }),
+    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, log, workDir: join(ctx.root, 'work'), now: ctx.now, ...accounts(env) }),
     signals: ctx.signals ?? forkSignals(sonar, github),
     model: ctx.model ?? crewModel(env),
   };
@@ -224,7 +230,7 @@ async function status(_values: Values, ctx: CliContext): Promise<number> {
 async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
   const problems = replayProblems(readEvents(eventsPath(ctx)));
   for (const problem of problems) ctx.out(`repeated: ${problem}`);
-  ctx.out(problems.length ? `replay check failed: ${problems.length} repeated` : 'replay check passed: no finished step or decision was repeated');
+  ctx.out(problems.length ? `replay check failed: ${problems.length} repeated` : 'replay check passed: no finished step, unit of work or decision was repeated');
   return problems.length ? 1 : 0;
 }
 

@@ -48,7 +48,7 @@ test('night runs every repo (most signals first), writes the report, and a secon
 
   lines.length = 0;
   assert.equal(await main(['replay-check'], ctx), 0);
-  assert.deepEqual(lines, ['replay check passed: no finished step or decision was repeated']);
+  assert.deepEqual(lines, ['replay check passed: no finished step, unit of work or decision was repeated']);
 });
 
 test('the deadline stops the night mid-repo; the report and status show it unfinished', async () => {

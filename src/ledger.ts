@@ -1,5 +1,5 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 /** Write JSON durably: write a temp file next to the target, fsync it, then rename over the target. */
@@ -99,6 +99,20 @@ export class Ledger {
   mark(key: string, value: unknown = true): void {
     this.#keys[key] = value;
     writeJsonAtomic(this.#keysPath(), this.#keys);
+  }
+
+  /** The record of one durable unit of work (src/units.ts), or undefined when it never finished. */
+  record<T>(key: string): T | undefined {
+    return readJson<T | undefined>(this.#recordPath(key), undefined);
+  }
+
+  /** Each unit gets its own file, so large per-test results never make keys.json slow to rewrite. */
+  saveRecord(key: string, value: unknown): void {
+    writeJsonAtomic(this.#recordPath(key), value);
+  }
+
+  #recordPath(key: string): string {
+    return join(this.dir, 'units', `${createHash('sha256').update(key).digest('hex').slice(0, 32)}.json`);
   }
 
   #keysPath(): string {

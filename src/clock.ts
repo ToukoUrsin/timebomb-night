@@ -289,7 +289,20 @@ export interface TravelOptions extends ClockOptions {
   dates?: readonly string[];
   /** Told when each suite run starts and finishes, for the night's log. */
   progress?: (message: string, data: Record<string, unknown>) => void;
+  /** Runs each suite run at most once across stops (src/units.ts); by default it just runs. */
+  once?: SuiteOnce;
 }
+
+export interface SuiteUnit {
+  kind: 'suite' | 'confirm';
+  /** TODAY or the ISO date. */
+  at: string;
+  /** The test files a confirmation run narrows to; absent for the whole suite. */
+  files?: string[];
+  label: string;
+}
+
+export type SuiteOnce = (unit: SuiteUnit, work: () => Promise<SuiteRun>, describe: (run: SuiteRun) => string) => Promise<SuiteRun>;
 
 /** A test missing from a parsed run counts as failed: it vanished at that date. */
 function outcomeIn(run: SuiteRun, testId: string): Outcome {
@@ -359,13 +372,26 @@ function testFiles(ids: string[], cwd: string): string[] | undefined {
  * Run only the files of the new failures at `at` once more; the other tests keep their first result. When a test id
  * names no file, or the narrowed run gives no results, the whole suite runs again instead.
  */
-async function confirmRun(spec: SuiteSpec, first: SuiteRun, at: Date, suspects: string[], options: ClockOptions): Promise<SuiteRun> {
-  const files = testFiles(suspects, spec.cwd);
+async function confirmRun(spec: SuiteSpec, first: SuiteRun, at: Date, files: string[] | undefined, options: ClockOptions): Promise<SuiteRun> {
   if (files) {
     const rerun = await runSuite({ ...spec, command: `${spec.command} ${files.map(shellQuote).join(' ')}` }, at, options);
     if (rerun.results) return { ...rerun, results: { ...first.results, ...rerun.results } };
   }
   return runSuite(spec, at, options);
+}
+
+function countRun(run: SuiteRun, today: SuiteRun | undefined) {
+  const outcomes = Object.values(run.results ?? {});
+  const passed = outcomes.filter((o) => o === 'pass').length;
+  const failed = outcomes.filter((o) => o === 'fail').length;
+  return { passed, failed, fresh: today ? newFailures(today, run).length : 0 };
+}
+
+/** What a finished run found, for the line that reuses it after a stop: "4 new failures". */
+function describeRun(run: SuiteRun, today: SuiteRun | undefined): string {
+  if (!run.results) return 'no results';
+  const { passed, failed, fresh } = countRun(run, today);
+  return today ? `${fresh} new failures` : `${passed} passed, ${failed} failed`;
 }
 
 /** One suite run with a log line when it starts and one with its duration and counts when it finishes. */
@@ -375,13 +401,16 @@ async function loggedRun(label: string, today: SuiteRun | undefined, work: () =>
   const started = Date.now();
   const run = await work();
   const durationMs = Date.now() - started;
-  const outcomes = Object.values(run.results ?? {});
-  const passed = outcomes.filter((o) => o === 'pass').length;
-  const failed = outcomes.filter((o) => o === 'fail').length;
-  const fresh = today ? newFailures(today, run).length : 0;
+  const { passed, failed, fresh } = countRun(run, today);
   const counts = run.results ? `${passed} passed, ${failed} failed${today ? `, ${fresh} new failures vs today` : ''}` : `no results (${run.error})`;
   say(`${label} finished in ${duration(durationMs)}: ${counts}`, { event: 'suite.finish', label, at: run.at, durationMs, passed, failed, newFailures: fresh, ...(run.error ? { error: run.error } : {}) });
   return run;
+}
+
+/** A logged run that is one durable unit: after a stop, a finished one is read back instead of run again. */
+function unitRun(unit: SuiteUnit, label: string, today: SuiteRun | undefined, work: () => Promise<SuiteRun>, options: TravelOptions): Promise<SuiteRun> {
+  const once = options.once ?? ((_unit, run) => run());
+  return once(unit, () => loggedRun(label, today, work, options), (run) => describeRun(run, today));
 }
 
 /**
@@ -391,16 +420,20 @@ async function loggedRun(label: string, today: SuiteRun | undefined, work: () =>
 export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): Promise<Detection & { runs: SuiteRun[] }> {
   const dates = (options.dates ?? FUTURE_DATES).map((d) => new Date(d));
   const total = dates.length + 1;
-  const today = await loggedRun(`the suite today (1/${total})`, undefined, () => runSuite(spec, undefined, options), options);
+  const todayUnit: SuiteUnit = { kind: 'suite', at: TODAY, label: 'today' };
+  const today = await unitRun(todayUnit, `the suite today (1/${total})`, undefined, () => runSuite(spec, undefined, options), options);
   const runs = [today];
   for (const [i, at] of dates.entries()) {
     const day = at.toISOString().slice(0, 10);
-    const first = await loggedRun(`the suite at ${day} (${i + 2}/${total})`, today, () => runSuite(spec, at, options), options);
+    const unit: SuiteUnit = { kind: 'suite', at: at.toISOString(), label: day };
+    const first = await unitRun(unit, `the suite at ${day} (${i + 2}/${total})`, today, () => runSuite(spec, at, options), options);
     runs.push(first);
     const suspects = newFailures(today, first);
     if (suspects.length === 0) continue;
+    const files = testFiles(suspects, spec.cwd);
+    const confirm: SuiteUnit = { kind: 'confirm', at: at.toISOString(), files: files ?? ['(whole suite)'], label: `the confirmation run at ${day}` };
     const label = `the ${suspects.length} new failure(s) at ${day} again to confirm them`;
-    runs.push(await loggedRun(label, today, () => confirmRun(spec, first, at, suspects, options), options));
+    runs.push(await unitRun(confirm, label, today, () => confirmRun(spec, first, at, files, options), options));
   }
   return { runs, ...detectBombs(runs) };
 }

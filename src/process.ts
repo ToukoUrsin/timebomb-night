@@ -6,6 +6,22 @@ import { spawn } from 'node:child_process';
  */
 export const PASSED_ENV = ['PATH', 'HOME', 'LANG', 'TZ', 'npm_config_cache', 'NPM_CONFIG_CACHE', 'PIP_CACHE_DIR', 'UV_CACHE_DIR'];
 
+/** An unprivileged Unix account a child runs as: "runner" for installs and suites, "night" for Tirion. */
+export interface Account {
+  uid: number;
+  gid: number;
+  /** The account's HOME (the crew's own HOME is not theirs to write). */
+  home: string;
+}
+
+/** "uid:gid:home" (RUNNER_ACCOUNT, NIGHT_ACCOUNT, set by scripts/start.sh); undefined when unset. */
+export function accountFromEnv(value: string | undefined): Account | undefined {
+  if (!value) return undefined;
+  const match = /^(\d+):(\d+):(\/.*)$/.exec(value);
+  if (!match) throw new Error(`expected "uid:gid:home", got "${value}"`);
+  return { uid: Number(match[1]), gid: Number(match[2]), home: match[3] };
+}
+
 export interface ProcessRequest {
   command: string;
   args?: string[];
@@ -16,6 +32,8 @@ export interface ProcessRequest {
   env?: Record<string, string>;
   /** Pass this process's whole environment, secrets included (gh, git push, sonar-scanner). */
   keepSecrets?: boolean;
+  /** Start the child as this account (needs root); it can then not read our /proc/<pid>/environ either. */
+  runAs?: Account;
   /** Kill the whole process group after this many milliseconds. */
   timeoutMs?: number;
 }
@@ -29,10 +47,11 @@ export interface ProcessResult {
 
 export type ProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
 
-export function childEnv(request: Pick<ProcessRequest, 'env' | 'keepSecrets'>, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function childEnv(request: Pick<ProcessRequest, 'env' | 'keepSecrets' | 'runAs'>, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   if (request.keepSecrets) return { ...parent, ...request.env };
   const passed = PASSED_ENV.filter((name) => parent[name] !== undefined).map((name) => [name, parent[name]]);
-  return { ...Object.fromEntries(passed), CI: '1', ...request.env };
+  const home = request.runAs ? { HOME: request.runAs.home } : {};
+  return { ...Object.fromEntries(passed), ...home, CI: '1', ...request.env };
 }
 
 function killGroup(pid: number | undefined): void {
@@ -52,6 +71,7 @@ export const runProcess: ProcessRunner = (request) =>
       env: childEnv(request),
       shell: request.shell ?? false,
       detached: true,
+      ...(request.runAs ? { uid: request.runAs.uid, gid: request.runAs.gid } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

@@ -39,7 +39,17 @@ export interface ReportData {
   refused: RefusedBomb[];
   /** Found, but no fix was decided before the report. */
   undecided: FoundBomb[];
-  broke: { stops: number; resumes: number; repeatedSteps: number; modelFallbacks: number; flaky: Array<{ repo: string; testId: string }> };
+  broke: {
+    stops: number;
+    resumes: number;
+    repeatedSteps: number;
+    /** Installs, suite runs, probes and gate runs read back from the ledger after a stop instead of run again. */
+    reusedUnits: number;
+    /** Units of work that ran more than once; must be 0. */
+    repeatedUnits: number;
+    modelFallbacks: number;
+    flaky: Array<{ repo: string; testId: string }>;
+  };
   cost: { modelCalls: number; inputTokens: number; outputTokens: number; costUsd: number };
 }
 
@@ -61,21 +71,37 @@ export function readEvents(path: string): LogEvent[] {
 
 const eventKind = (event: LogEvent) => event.data?.event;
 
-/** Things done more than once: a finished crew step of a repo, or a bomb's gate decision. */
-export function repeats(events: LogEvent[]): Array<[what: string, times: number]> {
+type Repeats = Array<[what: string, times: number]>;
+
+function counted(events: LogEvent[], keyOf: (event: LogEvent) => string | undefined): Repeats {
   const counts = new Map<string, number>();
-  const add = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
   for (const event of events) {
-    const data = event.data ?? {};
-    if (eventKind(event) === 'step.finished') add(`${data.repo} step ${data.step} finished`);
-    if (event.role === 'gatekeeper' && data.testId) add(`${data.repo} ${data.testId} decided`);
+    const key = keyOf(event);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return [...counts].filter(([, times]) => times > 1);
 }
 
+/** Things done more than once: a finished crew step of a repo, or a bomb's gate decision. */
+export function repeats(events: LogEvent[]): Repeats {
+  return counted(events, (event) => {
+    const data = event.data ?? {};
+    if (eventKind(event) === 'step.finished') return `${data.repo} step ${data.step} finished`;
+    if (event.role === 'gatekeeper' && data.testId) return `${data.repo} ${data.testId} decided`;
+    return undefined;
+  });
+}
+
+/** Units of work (src/units.ts) that ran more than once; a redo because its result was gone is on purpose. */
+export function unitRepeats(events: LogEvent[]): Repeats {
+  return counted(events, (event) => (eventKind(event) === 'unit.done' && !event.data?.redo ? `unit ${event.data?.unit}` : undefined));
+}
+
+const extra = (found: Repeats) => found.reduce((total, [, times]) => total + times - 1, 0);
+
 /** The replay check: one line per repeated piece of work; empty when nothing was done twice. */
 export function replayProblems(events: LogEvent[]): string[] {
-  return repeats(events).map(([what, times]) => `${what} ${times} times`);
+  return [...repeats(events), ...unitRepeats(events)].map(([what, times]) => `${what} ${times} times`);
 }
 
 function modelCost(events: LogEvent[]): ReportData['cost'] & { fallbacks: number } {
@@ -128,7 +154,9 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     broke: {
       stops: events.filter((e) => eventKind(e) === 'stopped').length,
       resumes: events.filter((e) => eventKind(e) === 'resume').length,
-      repeatedSteps: repeats(events).reduce((total, [, times]) => total + times - 1, 0),
+      repeatedSteps: extra(repeats(events)),
+      reusedUnits: events.filter((e) => eventKind(e) === 'unit.reused').length,
+      repeatedUnits: extra(unitRepeats(events)),
       modelFallbacks: fallbacks,
       flaky: perRepo<string>(ledger, 'flaky:').flatMap(([repo, ids]) => ids.map((testId) => ({ repo, testId }))),
     },
@@ -150,6 +178,8 @@ export function reportFacts(data: ReportData): string {
     `refused: ${data.refused.length}`,
     `process stops: ${data.broke.stops}`,
     `repeated steps: ${data.broke.repeatedSteps}`,
+    `units of work reused after a stop: ${data.broke.reusedUnits}`,
+    `units of work repeated: ${data.broke.repeatedUnits}`,
     ...(soonest ? [`soonest time bomb: ${soonest.testId} in ${soonest.repo}, ${soonest.daysOfWarning} days of warning`] : []),
   ].join('\n');
 }
@@ -190,6 +220,7 @@ function brokeSection(data: ReportData): string[] {
     '## What broke during the night',
     '',
     `- Process stops: ${broke.stops}; repo resumes: ${broke.resumes}; repeated steps: ${broke.repeatedSteps}`,
+    `- Units of work (installs, suite runs, probes, gate runs) reused after a stop: ${broke.reusedUnits}; repeated: ${broke.repeatedUnits}`,
     `- Flaky tests dropped: ${flaky}`,
     `- Model answers replaced by a fallback: ${broke.modelFallbacks}`,
     `- Repos stopped by an error: ${repos.failed.join(', ') || 'none'}; unfinished: ${repos.unfinished.join(', ') || 'none'}`,

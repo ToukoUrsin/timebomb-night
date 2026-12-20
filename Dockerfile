@@ -11,21 +11,27 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --shell /bin/bash night \
- && install -d -o night -g night /app /data
+# The crew runs as root and alone holds GITHUB_TOKEN, SONAR_TOKEN and RELAY_KEY. Other people's code runs as
+# "runner" (installs, test suites) and Tirion as "night": neither can read root's /proc/<pid>/environ.
+# Both share the group "work", which owns the work folders (scripts/start.sh).
+RUN groupadd work \
+ && useradd --create-home --shell /bin/bash --gid work runner \
+ && useradd --create-home --shell /bin/bash --gid work night \
+ && git config --system safe.directory '*'
 
+# Tirion, its home and its settings belong to "night".
 USER night
-ENV HOME=/home/night
-RUN curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh -s -- --no-app --no-shell-update
+RUN HOME=/home/night curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | HOME=/home/night sh -s -- --no-app --no-shell-update
+USER root
 ENV PATH=/home/night/.local/bin:/home/night/.tirion/bin:$PATH
 
 WORKDIR /app
-COPY --chown=night:night package.json package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY --chown=night:night src ./src
-COPY --chown=night:night web ./web
-COPY --chown=night:night scripts ./scripts
-COPY --chown=night:night fleet.json fleet-dry.json ./
+COPY src ./src
+COPY web ./web
+COPY scripts ./scripts
+COPY fleet.json fleet-dry.json ./
 
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080 \
     npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv

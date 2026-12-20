@@ -5,9 +5,27 @@ set -eu
 
 APP_DIR=$(cd "$(dirname "$0")/.." && pwd)
 export DATA_DIR="${DATA_DIR:-/data}"
-export TIRION_HOME="${TIRION_HOME:-$HOME/.tirion}"
 export TIRION_DISABLE_TELEMETRY=1 TIRION_DISABLE_TRACE_UPLOADS=1
-mkdir -p "$DATA_DIR" "$TIRION_HOME/config"
+mkdir -p "$DATA_DIR"
+
+# As root (the container), the crew keeps the keys and starts installs and suites as "runner" and Tirion as
+# "night" (src/process.ts runAs). Files we create stay writable by the group "work" both of them are in.
+if [ "$(id -u)" = 0 ] && id runner >/dev/null 2>&1 && id night >/dev/null 2>&1; then
+  umask 002
+  export RUNNER_ACCOUNT="$(id -u runner):$(id -g runner):/home/runner"
+  export NIGHT_ACCOUNT="$(id -u night):$(id -g night):/home/night"
+  export TIRION_HOME=/home/night/.tirion
+  # The ledger and the logs are ours alone; clones, worktrees, venvs and caches are shared with "work".
+  install -d -m 0700 "$DATA_DIR/state"
+  install -d -m 0755 "$DATA_DIR/runs"
+  for dir in "$DATA_DIR/work" "$DATA_DIR/cache"; do
+    install -d -g work -m 2775 "$dir"
+    chgrp -R work "$dir" && chmod -R g+rwX "$dir"
+  done
+else
+  export TIRION_HOME="${TIRION_HOME:-$HOME/.tirion}"
+fi
+mkdir -p "$TIRION_HOME/config"
 
 # Tirion talks to the model through this server's local shim (src/server.ts), never to the relay directly.
 cat > "$TIRION_HOME/config/user-settings.toml" <<EOF
@@ -31,6 +49,7 @@ enabled = false
 [traces]
 uploads_enabled = false
 EOF
+[ -n "${NIGHT_ACCOUNT:-}" ] && chown -R night:work "$TIRION_HOME"
 
 node "$APP_DIR/src/server.ts" &
 SERVER_PID=$!
