@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SubagentRunInput, SubagentRunResult } from '@future-agi/omega-core';
+import { runProcess } from '../src/process.ts';
+import { fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug } from '../src/tirion.ts';
+
+const tempDir = () => mkdtempSync(join(tmpdir(), 'tbn-tirion-'));
+const resultJson = JSON.stringify({ final_text: 'Fixed the expiry.', outcome: 'completed', usage: { cost_usd: 0.4 } });
+
+test('branch names are keyed by repo and test slug', () => {
+  assert.equal(testSlug('test/cert.js::Cert > expires in 2027!'), 'test-cert-js-cert-expires-in-2027');
+  assert.equal(testSlug('***'), 'test');
+  assert.equal(fixBranch('Peculiar/pki.js', 'certs > valid'), 'timebomb/Peculiar_pki.js/certs-valid');
+});
+
+test('fixerTask carries the diagnosis, command, policy, SonarQube check and hand-back', () => {
+  const task = fixerTask({
+    repo: 'o/r',
+    testId: 'certs > valid',
+    firstFailingDate: '2027-01-01',
+    failingCommand: 'FAKETIME="@2027-01-01 00:00:05" npm test',
+    failureOutput: 'expected true',
+    sonarProjectKey: 'org_r',
+    handBack: 'policy date-bump at test/a.js:3',
+  });
+  for (const part of ['certs > valid', 'No diagnosis', 'FAKETIME="@2027-01-01 00:00:05" npm test', 'expected true', 'SonarQube issues of project org_r', 'freezes or mocks the clock', 'handed back: policy date-bump']) {
+    assert.ok(task.includes(part), part);
+  }
+  assert.ok(fixerTask({ repo: 'o/r', testId: 't', firstFailingDate: 'd', failingCommand: 'c', sonarProjectKey: 'k', diagnosis: 'Cert valid 1 year.' }).includes('Diagnosis: Cert valid 1 year.'));
+});
+
+test('fixerProfile runs tirion with the result-json format and the timeout', () => {
+  const profile = fixerProfile('do it', { worktree: '/w', bin: '/bin/tirion' });
+  assert.equal(profile.command, '/bin/tirion');
+  assert.deepEqual(profile.args, ['--prompt', 'do it', '--format', 'result-json', '--timeout', '900']);
+  assert.equal(profile.timeoutMs, 960_000);
+});
+
+test('parseResultJson reads the last JSON object and tolerates junk', () => {
+  assert.deepEqual(parseResultJson(`progress...\n${resultJson}\n`), { finalText: 'Fixed the expiry.', outcome: 'completed', usage: { cost_usd: 0.4 } });
+  assert.deepEqual(parseResultJson('{"outcome": 3}'), { finalText: '', outcome: 'unknown', usage: {} });
+  assert.deepEqual(parseResultJson('crashed'), { finalText: 'crashed', outcome: 'unparsed', usage: {} });
+});
+
+test('runFixer hands the task to the runner in a sandbox rooted at the worktree', async () => {
+  const seen: SubagentRunInput[] = [];
+  const runner = {
+    run: async (input: SubagentRunInput) => {
+      seen.push(input);
+      return { status: 'succeeded', exitCode: 0, stdout: resultJson } as SubagentRunResult;
+    },
+  };
+  const result = await runFixer('the task', { worktree: tempDir(), runner, bin: 'tirion' });
+  assert.deepEqual(result, { status: 'succeeded', exitCode: 0, finalText: 'Fixed the expiry.', outcome: 'completed', usage: { cost_usd: 0.4 } });
+  assert.equal(seen[0].task, 'the task');
+  assert.equal(seen[0].stdin, '');
+  assert.equal(seen[0].sandbox.mode, 'local');
+});
+
+test('runFixer runs a real command through CommandSubagentRunner without leaking secrets', async () => {
+  const dir = tempDir();
+  const bin = join(dir, 'fake-tirion');
+  writeFileSync(bin, `#!/bin/sh\necho "{\\"final_text\\": \\"$2|$GITHUB_TOKEN|$SONAR_ORG\\", \\"outcome\\": \\"completed\\"}"\n`);
+  chmodSync(bin, 0o755);
+  process.env.GITHUB_TOKEN = 'must-not-leak';
+  process.env.SONAR_ORG = 'night-org';
+  try {
+    const result = await runFixer('fix it', { worktree: dir, bin, timeoutS: 5 });
+    assert.equal(result.status, 'succeeded');
+    assert.equal(result.finalText, 'fix it||night-org');
+  } finally {
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.SONAR_ORG;
+  }
+});
+
+test('prepareWorktree creates the branch once and reuses it after a crash', async () => {
+  const repo = tempDir();
+  const git = (...args: string[]) => runProcess({ command: 'git', args, cwd: repo });
+  await git('init', '-q', '-b', 'main');
+  await git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const worktree = join(tempDir(), 'wt');
+  await prepareWorktree(repo, worktree, 'timebomb/o_r/t');
+  await prepareWorktree(repo, worktree, 'timebomb/o_r/t');
+  assert.ok(existsSync(join(worktree, '.git')));
+  await git('worktree', 'remove', '--force', worktree);
+  await prepareWorktree(repo, worktree, 'timebomb/o_r/t');
+  assert.equal((await runProcess({ command: 'git', args: ['branch', '--show-current'], cwd: worktree })).stdout.trim(), 'timebomb/o_r/t');
+  await assert.rejects(prepareWorktree(join(repo, 'missing'), join(tempDir(), 'x'), 'b'), /git worktree add failed/);
+});

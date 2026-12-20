@@ -1,0 +1,347 @@
+// The Time Traveller's tools: per-test result parsers, the libfaketime suite runner and time-bomb detection.
+import { readFileSync, rmSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { runProcess, type ProcessRunner } from './process.ts';
+
+export type Outcome = 'pass' | 'fail' | 'skip';
+export type TestResults = Record<string, Outcome>;
+export type ReportFormat = 'mocha' | 'jest' | 'vitest' | 'tap' | 'junit';
+
+/** The label of runs at the real clock. */
+export const TODAY = 'today';
+export const FUTURE_DATES = [
+  '2027-01-01T00:00:05Z',
+  '2027-03-28T01:00:05Z',
+  '2028-02-29T12:00:00Z',
+  '2038-01-19T03:14:10Z',
+] as const;
+export const DEFAULT_FAKETIME_LIB = '/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1';
+const DEFAULT_TIMEOUT_S = 600;
+const OUTPUT_TAIL = 4000;
+
+// ---------- parsers ----------
+
+function testKey(file: string | undefined, title: string): string {
+  return file ? `${file}::${title}` : title;
+}
+
+function relFile(file: string, root?: string): string {
+  return root && isAbsolute(file) ? relative(root, file) : file;
+}
+
+/** Parse JSON, tolerating log lines printed before or after the report object. */
+function parseJsonLoose(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  }
+}
+
+interface MochaTest {
+  fullTitle: string;
+  file?: string;
+}
+
+interface MochaReport {
+  passes?: MochaTest[];
+  failures?: MochaTest[];
+  pending?: MochaTest[];
+}
+
+export function parseMochaJson(text: string, root?: string): TestResults {
+  const report = parseJsonLoose(text) as MochaReport;
+  const results: TestResults = {};
+  const add = (tests: MochaTest[] | undefined, outcome: Outcome) => {
+    for (const t of tests ?? []) results[testKey(t.file && relFile(t.file, root), t.fullTitle)] = outcome;
+  };
+  add(report.pending, 'skip');
+  add(report.passes, 'pass');
+  add(report.failures, 'fail');
+  return results;
+}
+
+interface JestAssertion {
+  title: string;
+  fullName?: string;
+  ancestorTitles?: string[];
+  status: string;
+}
+
+interface JestFile {
+  name: string;
+  status?: string;
+  assertionResults?: JestAssertion[];
+}
+
+const JEST_STATUS: Record<string, Outcome> = { passed: 'pass', failed: 'fail' };
+
+/** Jest and vitest share the JSON report shape. A file that failed to load counts as one failing test. */
+export function parseJestJson(text: string, root?: string): TestResults {
+  const report = parseJsonLoose(text) as { testResults?: JestFile[] };
+  const results: TestResults = {};
+  for (const file of report.testResults ?? []) {
+    const name = relFile(file.name, root);
+    const tests = file.assertionResults ?? [];
+    if (tests.length === 0 && file.status === 'failed') results[testKey(name, '(file)')] = 'fail';
+    for (const t of tests) {
+      const title = t.fullName ?? [...(t.ancestorTitles ?? []), t.title].join(' ');
+      results[testKey(name, title)] = JEST_STATUS[t.status] ?? 'skip';
+    }
+  }
+  return results;
+}
+
+interface TapFrame {
+  indent: number;
+  name: string;
+  parent: boolean;
+}
+
+const TAP_SUBTEST = /^(\s*)# Subtest: (.*)$/;
+const TAP_RESULT = /^(\s*)(not ok|ok) \d+(?: - ([^#]*))?(?:#\s*(\w+))?/;
+
+function recordTap(results: TestResults, stack: TapFrame[], match: RegExpExecArray): void {
+  const indent = match[1].length;
+  while (stack.length > 0 && stack[stack.length - 1].indent > indent) stack.pop();
+  const own = stack[stack.length - 1]?.indent === indent ? stack.pop() : undefined;
+  if (stack.length > 0) stack[stack.length - 1].parent = true;
+  if (own?.parent) return; // a suite: its leaf tests carry the results
+  const name = own?.name ?? match[3]?.trim() ?? '';
+  const directive = match[4]?.toLowerCase();
+  const skipped = directive === 'skip' || directive === 'todo';
+  results[[...stack.map((f) => f.name), name].join(' > ')] = skipped ? 'skip' : match[2] === 'ok' ? 'pass' : 'fail';
+}
+
+/** node --test TAP: leaf tests only, named by their suite path ("suite > test"). */
+export function parseTap(text: string): TestResults {
+  const results: TestResults = {};
+  const stack: TapFrame[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const subtest = TAP_SUBTEST.exec(line);
+    if (subtest) {
+      stack.push({ indent: subtest[1].length, name: subtest[2].trim(), parent: false });
+      continue;
+    }
+    const result = TAP_RESULT.exec(line);
+    if (result) recordTap(results, stack, result);
+  }
+  return results;
+}
+
+const TESTCASE = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
+const XML_ATTR = /([\w:.-]+)="([^"]*)"/g;
+const XML_ENTITY: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+
+function decodeXml(value: string): string {
+  return value.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_, entity: string) => {
+    if (!entity.startsWith('#')) return XML_ENTITY[entity];
+    const hex = entity[1].toLowerCase() === 'x';
+    return String.fromCodePoint(Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10));
+  });
+}
+
+function xmlAttrs(text: string): Record<string, string> {
+  return Object.fromEntries([...text.matchAll(XML_ATTR)].map((m) => [m[1], decodeXml(m[2])]));
+}
+
+/** pytest junit XML: "classname::name". */
+export function parseJunitXml(text: string): TestResults {
+  const results: TestResults = {};
+  for (const match of text.matchAll(TESTCASE)) {
+    const attrs = xmlAttrs(match[1]);
+    const body = match[2] ?? '';
+    const outcome = /<(failure|error)\b/.test(body) ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass';
+    results[testKey(attrs.classname, attrs.name ?? '')] = outcome;
+  }
+  return results;
+}
+
+const PARSERS: Record<ReportFormat, (text: string, root?: string) => TestResults> = {
+  mocha: parseMochaJson,
+  jest: parseJestJson,
+  vitest: parseJestJson,
+  tap: parseTap,
+  junit: parseJunitXml,
+};
+
+/** Parse one reporter output; file paths become relative to `root`. Throws when it holds no test result. */
+export function parseResults(format: ReportFormat, text: string, root?: string): TestResults {
+  const results = PARSERS[format](text, root);
+  if (Object.keys(results).length === 0) throw new Error(`no test results in the ${format} output`);
+  return results;
+}
+
+// ---------- the libfaketime runner ----------
+
+export interface ClockOptions {
+  run?: ProcessRunner;
+  /** Source of FAKETIME_LIB, SUITE_TIMEOUT_S and TZ; defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface SuiteSpec {
+  /** Shell command that runs the suite with a machine reporter. */
+  command: string;
+  cwd: string;
+  format: ReportFormat;
+  /** File the reporter writes, relative to cwd; stdout is parsed when absent. */
+  resultFile?: string;
+}
+
+export interface SuiteRun {
+  /** TODAY or the faked instant in ISO form. */
+  at: string;
+  exitCode: number;
+  timedOut: boolean;
+  /** The tail of stdout and stderr. */
+  output: string;
+  results?: TestResults;
+  error?: string;
+}
+
+/** Wall-clock time of `at` in `timeZone` as "YYYY-MM-DD HH:MM:SS", the form libfaketime reads. */
+export function wallClock(at: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(at);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+/** The environment that moves the clock to `at` for one test command (never for installs or network calls). */
+export function faketimeEnv(at: Date, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const timeZone = env.TZ || 'UTC';
+  return {
+    LD_PRELOAD: env.FAKETIME_LIB || DEFAULT_FAKETIME_LIB,
+    FAKETIME: `@${wallClock(at, timeZone)}`,
+    DONT_FAKE_MONOTONIC: '1',
+    FAKETIME_DONT_RESET: '1',
+    TZ: timeZone,
+  };
+}
+
+/** The command line a human (or the Fixer) can paste to reproduce a run at `at`. */
+export function faketimeCommandLine(command: string, at: Date, env: NodeJS.ProcessEnv = process.env): string {
+  const vars = Object.entries(faketimeEnv(at, env)).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
+  return `${vars.join(' ')} ${command}`;
+}
+
+export function suiteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const seconds = Number(env.SUITE_TIMEOUT_S);
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TIMEOUT_S) * 1000;
+}
+
+/** Run the suite once, at the real clock when `at` is undefined, else with libfaketime at `at`. */
+export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: ClockOptions = {}): Promise<SuiteRun> {
+  const env = options.env ?? process.env;
+  const root = resolve(spec.cwd);
+  const resultPath = spec.resultFile ? resolve(root, spec.resultFile) : undefined;
+  if (resultPath) rmSync(resultPath, { force: true });
+  const proc = await (options.run ?? runProcess)({
+    command: spec.command,
+    shell: true,
+    cwd: root,
+    env: at ? faketimeEnv(at, env) : {},
+    timeoutMs: suiteTimeoutMs(env),
+  });
+  const run: SuiteRun = {
+    at: at ? at.toISOString() : TODAY,
+    exitCode: proc.exitCode,
+    timedOut: proc.timedOut,
+    output: `${proc.stdout}${proc.stderr}`.slice(-OUTPUT_TAIL),
+  };
+  try {
+    return { ...run, results: parseResults(spec.format, resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout, root) };
+  } catch (error) {
+    return { ...run, error: proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message };
+  }
+}
+
+// ---------- time-bomb detection ----------
+
+export interface Bomb {
+  testId: string;
+  /** Future dates (ISO) where the test failed in every run. */
+  dates: string[];
+  /** Output tail of the first failing run. */
+  output: string;
+}
+
+export interface Detection {
+  bombs: Bomb[];
+  /** Tests whose outcome differed between runs at the same date; they are dropped. */
+  flaky: string[];
+  /** Future dates where no run produced results although today did (the whole suite broke). */
+  brokenDates: string[];
+}
+
+export interface TravelOptions extends ClockOptions {
+  dates?: readonly string[];
+  repeat?: number;
+}
+
+/** A test missing from a parsed run counts as failed: it vanished at that date. */
+function outcomeIn(run: SuiteRun, testId: string): Outcome {
+  return run.results?.[testId] ?? 'fail';
+}
+
+function groupByDate(runs: SuiteRun[]): Map<string, SuiteRun[]> {
+  const groups = new Map<string, SuiteRun[]>();
+  for (const run of runs) groups.set(run.at, [...(groups.get(run.at) ?? []), run]);
+  return groups;
+}
+
+/** Tests that passed in every run today; tests with mixed outcomes today go to `flaky`. */
+function stablePassesToday(today: SuiteRun[], flaky: Set<string>): string[] {
+  const ids = new Set(today.flatMap((run) => Object.keys(run.results ?? {})));
+  return [...ids].filter((id) => {
+    const outcomes = new Set(today.map((run) => outcomeIn(run, id)));
+    if (outcomes.size > 1) flaky.add(id);
+    return outcomes.size === 1 && outcomes.has('pass');
+  });
+}
+
+function bombFor(testId: string, future: Map<string, SuiteRun[]>, flaky: Set<string>): Bomb | undefined {
+  const dates: string[] = [];
+  let output = '';
+  for (const [date, group] of future) {
+    if (group.some((run) => !run.results)) continue; // a broken run cannot confirm 2 of 2
+    const fails = group.filter((run) => outcomeIn(run, testId) === 'fail');
+    if (fails.length === group.length) {
+      dates.push(date);
+      output ||= fails[0].output;
+    } else if (fails.length > 0) flaky.add(testId);
+  }
+  return dates.length > 0 && !flaky.has(testId) ? { testId, dates, output } : undefined;
+}
+
+/** A time bomb passes in every run today and fails in every run at some future date. */
+export function detectBombs(runs: SuiteRun[]): Detection {
+  const groups = groupByDate(runs);
+  const today = (groups.get(TODAY) ?? []).filter((run) => run.results);
+  groups.delete(TODAY);
+  const flaky = new Set<string>();
+  const candidates = today.length > 0 ? stablePassesToday(today, flaky) : [];
+  const bombs = candidates.flatMap((id) => bombFor(id, groups, flaky) ?? []);
+  const brokenDates = today.length > 0 ? [...groups].filter(([, g]) => g.every((run) => !run.results)).map(([d]) => d) : [];
+  return { bombs, flaky: [...flaky].sort((a, b) => a.localeCompare(b)), brokenDates };
+}
+
+/** Run the suite `repeat` times today and at every future date, then detect the time bombs. */
+export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): Promise<Detection & { runs: SuiteRun[] }> {
+  const dates = options.dates ?? FUTURE_DATES;
+  const repeat = options.repeat ?? 2;
+  const runs: SuiteRun[] = [];
+  for (const at of [undefined, ...dates.map((d) => new Date(d))]) {
+    for (let i = 0; i < repeat; i++) runs.push(await runSuite(spec, at, options));
+  }
+  return { runs, ...detectBombs(runs) };
+}

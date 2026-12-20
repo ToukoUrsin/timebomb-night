@@ -1,0 +1,272 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  DEFAULT_FAKETIME_LIB,
+  TODAY,
+  detectBombs,
+  faketimeCommandLine,
+  faketimeEnv,
+  parseJestJson,
+  parseJunitXml,
+  parseMochaJson,
+  parseResults,
+  parseTap,
+  runSuite,
+  suiteTimeoutMs,
+  timeTravel,
+  wallClock,
+  type SuiteRun,
+  type TestResults,
+} from '../src/clock.ts';
+import type { ProcessRequest, ProcessResult } from '../src/process.ts';
+
+// ---------- parsers ----------
+
+test('parseMochaJson reads passes, failures and pending, tolerating log noise', () => {
+  const report = {
+    stats: {},
+    passes: [{ fullTitle: 'cert is valid', file: '/w/repo/test/cert.js' }],
+    failures: [{ fullTitle: 'cert expires later', file: '/w/repo/test/cert.js' }],
+    pending: [{ fullTitle: 'todo' }],
+  };
+  const results = parseMochaJson(`loading...\n${JSON.stringify(report)}\n`, '/w/repo');
+  assert.deepEqual(results, {
+    'test/cert.js::cert is valid': 'pass',
+    'test/cert.js::cert expires later': 'fail',
+    todo: 'skip',
+  });
+});
+
+test('parseJestJson reads assertion results and a file that failed to load', () => {
+  const report = {
+    testResults: [
+      {
+        name: '/w/repo/src/date.test.ts',
+        status: 'failed',
+        assertionResults: [
+          { title: 'adds a day', fullName: 'date adds a day', status: 'passed' },
+          { title: 'leap year', ancestorTitles: ['date'], status: 'failed' },
+          { title: 'later', fullName: 'date later', status: 'todo' },
+        ],
+      },
+      { name: '/w/repo/src/broken.test.ts', status: 'failed', assertionResults: [] },
+    ],
+  };
+  assert.deepEqual(parseJestJson(JSON.stringify(report), '/w/repo'), {
+    'src/date.test.ts::date adds a day': 'pass',
+    'src/date.test.ts::date leap year': 'fail',
+    'src/date.test.ts::date later': 'skip',
+    'src/broken.test.ts::(file)': 'fail',
+  });
+});
+
+test('parseTap names leaf tests by suite path and skips suites', () => {
+  const tap = [
+    'TAP version 13',
+    '# Subtest: certs',
+    '    # Subtest: valid today',
+    '    ok 1 - valid today',
+    '      ---',
+    '      duration_ms: 1.2',
+    '      ...',
+    '    # Subtest: valid next year',
+    '    not ok 2 - valid next year',
+    '    # Subtest: later',
+    '    ok 3 - later # SKIP not yet',
+    '    1..3',
+    'not ok 1 - certs',
+    '# Subtest: top level',
+    'ok 2 - top level',
+    'ok 3 - plain tap line',
+    '1..3',
+  ].join('\n');
+  assert.deepEqual(parseTap(tap), {
+    'certs > valid today': 'pass',
+    'certs > valid next year': 'fail',
+    'certs > later': 'skip',
+    'top level': 'pass',
+    'plain tap line': 'pass',
+  });
+});
+
+test('parseJunitXml reads pytest testcases with failures, errors and skips', () => {
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<testsuites><testsuite name="pytest" tests="4">
+  <testcase classname="tests.test_dates" name="test_today" time="0.01" />
+  <testcase classname="tests.test_dates" name="test_leap[2028-02-29 &amp; &#62;]" time="0.01"><failure message="boom">x</failure></testcase>
+  <testcase classname="tests.test_dates" name="test_error"><error message="e"/></testcase>
+  <testcase classname="tests.test_dates" name="test_skip"><skipped message="s"/></testcase>
+</testsuite></testsuites>`;
+  assert.deepEqual(parseJunitXml(xml), {
+    'tests.test_dates::test_today': 'pass',
+    'tests.test_dates::test_leap[2028-02-29 & >]': 'fail',
+    'tests.test_dates::test_error': 'fail',
+    'tests.test_dates::test_skip': 'skip',
+  });
+});
+
+test('parseResults dispatches by format and rejects output without results', () => {
+  assert.deepEqual(parseResults('tap', 'ok 1 - a'), { a: 'pass' });
+  assert.deepEqual(parseResults('vitest', JSON.stringify({ testResults: [{ name: 'a.test.ts', assertionResults: [{ title: 't', status: 'passed' }] }] })), {
+    'a.test.ts::t': 'pass',
+  });
+  assert.throws(() => parseResults('junit', 'Traceback: conftest exploded'), /no test results/);
+  assert.throws(() => parseResults('mocha', 'not json at all'), SyntaxError);
+});
+
+// ---------- faketime environment ----------
+
+test('faketimeEnv uses an absolute FAKETIME in the suite time zone', () => {
+  assert.deepEqual(faketimeEnv(new Date('2027-01-01T00:00:05Z'), {}), {
+    LD_PRELOAD: DEFAULT_FAKETIME_LIB,
+    FAKETIME: '@2027-01-01 00:00:05',
+    DONT_FAKE_MONOTONIC: '1',
+    FAKETIME_DONT_RESET: '1',
+    TZ: 'UTC',
+  });
+  const berlin = faketimeEnv(new Date('2027-03-28T01:00:05Z'), { TZ: 'Europe/Berlin', FAKETIME_LIB: '/opt/libfaketime.so.1' });
+  assert.equal(berlin.FAKETIME, '@2027-03-28 03:00:05');
+  assert.equal(berlin.LD_PRELOAD, '/opt/libfaketime.so.1');
+  assert.equal(wallClock(new Date('2038-01-19T03:14:10Z'), 'UTC'), '2038-01-19 03:14:10');
+});
+
+test('faketimeCommandLine prefixes the command with the faketime variables', () => {
+  const line = faketimeCommandLine('npm test', new Date('2028-02-29T12:00:00Z'), {});
+  assert.equal(
+    line,
+    `LD_PRELOAD="${DEFAULT_FAKETIME_LIB}" FAKETIME="@2028-02-29 12:00:00" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test`,
+  );
+});
+
+test('suiteTimeoutMs reads SUITE_TIMEOUT_S with a 600 s default', () => {
+  assert.equal(suiteTimeoutMs({}), 600_000);
+  assert.equal(suiteTimeoutMs({ SUITE_TIMEOUT_S: '30' }), 30_000);
+  assert.equal(suiteTimeoutMs({ SUITE_TIMEOUT_S: 'soon' }), 600_000);
+});
+
+// ---------- runner with a fake process ----------
+
+/** A fake process runner whose TAP output depends on the faked date. */
+function fakeRunner(outputAt: (faketime: string | undefined) => string, result: Partial<ProcessResult> = {}) {
+  const calls: ProcessRequest[] = [];
+  const run = async (request: ProcessRequest): Promise<ProcessResult> => {
+    calls.push(request);
+    return { exitCode: 0, stdout: outputAt(request.env?.FAKETIME), stderr: '', timedOut: false, ...result };
+  };
+  return { calls, run };
+}
+
+const spec = { command: 'node --test', cwd: '/w/repo', format: 'tap' as const };
+
+test('runSuite fakes the clock only when a date is given and passes the timeout', async () => {
+  const { calls, run } = fakeRunner(() => 'ok 1 - a');
+  const env = { SUITE_TIMEOUT_S: '5' };
+  const today = await runSuite(spec, undefined, { run, env });
+  const future = await runSuite(spec, new Date('2027-01-01T00:00:05Z'), { run, env });
+  assert.deepEqual(today.results, { a: 'pass' });
+  assert.equal(today.at, TODAY);
+  assert.equal(future.at, '2027-01-01T00:00:05.000Z');
+  assert.deepEqual(calls[0].env, {});
+  assert.equal(calls[1].env?.FAKETIME, '@2027-01-01 00:00:05');
+  assert.equal(calls[1].shell, true);
+  assert.equal(calls[1].timeoutMs, 5000);
+});
+
+test('runSuite reads a result file and records unparseable or timed-out runs as errors', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-clock-'));
+  const xml = '<testsuite><testcase classname="t" name="ok"/></testsuite>';
+  const writes = { run: async (request: ProcessRequest) => {
+    writeFileSync(join(request.cwd ?? '', 'junit.xml'), xml);
+    return { exitCode: 1, stdout: 'noise', stderr: '', timedOut: false };
+  } };
+  const parsed = await runSuite({ command: 'pytest', cwd: dir, format: 'junit', resultFile: 'junit.xml' }, undefined, writes);
+  assert.deepEqual(parsed.results, { 't::ok': 'pass' });
+
+  const stale = await runSuite({ command: 'pytest', cwd: dir, format: 'junit', resultFile: 'junit.xml' }, undefined, {
+    run: async () => ({ exitCode: 2, stdout: '', stderr: 'ImportError', timedOut: false }),
+  });
+  assert.equal(stale.results, undefined, 'a result file from an earlier run is never reused');
+  assert.match(stale.error ?? '', /ENOENT/);
+  assert.equal(stale.output, 'ImportError');
+
+  const slow = await runSuite(spec, undefined, { ...fakeRunner(() => '', { timedOut: true, exitCode: 1 }), env: { SUITE_TIMEOUT_S: '2' } });
+  assert.equal(slow.error, 'timed out after 2s');
+});
+
+test('runSuite runs a real command through the default process runner', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-clock-'));
+  const run = await runSuite({ command: `node -e "console.log('ok 1 - real')"`, cwd: dir, format: 'tap' }, undefined);
+  assert.deepEqual(run.results, { real: 'pass' });
+  assert.equal(run.exitCode, 0);
+});
+
+// ---------- detection ----------
+
+function run(at: string, results?: TestResults, output = `output at ${at}`): SuiteRun {
+  return { at, exitCode: 0, timedOut: false, output, ...(results ? { results } : { error: 'crashed' }) };
+}
+
+const D1 = '2027-01-01T00:00:05.000Z';
+const D2 = '2038-01-19T03:14:10.000Z';
+
+test('detectBombs finds tests that pass today and fail at a date in 2 of 2 runs', () => {
+  const today = { cert: 'pass', math: 'pass', old: 'fail' } as const;
+  const runs = [
+    run(TODAY, today),
+    run(TODAY, today),
+    run(D1, { cert: 'fail', math: 'pass', old: 'fail' }),
+    run(D1, { cert: 'fail', math: 'pass', old: 'fail' }),
+    run(D2, { math: 'pass', old: 'fail' }),
+    run(D2, { cert: 'fail', math: 'pass', old: 'fail' }),
+  ];
+  assert.deepEqual(detectBombs(runs), {
+    bombs: [{ testId: 'cert', dates: [D1, D2], output: `output at ${D1}` }],
+    flaky: [],
+    brokenDates: [],
+  });
+});
+
+test('detectBombs drops flaky tests, both today and at a future date', () => {
+  const runs = [
+    run(TODAY, { a: 'pass', b: 'pass', c: 'pass' }),
+    run(TODAY, { a: 'fail', b: 'pass', c: 'pass' }),
+    run(D1, { a: 'fail', b: 'fail', c: 'fail' }),
+    run(D1, { a: 'fail', b: 'pass', c: 'fail' }),
+    run(D2, { a: 'fail', b: 'fail', c: 'pass' }),
+    run(D2, { a: 'fail', b: 'fail', c: 'pass' }),
+  ];
+  const detection = detectBombs(runs);
+  assert.deepEqual(detection.bombs.map((b) => [b.testId, b.dates]), [['c', [D1]]]);
+  assert.deepEqual(detection.flaky, ['a', 'b']);
+});
+
+test('detectBombs reports dates where the whole suite broke and ignores half-broken dates', () => {
+  const runs = [
+    run(TODAY, { a: 'pass' }),
+    run(TODAY, { a: 'pass' }),
+    run(D1),
+    run(D1),
+    run(D2, { a: 'fail' }),
+    run(D2),
+  ];
+  assert.deepEqual(detectBombs(runs), { bombs: [], flaky: [], brokenDates: [D1] });
+});
+
+test('detectBombs finds nothing when today did not produce results', () => {
+  assert.deepEqual(detectBombs([run(TODAY), run(D1, { a: 'fail' })]), { bombs: [], flaky: [], brokenDates: [] });
+});
+
+test('timeTravel runs today and every date twice, then detects bombs', async () => {
+  const { calls, run: fake } = fakeRunner((faketime) => (faketime?.startsWith('@2038') ? 'not ok 1 - y2038' : 'ok 1 - y2038'));
+  const result = await timeTravel(spec, { run: fake, env: {} });
+  assert.equal(calls.length, 10);
+  assert.deepEqual(
+    calls.map((c) => c.env?.FAKETIME ?? TODAY),
+    [TODAY, TODAY, '@2027-01-01 00:00:05', '@2027-01-01 00:00:05', '@2027-03-28 01:00:05', '@2027-03-28 01:00:05',
+      '@2028-02-29 12:00:00', '@2028-02-29 12:00:00', '@2038-01-19 03:14:10', '@2038-01-19 03:14:10'],
+  );
+  assert.deepEqual(result.bombs.map((b) => [b.testId, b.dates]), [['y2038', [D2]]]);
+});
