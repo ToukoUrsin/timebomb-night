@@ -1,20 +1,20 @@
 [
   {
-    "repo": "cg-zhou/holiday-calendar"
+    "repo": "iamkun/dayjs"
   },
   {
-    "repo": "s12v/hasher"
+    "repo": "harrisiirak/cron-parser"
   },
   {
-    "repo": "jsGanttImproved/jsgantt-improved"
+    "repo": "auth0/node-jsonwebtoken"
   },
   {
-    "repo": "MIZHOUCL/MizTrace"
+    "repo": "jpadilla/pyjwt"
   },
   {
-    "repo": "jdum/odfdo"
+    "repo": "vacanza/holidays"
   },
   {
-    "repo": "rcsb/py-rcsb_db"
+    "repo": "jfromaniello/selfsigned"
   }
 ]
