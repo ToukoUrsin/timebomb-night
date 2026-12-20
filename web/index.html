@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Time Bomb Night · morning report</title>
 <style>
-  :root { --paper: #F6F4EF; --ink: #15171A; --muted: #6B6F76; --line: #DEDAD1; --red: #C2410C; --green: #15803D; }
+  :root { --paper: #F6F4EF; --ink: #15171A; --muted: #6B6F76; --line: #DEDAD1; --red: #C2410C; --green: #15803D; --grey: #9CA0A7;
+          --dusk: #E8C9A0; --deep: #1B2440; --dawn: #F2D9B5; }
+  html, body { overflow-x: hidden; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
   main { max-width: 760px; margin: 0 auto; padding: 40px 20px 56px; }
@@ -21,14 +23,16 @@
   section { margin-top: 48px; }
   h2 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 
-  .night { position: relative; margin: 36px 0 0; height: 44px; }
-  .night .rule { position: absolute; left: 0; right: 0; top: 12px; height: 1px; background: var(--ink); opacity: .35; }
-  .night .tick { position: absolute; top: 5px; width: 2px; height: 15px; margin-left: -1px; }
+  .countdown { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+  /* The sky band runs the full width of the window, from sunset on the left to sunrise on the right. */
+  .night { position: relative; margin: 32px calc(50% - 50vw) 0; height: 174px; }
+  .night .sky { position: absolute; left: 0; right: 0; top: 0; height: 150px; background: linear-gradient(to right, var(--dusk), var(--deep) 50%, var(--dawn)); }
+  .night .tick { position: absolute; top: 118px; width: 3px; height: 18px; margin-left: -1.5px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(21, 23, 26, .25); }
   .tick.found { background: var(--red); }
   .tick.merged { background: var(--green); }
-  .tick.crash, .tick.resume { background: var(--muted); opacity: .7; }
-  .night .now { position: absolute; top: 7px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--ink); border: 2px solid var(--paper); }
-  .night .hour { position: absolute; top: 24px; transform: translateX(-50%); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tick.crash, .tick.resume { background: var(--grey); }
+  .night .now { position: absolute; top: 69px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #FFF; box-shadow: 0 0 0 1px rgba(21, 23, 26, .3), 0 0 10px rgba(255, 255, 255, .6); }
+  .night .hour { position: absolute; top: 154px; transform: translateX(-50%); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .legend { margin: 6px 0 0; }
   .legend i { display: inline-block; width: 2px; height: 10px; margin: 0 6px 0 0; vertical-align: -1px; }
   .legend span { margin-right: 14px; white-space: nowrap; }
@@ -69,12 +73,13 @@
 <main>
   <p class="top small muted">The longest night · Helsinki · 21-22 December 2026 · sunset 15:13 → sunrise 09:24</p>
   <p class="headline" id="headline"><span class="sk w80"></span><span class="sk w60"></span></p>
+  <p class="countdown small muted" id="countdown" hidden></p>
 
-  <div class="night" id="night" aria-label="The night from sunset to sunrise"><div class="rule"></div></div>
+  <div class="night" id="night" aria-label="The night from sunset to sunrise"><div class="sky"></div></div>
   <p class="legend small muted">
     <span><i style="background:var(--red)"></i>bomb found</span>
     <span><i style="background:var(--green)"></i>fix merged</span>
-    <span><i style="background:var(--muted)"></i>crash or resume</span>
+    <span><i style="background:var(--grey)"></i>crash or resume</span>
   </p>
 
   <section>
@@ -182,18 +187,28 @@
     return 'The night shift is working through the repos; ' + soFar;
   }
 
+  function beforeNight(r) { return !r.final && Date.now() < SUNSET && !(r.log || []).length; }
+
   function sentence(r) {
     var now = Date.now();
-    var started = (r.log || []).length > 0;
-    if (!r.final && now < SUNSET && !started) return 'The night shift starts at sunset, 15:13 Helsinki time.';
+    if (beforeNight(r)) return 'The night shift starts at sunset, 15:13 Helsinki time.';
     if (!r.final && now < SUNRISE) return nightSentence(r);
     return morningSentence(r);
+  }
+
+  function drawCountdown(r) {
+    var box = $('countdown');
+    box.hidden = !beforeNight(r);
+    if (box.hidden) return;
+    var minutes = Math.ceil((SUNSET - Date.now()) / 60000);
+    var hours = Math.floor(minutes / 60);
+    box.textContent = 'starts in ' + (hours ? hours + ' h ' : '') + (minutes % 60) + ' min';
   }
 
   // ---------- the night bar ----------
 
   function drawNight(ticks) {
-    var html = '<div class="rule"></div>';
+    var html = '<div class="sky"></div>';
     for (var i = 0; i < 9; i++) {
       var at = share(FIRST_LABEL + i * 2 * HOUR);
       var hour = (16 + i * 2) % 24;
@@ -276,6 +291,7 @@
   function show(r) {
     latest = r;
     $('headline').textContent = sentence(r);
+    drawCountdown(r);
     drawNight(r.ticks);
     drawBombs(r);
     drawWrong(r);
@@ -297,6 +313,7 @@
 
   $('more').addEventListener('click', function () { expanded = true; if (latest) drawBombs(latest); });
   $('logbox').open = window.matchMedia('(min-width: 600px)').matches;
+  drawCountdown({});
   drawNight([]);
   refresh();
   setInterval(refresh, 30000);
