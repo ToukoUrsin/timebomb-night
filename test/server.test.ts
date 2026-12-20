@@ -27,10 +27,10 @@ async function withServer(env: NodeJS.ProcessEnv, check: (base: string, root: st
 function night(root: string): void {
   const ledger = new Ledger({ dir: join(root, 'state') });
   ledger.saveJob('acme/pki', { status: 'running', step: 2 });
-  ledger.mark('found:acme/pki', [{ testId: 'cert valid', firstFailingDate: '2027-01-01', daysOfWarning: 11 }]);
+  ledger.mark('found:acme/pki', [{ group: 'test/cert.js@2027-01-01', file: 'test/cert.js', testIds: ['test/cert.js::cert valid'], firstFailingDate: '2027-01-01', daysOfWarning: 11, tonight: true }]);
   const log = createRunLog({ dir: join(root, 'runs'), now: () => new Date('2026-12-21T18:00:00Z') });
   log.write('crew', 'night starts: 1 repo(s)', { event: 'night.start' });
-  log.write('traveller', 'acme/pki: 1 test(s) pass today and fail at 2027-01-01', { repo: 'acme/pki', step: 'traveller', event: 'step.finished' });
+  log.write('traveller', 'acme/pki: 1 test(s) in 1 file pass today and fail from 2027-01-01', { repo: 'acme/pki', step: 'traveller', event: 'step.finished' });
   log.write('system', 'process stopped by the chaos monkey', { event: 'stopped' });
   log.write('system', 'picked up again from step 2 of 7 (acme/pki)', { event: 'picked-up' });
 }
@@ -43,7 +43,7 @@ test('the page, the health check and a live report from the ledger and the event
     const report = await (await fetch(`${base}/api/report`)).json();
     assert.equal(report.final, false);
     assert.deepEqual(report.current, { repo: 'acme/pki', step: 2, of: 7 });
-    assert.equal(report.found[0].testId, 'cert valid');
+    assert.equal(report.found[0].group, 'test/cert.js@2027-01-01');
     assert.deepEqual(report.ticks.map((t: { kind: string }) => t.kind), ['found', 'crash', 'resume']);
     assert.equal(report.log.length, 4);
     assert.match(report.log[0], /^18:00 crew night starts/);

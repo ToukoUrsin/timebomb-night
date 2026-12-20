@@ -13,7 +13,7 @@ export const END_MARKER = '<!-- numbers:end -->';
 
 export interface NumberedBomb {
   repo: string;
-  testId: string;
+  group: string;
   firstFailingDate: string;
   /** When the Bisector finished with the repo (its "step.finished" event); null when the events do not say. */
   foundAt: string | null;
@@ -26,8 +26,8 @@ export interface Numbers {
   repos: { checked: number; cannotRun: number };
   timeBombs: NumberedBomb[];
   /** Fixes merged with the pull request's quality gate OK. */
-  merged: Array<{ repo: string; testId: string; pullRequest: string | null }>;
-  refused: Array<{ repo: string; testId: string; rule: string; reason: string }>;
+  merged: Array<{ repo: string; group: string; pullRequest: string | null }>;
+  refused: Array<{ repo: string; group: string; rule: string; reason: string }>;
   process: { stops: number; crashes: number; kills: number; resumes: number; repeatedSteps: number; repeatedUnits: number; reusedUnits: number };
   model: { calls: number; inputTokens: number; outputTokens: number; costUsd: number };
 }
@@ -47,10 +47,10 @@ function foundAt(events: LogEvent[], repo: string): string | null {
 }
 
 function timeBombs(report: ReportData, events: LogEvent[]): NumberedBomb[] {
-  return report.found.map(({ repo, testId, firstFailingDate, daysOfWarning }) => {
+  return report.found.map(({ repo, group, firstFailingDate, daysOfWarning }) => {
     const at = foundAt(events, repo);
     const days = at ? Math.floor((Date.parse(firstFailingDate) - Date.parse(at)) / DAY_MS) : daysOfWarning;
-    return { repo, testId, firstFailingDate, foundAt: at, daysOfWarning: days };
+    return { repo, group, firstFailingDate, foundAt: at, daysOfWarning: days };
   });
 }
 
@@ -63,8 +63,8 @@ export function collectNumbers(report: ReportData, events: LogEvent[]): Numbers 
     night: nightSpan(events),
     repos: { checked: report.repos.checked, cannotRun: report.repos.cannotRun.length },
     timeBombs: timeBombs(report, events),
-    merged: report.fixed.filter((f) => f.qualityGate === 'OK').map((f) => ({ repo: f.repo, testId: f.testId, pullRequest: f.pr?.url ?? null })),
-    refused: report.refused.map((r) => ({ repo: r.repo, testId: r.testId, rule: r.rule ?? 'gate', reason: r.reason ?? '' })),
+    merged: report.fixed.filter((f) => f.qualityGate === 'OK').map((f) => ({ repo: f.repo, group: f.group, pullRequest: f.pr?.url ?? null })),
+    refused: report.refused.map((r) => ({ repo: r.repo, group: r.group, rule: r.rule ?? 'gate', reason: r.reason ?? '' })),
     process: {
       stops: broke.stops,
       crashes: stoppedBy(events, 'crash'),
@@ -108,12 +108,12 @@ export function renderNumbers(numbers: Numbers): string {
     nightLine(numbers),
     `- Repos checked: ${repos.checked}. Repos whose suite cannot run here: ${repos.cannotRun}.`,
     `- Time bombs found: ${numbers.timeBombs.length}.`,
-    ...table(['Repo', 'Test', 'First failing date', 'Days of warning'],
-      numbers.timeBombs.map((b) => [b.repo, b.testId, b.firstFailingDate.slice(0, 10), String(b.daysOfWarning)])),
+    ...table(['Repo', 'Group', 'First failing date', 'Days of warning'],
+      numbers.timeBombs.map((b) => [b.repo, b.group, b.firstFailingDate.slice(0, 10), String(b.daysOfWarning)])),
     '',
     `- Fixes merged with the SonarQube quality gate OK: ${numbers.merged.length}. Fixes refused: ${numbers.refused.length}.`,
-    ...table(['Repo', 'Test', 'Pull request'], numbers.merged.map((m) => [m.repo, m.testId, m.pullRequest ?? 'none'])),
-    ...table(['Repo', 'Test', 'Rule', 'Reason'], numbers.refused.map((r) => [r.repo, r.testId, r.rule, r.reason])),
+    ...table(['Repo', 'Group', 'Pull request'], numbers.merged.map((m) => [m.repo, m.group, m.pullRequest ?? 'none'])),
+    ...table(['Repo', 'Group', 'Rule', 'Reason'], numbers.refused.map((r) => [r.repo, r.group, r.rule, r.reason])),
     '',
     `- Process stops: ${p.stops} (${p.kills} by the watchman, ${p.crashes} ${p.crashes === 1 ? 'crash' : 'crashes'}). Resumes from a checkpoint: ${p.resumes}.`,
     `- Repeated steps: ${p.repeatedSteps}. Repeated units of work: ${p.repeatedUnits}. Units reused after a stop: ${p.reusedUnits}.`,

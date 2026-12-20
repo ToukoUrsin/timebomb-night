@@ -18,13 +18,16 @@ export function calls(file: string): string[] {
 }
 
 export interface FakeOptions {
-  /** Kill this process (SIGKILL) inside the gate of "t2", attempt 2. */
+  /** Kill this process (SIGKILL) inside the gate of test/b.js, attempt 2. */
   crashInGate?: boolean;
   /** Kill this process (SIGKILL) inside the traveller, after Omega wrote its "started" journal record. */
   crashInTraveller?: boolean;
 }
 
-/** Two bombs: t1 is fixed at the first attempt, t2 is handed back once and then refused. */
+/**
+ * Three bomb groups, one per file: test/a.js (t1) is fixed at the first attempt, test/b.js (t2) is handed back once
+ * and then refused, and test/c.js (t4) fails only from 2038: past MAX_FIXES_PER_REPO (2), found, not fixed tonight.
+ */
 export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewTools {
   const note = (entry: string) => appendFileSync(callsFile, `${entry}\n`);
   return {
@@ -33,26 +36,27 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
       note('traveller');
       return {
         bombs: [
-          { testId: 't1', dates: ['2027-01-01T00:00:05.000Z'], output: 'expired' },
-          { testId: 't2', dates: ['2027-01-01T00:00:05.000Z'], output: 'bad year' },
+          { testId: 'test/c.js::t4', dates: ['2038-01-19T03:14:10.000Z'], output: 'overflow' },
+          { testId: 'test/a.js::t1', dates: ['2027-01-01T00:00:05.000Z', '2038-01-19T03:14:10.000Z'], output: 'expired' },
+          { testId: 'test/b.js::t2', dates: ['2027-01-01T00:00:05.000Z'], output: 'bad year' },
         ],
         flaky: ['t3'],
         brokenDates: [],
-        before: { today: { t1: 'pass', t2: 'pass' } },
+        before: { today: { 'test/a.js::t1': 'pass', 'test/b.js::t2': 'pass', 'test/c.js::t4': 'pass' } },
         summary: '2 tests fail at 2027-01-01, pass today',
       };
     },
-    async bisect(_job, bomb) {
-      note(`bisect ${bomb.testId}`);
-      return '2026-12-31T00:00:00.000Z';
+    async bisect(_job, group) {
+      note(`bisect ${group.file}`);
+      return group.file === 'test/c.js' ? '2038-01-18T00:00:00.000Z' : '2026-12-31T00:00:00.000Z';
     },
-    async fix(_job, bomb, _diagnosis, handBack) {
-      note(`fix ${bomb.testId}${handBack ? ' handback' : ''}`);
+    async fix(_job, group, _diagnosis, handBack) {
+      note(`fix ${group.file}${handBack ? ' handback' : ''}`);
       return 'edited src/cert.js';
     },
-    async gate(_job, bomb, _before, attempt): Promise<GateVerdict> {
-      note(`gate ${bomb.testId} ${attempt}`);
-      if (bomb.testId === 't1') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT };
+    async gate(_job, group, _before, attempt): Promise<GateVerdict> {
+      note(`gate ${group.file} ${attempt}`);
+      if (group.file === 'test/a.js') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT };
       if (attempt === 1) return { action: 'retry', reason: 'policy date-bump at test/a.js:3' };
       if (options.crashInGate) process.kill(process.pid, 'SIGKILL');
       return { action: 'refuse', rule: 'b policy date-bump', reason: 'policy date-bump at test/a.js:4' };

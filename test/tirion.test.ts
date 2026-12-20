@@ -16,21 +16,23 @@ test('branch names are keyed by repo and test slug', () => {
   assert.equal(fixBranch('Peculiar/pki.js', 'certs > valid'), 'timebomb/Peculiar_pki.js/certs-valid');
 });
 
-test('fixerTask carries the diagnosis, command, policy, SonarQube check and hand-back', () => {
+test('fixerTask carries the group\'s tests and file, first failing day, diagnosis, command, policy, SonarQube check and hand-back', () => {
   const task = fixerTask({
     repo: 'o/r',
-    testId: 'certs > valid',
+    testIds: ['test/cert.js::certs > valid', 'test/cert.js::certs > renew'],
+    files: ['test/cert.js'],
     firstFailingDate: '2027-01-01',
     failingCommand: 'FAKETIME="@2027-01-01 00:00:05" npm test',
     failureOutput: 'expected true',
     sonarProjectKey: 'org_r',
     handBack: 'policy date-bump at test/a.js:3',
   });
-  for (const part of ['certs > valid', 'No diagnosis', 'FAKETIME="@2027-01-01 00:00:05" npm test', 'expected true', 'SonarQube issues of project org_r', '"sonarqube" MCP server', 'freezes or mocks the clock', 'handed back: policy date-bump']) {
+  for (const part of ['- test/cert.js::certs > valid', '- test/cert.js::certs > renew', 'Test file(s): test/cert.js', 'fail from 2027-01-01 (the first failing day)', 'No diagnosis', 'FAKETIME="@2027-01-01 00:00:05" npm test', 'expected true', 'SonarQube issues of project org_r', '"sonarqube" MCP server', 'freezes or mocks the clock', 'handed back: policy date-bump']) {
     assert.ok(task.includes(part), part);
   }
-  const plain = fixerTask({ repo: 'o/r', testId: 't', firstFailingDate: 'd', failingCommand: 'c', diagnosis: 'Cert valid 1 year.' });
+  const plain = fixerTask({ repo: 'o/r', testIds: ['t'], files: [], firstFailingDate: 'd', failingCommand: 'c', diagnosis: 'Cert valid 1 year.' });
   assert.ok(plain.includes('Diagnosis: Cert valid 1 year.'));
+  assert.ok(plain.includes('Test file(s): not known'));
   assert.ok(plain.includes('SonarQube is not available for this repository'));
 });
 

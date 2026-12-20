@@ -32,7 +32,7 @@ export type TickKind = 'found' | 'merged' | 'refused' | 'crash' | 'resume';
 export function eventTicks(events: LogEvent[]): Array<{ ts: string; kind: TickKind }> {
   const kind = (event: LogEvent): TickKind | undefined => {
     const data = event.data ?? {};
-    if (data.event === 'step.finished' && data.step === 'traveller' && /fail at/.test(event.message)) return 'found';
+    if (data.event === 'step.finished' && data.step === 'traveller' && /fail (at|from)/.test(event.message)) return 'found';
     if (event.role === 'gatekeeper' && data.status === 'fixed') return 'merged';
     if (event.role === 'gatekeeper' && data.status === 'refused') return 'refused';
     if (data.event === 'stopped' || data.event === 'failed' || data.event === 'gave-up') return 'crash';

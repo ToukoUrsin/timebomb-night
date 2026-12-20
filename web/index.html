@@ -85,7 +85,7 @@
   }
 
   function outcomeOf(report, find) {
-    var same = function (o) { return o.repo === find.repo && o.testId === find.testId; };
+    var same = function (o) { return o.repo === find.repo && o.group === find.group; };
     var fixed = (report.fixed || []).filter(same)[0];
     if (fixed) {
       var link = fixed.pr ? '<a href="' + esc(fixed.pr.url) + '">pull request #' + esc(fixed.pr.number) + '</a>' : 'pull request';
@@ -96,7 +96,7 @@
   }
 
   function findItem(report, find) {
-    return '<li><b>' + esc(find.repo) + '</b>: ' + esc(find.testId) + '<br><span class="quiet">breaks on ' +
+    return '<li><b>' + esc(find.repo) + '</b>: ' + esc(find.group) + '<br><span class="quiet">breaks on ' +
       esc(String(find.firstFailingDate).slice(0, 10)) + ', ' + esc(find.daysOfWarning) + ' days of warning, ' +
       outcomeOf(report, find) + '</span></li>';
   }
@@ -108,7 +108,7 @@
     if (broke.resumes) items.push('<li>' + esc(broke.resumes) + ' resume(s) from the last saved step</li>');
     (broke.flaky || []).forEach(function (f) { items.push('<li>flaky test: ' + esc(f.repo) + ', ' + esc(f.testId) + '</li>'); });
     (report.refused || []).forEach(function (r) {
-      items.push('<li>refused: ' + esc(r.repo) + ', ' + esc(r.testId) + ': ' + esc(r.reason || r.rule || 'no reason given') + '</li>');
+      items.push('<li>refused: ' + esc(r.repo) + ', ' + esc(r.group) + ': ' + esc(r.reason || r.rule || 'no reason given') + '</li>');
     });
     ((report.repos || {}).failed || []).forEach(function (repo) { items.push('<li>stopped on an error: ' + esc(repo) + '</li>'); });
     return items;

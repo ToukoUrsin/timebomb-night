@@ -12,13 +12,13 @@ export interface Unit {
   /** Who logs it: traveller, bisector, fixer or gatekeeper. */
   role: string;
   repo: string;
-  /** install, suite, confirm, probe or gate. */
+  /** install, suite, confirm, probe, gate-group or gate. */
   kind: string;
   /** The commit the work ran on (for an install: the lockfile's hash). */
   commit: string;
   /** The date of a suite run (TODAY or ISO), or the folder of an install. */
   at: string;
-  /** The test files of a confirmation run. */
+  /** The test files of a run narrowed to them (a confirmation run, a probe or a group's gate run). */
   files?: string[];
   /** How the log names it: "2027-01-01", "the install", ... */
   label: string;

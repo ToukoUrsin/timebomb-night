@@ -37,7 +37,8 @@ test('night runs every repo (most signals first), writes the report, and a secon
   assert.equal(calls(callsFile).filter((c) => c === 'traveller').length, 2);
   assert.match(lines.at(-1) ?? '', /^night finished; report: .*morning-report\.md$/);
   const report = JSON.parse(read('runs/report.json'));
-  assert.deepEqual([report.repos.done, report.found.length, report.fixed.length, report.refused.length], [2, 4, 2, 2]);
+  assert.deepEqual([report.repos.done, report.found.length, report.fixed.length, report.refused.length], [2, 6, 2, 2]);
+  assert.equal(report.notTonight.length, 2, 'the third group of each repo is found, not fixed tonight');
 
   const log = read('runs/night-2026-12-20.log');
   assert.ok(log.indexOf('scout acme/clock.py') < log.indexOf('scout acme/pki.js'), 'the repo with a SonarQube signal goes first');

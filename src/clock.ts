@@ -30,6 +30,9 @@ function testKey(file: string | undefined, title: string): string {
   return file ? `${file}::${title}` : title;
 }
 
+/** The file part of a "file::title" test id ("" when there is none). */
+export const fileOf = (testId: string) => (testId.includes('::') ? testId.slice(0, testId.indexOf('::')) : '');
+
 function relFile(file: string, root?: string): string {
   return root && isAbsolute(file) ? relative(root, file) : file;
 }
@@ -409,11 +412,16 @@ function newFailures(today: SuiteRun, run: SuiteRun): string[] {
   return Object.entries(today.results).filter(([id, outcome]) => outcome === 'pass' && outcomeIn(run, id) === 'fail').map(([id]) => id);
 }
 
+/** The suite narrowed to these test files: they are appended to the test command. */
+export function narrowSuite(spec: SuiteSpec, files: string[]): SuiteSpec {
+  return { ...spec, command: `${spec.command} ${files.map(shellQuote).join(' ')}` };
+}
+
 /** The test files of these "file::title" ids, when every one names a file in cwd; else undefined. */
 function testFiles(ids: string[], cwd: string): string[] | undefined {
   const files = new Set<string>();
   for (const id of ids) {
-    const file = id.includes('::') ? id.slice(0, id.indexOf('::')) : '';
+    const file = fileOf(id);
     if (!file || !existsSync(resolve(cwd, file))) return undefined;
     files.add(file);
   }
@@ -426,7 +434,7 @@ function testFiles(ids: string[], cwd: string): string[] | undefined {
  */
 async function confirmRun(spec: SuiteSpec, first: SuiteRun, at: Date, files: string[] | undefined, options: ClockOptions): Promise<SuiteRun> {
   if (files) {
-    const rerun = await runSuite({ ...spec, command: `${spec.command} ${files.map(shellQuote).join(' ')}` }, at, options);
+    const rerun = await runSuite(narrowSuite(spec, files), at, options);
     if (rerun.results) return { ...rerun, results: { ...first.results, ...rerun.results } };
   }
   return runSuite(spec, at, options);

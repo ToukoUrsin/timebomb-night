@@ -39,7 +39,10 @@ export function fixBranch(repo: string, testId: string): string {
 
 export interface FixerTaskInput {
   repo: string;
-  testId: string;
+  /** The tests of the bomb group. */
+  testIds: string[];
+  /** The group's test file(s); empty when the test ids name none. */
+  files: string[];
   firstFailingDate: string;
   /** The suite command with the libfaketime variables that reproduce the failure. */
   failingCommand: string;
@@ -53,10 +56,12 @@ export interface FixerTaskInput {
 
 export function fixerTask(input: FixerTaskInput): string {
   return [
-    `Fix a date time bomb in ${input.repo}: the test "${input.testId}" passes today and fails from ${input.firstFailingDate}.`,
+    `Fix a date time bomb in ${input.repo}: these tests pass today and fail from ${input.firstFailingDate} (the first failing day):`,
+    input.testIds.map((id) => `- ${id}`).join('\n'),
+    `Test file(s): ${input.files.join(', ') || 'not known (the test ids name none)'}`,
     `Diagnosis: ${input.diagnosis?.trim() || NO_DIAGNOSIS}`,
     `Reproduce it with:\n${input.failingCommand}`,
-    ...(input.failureOutput ? [`Failing output (tail):\n${input.failureOutput}`] : []),
+    ...(input.failureOutput ? [`Failing output of one of these tests (tail):\n${input.failureOutput}`] : []),
     input.sonarProjectKey
       ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server).`
       : 'SonarQube is not available for this repository: skip that check.',

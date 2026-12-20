@@ -61,13 +61,23 @@ test('withFallback passes a good answer through and logs its tokens', async () =
   assert.deepEqual(events(dir)[0].data, { agent: 'scout', fallback: false, inputTokens: 10, outputTokens: 5, costUsd: 0 });
 });
 
+/** The fake's three groups, one bisect each, in nearest-first order. */
+const BISECTS = ['bisect test/a.js', 'bisect test/b.js', 'bisect test/c.js'];
+
 test('runRepo runs every crew step once, records each bomb outcome and skips a finished repo', async () => {
   const deps = setup();
   assert.equal(await runRepo(JOB, deps), 'done');
-  assert.deepEqual(calls(deps.callsFile), ['traveller', 'bisect t1', 'bisect t2', 'fix t1', 'fix t2', 'gate t1 1', 'gate t2 1', 'fix t2 handback', 'gate t2 2']);
+  assert.deepEqual(calls(deps.callsFile), ['traveller', ...BISECTS, 'fix test/a.js', 'fix test/b.js', 'gate test/a.js 1', 'gate test/b.js 1', 'fix test/b.js handback', 'gate test/b.js 2']);
   assert.equal(deps.ledger.job(JOB.repo)?.status, 'done');
-  const outcomes = deps.ledger.entries('outcome:').map(([, v]) => v as { testId: string; status: string; attempts: number; daysOfWarning: number });
-  assert.deepEqual(outcomes.map((o) => [o.testId, o.status, o.attempts, o.daysOfWarning]), [['t1', 'fixed', 1, 10], ['t2', 'refused', 2, 10]]);
+  const outcomes = deps.ledger.entries('outcome:').map(([, v]) => v as { group: string; status: string; attempts: number; daysOfWarning: number });
+  assert.deepEqual(outcomes.map((o) => [o.group, o.status, o.attempts, o.daysOfWarning]), [['test/a.js@2027-01-01', 'fixed', 1, 10], ['test/b.js@2027-01-01', 'refused', 2, 10]]);
+  // Nearest first; the third group is past MAX_FIXES_PER_REPO (2): found, not fixed tonight.
+  const found = deps.ledger.get(`found:${JOB.repo}`) as Array<{ group: string; testIds: string[]; tonight: boolean }>;
+  assert.deepEqual(found.map((g) => [g.group, g.testIds, g.tonight]), [
+    ['test/a.js@2027-01-01', ['test/a.js::t1'], true],
+    ['test/b.js@2027-01-01', ['test/b.js::t2'], true],
+    ['test/c.js@2038-01-19', ['test/c.js::t4'], false],
+  ]);
   assert.deepEqual(deps.ledger.get(`flaky:${JOB.repo}`), ['t3']);
 
   const finished = events(deps.dir).filter((e) => e.data?.event === 'step.finished').map((e) => e.data.step);
@@ -77,7 +87,7 @@ test('runRepo runs every crew step once, records each bomb outcome and skips a f
   assert.match(log, /scout acme\/pki\.js: No scout notes/); // no model: the fallback
 
   assert.equal(await runRepo(JOB, deps), 'skipped');
-  assert.equal(calls(deps.callsFile).length, 9);
+  assert.equal(calls(deps.callsFile).length, 10);
 });
 
 test('a crew killed mid-workflow resumes from its checkpoint and never re-runs a finished step', () => {
@@ -90,8 +100,8 @@ test('a crew killed mid-workflow resumes from its checkpoint and never re-runs a
   assert.equal(resumed.stdout.trim(), 'done', resumed.stderr);
   // Only the gate call that was cut off runs again; every finished step and decided bomb is not repeated.
   assert.deepEqual(calls(join(dir, 'calls.txt')), [
-    'model scout', 'traveller', 'bisect t1', 'bisect t2', 'model diagnoser', 'fix t1', 'fix t2',
-    'gate t1 1', 'gate t2 1', 'fix t2 handback', 'gate t2 2', 'gate t2 2',
+    'model scout', 'traveller', ...BISECTS, 'model diagnoser', 'fix test/a.js', 'fix test/b.js',
+    'gate test/a.js 1', 'gate test/b.js 1', 'fix test/b.js handback', 'gate test/b.js 2', 'gate test/b.js 2',
   ]);
   const finished = events(dir).filter((e) => e.data?.event === 'step.finished').map((e) => e.data.step);
   assert.deepEqual(finished, [...CREW_STEPS]);
@@ -113,8 +123,8 @@ test('a crew killed inside a tool step releases the dead claim on restart and ru
   assert.ok(Date.now() - started < 15_000, 'the resume does not wait on the dead claim');
   // The scout finished before the crash and is not asked again; the traveller runs once, then everything else once.
   assert.deepEqual(calls(join(dir, 'calls.txt')), [
-    'model scout', 'traveller', 'bisect t1', 'bisect t2', 'model diagnoser', 'fix t1', 'fix t2',
-    'gate t1 1', 'gate t2 1', 'fix t2 handback', 'gate t2 2',
+    'model scout', 'traveller', ...BISECTS, 'model diagnoser', 'fix test/a.js', 'fix test/b.js',
+    'gate test/a.js 1', 'gate test/b.js 1', 'fix test/b.js handback', 'gate test/b.js 2',
   ]);
   assert.ok(events(dir).some((e) => e.data?.event === 'claims.released' && e.data.released === 1));
 });

@@ -32,11 +32,11 @@ test('numbers come from the report and the events: night span, bombs, merges, re
   assert.deepEqual(numbers.night, { start: '2026-12-21T13:13:00.000Z', end: '2026-12-22T07:24:00.000Z', hoursUnattended: 18.2 });
   assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1 });
   assert.deepEqual(numbers.timeBombs, [
-    { repo: 'acme/pki.js', testId: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68 },
-    { repo: 'acme/clock.py', testId: 'test_week53', firstFailingDate: '2026-12-28T13:40:00.000Z', foundAt: '2026-12-21T13:20:00.000Z', daysOfWarning: 7 },
+    { repo: 'acme/pki.js', group: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68 },
+    { repo: 'acme/clock.py', group: 'test_week53', firstFailingDate: '2026-12-28T13:40:00.000Z', foundAt: '2026-12-21T13:20:00.000Z', daysOfWarning: 7 },
   ]);
-  assert.deepEqual(numbers.merged, [{ repo: 'acme/pki.js', testId: 'cert > is valid', pullRequest: 'https://github.com/us/pki.js/pull/4' }]);
-  assert.deepEqual(numbers.refused, [{ repo: 'acme/clock.py', testId: 'test_week53', rule: 'b policy date-bump', reason: 'policy date-bump at tests/test_week.py:9' }]);
+  assert.deepEqual(numbers.merged, [{ repo: 'acme/pki.js', group: 'cert > is valid', pullRequest: 'https://github.com/us/pki.js/pull/4' }]);
+  assert.deepEqual(numbers.refused, [{ repo: 'acme/clock.py', group: 'test_week53', rule: 'b policy date-bump', reason: 'policy date-bump at tests/test_week.py:9' }]);
   assert.deepEqual(numbers.process, { stops: 3, crashes: 1, kills: 2, resumes: 3, repeatedSteps: 0, repeatedUnits: 0, reusedUnits: 5 });
   assert.deepEqual(numbers.model, { calls: 12, inputTokens: 30000, outputTokens: 4000, costUsd: 0.123 });
 
@@ -56,7 +56,7 @@ test('a repeated step or unit is a problem; a fix merged without gate OK is not 
   const report = fixtureReport();
   report.broke.repeatedSteps = 1;
   report.broke.repeatedUnits = 2;
-  report.fixed.push({ repo: 'a/b', testId: 't', attempts: 1, qualityGate: 'ERROR' });
+  report.fixed.push({ repo: 'a/b', group: 't', attempts: 1, qualityGate: 'ERROR' });
   const numbers = collectNumbers(report, []);
   assert.deepEqual(numberProblems(numbers), ['repeated steps: 1', 'repeated units: 2']);
   assert.equal(numbers.merged.length, 1);

@@ -4,10 +4,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, faketimeCommandLine, runSuite, suiteTimeoutMs, timeTravel, type Bomb, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
-import type { CrewTools, DatedBomb, GateVerdict, RepoJob, TravelReport } from './crew.ts';
+import { TODAY, faketimeCommandLine, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import type { CrewTools, DatedGroup, GateVerdict, RepoJob, TravelReport } from './crew.ts';
 import { detectSuite, type Detection, type SuitePlan } from './detect.ts';
-import { decide, policyProblems, suiteProblems } from './gatekeeper.ts';
+import { decide, gateDates, groupProblems, policyProblems, suiteProblems } from './gatekeeper.ts';
+import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
@@ -74,7 +75,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
   const workDir = resolve(options.workDir ?? 'work');
   const repoDir = (job: RepoJob) => join(workDir, safeName(job.repo));
   const venv = (job: RepoJob) => join(workDir, 'venvs', safeName(job.repo));
-  const worktree = (job: RepoJob, testId: string) => join(workDir, 'fixes', safeName(job.repo), testSlug(testId));
+  const worktree = (job: RepoJob, group: BombGroup) => join(workDir, 'fixes', safeName(job.repo), testSlug(group.id));
+  const filesOf = (group: BombGroup) => (group.file ? [group.file] : undefined);
   const say = (role: string, job: RepoJob) => (message: string, data: Record<string, unknown>) =>
     options.log?.write(role, `${job.repo}: ${message}`, { repo: job.repo, ...data });
 
@@ -94,9 +96,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return detected.plan;
   }
 
-  const suite = (job: RepoJob, cwd: string): SuiteSpec => {
+  /** The whole suite, or only `files` (appended to the test command, as the confirmation run does). */
+  const suite = (job: RepoJob, cwd: string, files?: string[]): SuiteSpec => {
     const { test, format, resultFile } = plan(job);
-    return { command: test, cwd, format, resultFile };
+    const spec = { command: test, cwd, format, resultFile };
+    return files ? narrowSuite(spec, files) : spec;
   };
 
   async function sh(command: string, args: string[], cwd?: string, keepSecrets = false): Promise<string> {
@@ -143,21 +147,41 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return dir;
   }
 
-  /** The suite's results at one date, run once per unit (a bisect probe or a gate run). */
+  /** The suite's results at one date (only the unit's files when it has some), run once per unit (a probe or a gate run). */
   function resultsOnce(job: RepoJob, unit: Unit, cwd: string, describe: (results: TestResults | null) => string): Promise<TestResults | null> {
     const at = unit.at === TODAY ? undefined : new Date(unit.at);
-    return once(unit, async () => (await runSuite(suite(job, cwd), at, clock)).results ?? null, { describe });
+    return once(unit, async () => (await runSuite(suite(job, cwd, unit.files), at, clock)).results ?? null, { describe });
   }
 
-  /** The gate's suite runs on the fix (keyed by the hash of its diff), at every date of `before`. */
-  async function suiteAt(job: RepoJob, cwd: string, dates: string[], fix: string): Promise<Record<string, TestResults>> {
-    const after: Record<string, TestResults> = {};
+  /** The gate's full-suite runs on the fix (keyed by the hash of its diff) at these dates; a run without results is left out. */
+  async function suiteAt(job: RepoJob, cwd: string, dates: string[], fix: string, after: Record<string, TestResults>): Promise<void> {
     for (const date of dates) {
       const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: fix, at: date, label: `the gate run at ${dayOf(date)}` };
       const results = await resultsOnce(job, unit, cwd, failedCount);
       if (results) after[date] = results;
     }
-    return after;
+  }
+
+  /**
+   * Rule a, cheapest check first: the group's own files at its first failing date, then the full suite at today, that
+   * date and the run dates that had failures, then the full suite at the other run dates. The first stage with a
+   * problem ends the checks.
+   */
+  async function suiteChecks(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, fix: string): Promise<string[]> {
+    const date = group.firstFailingDate;
+    const files = filesOf(group);
+    if (files) {
+      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate-group', commit: fix, at: date, files, label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
+      const problems = groupProblems(await resultsOnce(job, unit, cwd, failedCount), group.testIds, date);
+      if (problems.length) return problems;
+    }
+    const after: Record<string, TestResults> = {};
+    for (const dates of Object.values(gateDates(before, date))) {
+      await suiteAt(job, cwd, dates, fix, after);
+      const problems = suiteProblems(before, after, group.testIds, dates);
+      if (problems.length) return problems;
+    }
+    return [];
   }
 
   /** Stage everything, then the diff of the fix against the cloned upstream head. */
@@ -208,17 +232,19 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate. */
-  async function publish(job: RepoJob, cwd: string, bomb: DatedBomb) {
+  async function publish(job: RepoJob, cwd: string, group: DatedGroup) {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
-    const branch = fixBranch(job.repo, bomb.testId);
+    const branch = fixBranch(job.repo, group.id);
+    const name = groupLabel(group);
     if ((await sh('git', ['status', '--porcelain'], cwd)).trim()) {
-      await sh('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', 'commit', '-m', `Fix time bomb in ${bomb.testId}`], cwd);
+      await sh('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', 'commit', '-m', `Fix time bomb in ${name}`], cwd);
     }
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
     const sha = await github.pushBranch(cwd, fork, branch);
-    const body = `The test \`${bomb.testId}\` fails from ${bomb.firstFailingDate}. Fixed by Tirion, checked by the Gatekeeper.`;
-    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${bomb.testId}`, body);
+    const tests = group.testIds.map((id) => `- \`${id}\``).join('\n');
+    const body = `These tests of ${name} fail from ${group.firstFailingDate}:\n${tests}\n\nFixed by Tirion, checked by the Gatekeeper.`;
+    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body);
     const pullRequest = { key: String(pr.number), branch, base };
     const label = `the SonarQube analysis of pull request #${pr.number}`;
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${projectKey}#${pr.number}`, label };
@@ -237,33 +263,37 @@ export function realTools(options: RealToolsOptions): CrewTools {
       if (travel.cannotRun) return cannotRun(travel.cannotRun);
       const before: Record<string, TestResults> = {};
       for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
-      const failing = travel.bombs.length;
-      const summary = failing ? `${failing} test(s) pass today and fail at ${travel.bombs[0].dates[0].slice(0, 10)}` : 'no time bombs';
+      const summary = travelSummary(groupBombs(travel.bombs, before));
       return { bombs: travel.bombs, flaky: travel.flaky, brokenDates: travel.brokenDates, before, summary };
     },
 
-    async bisect(job, bomb: Bomb) {
-      const now = (options.now ?? (() => new Date()))();
+    /** Day-precise binary search between the group's last passing run date and its first failing one, on its files only. */
+    async bisect(job, group) {
+      const start = group.passesAt === TODAY ? (options.now ?? (() => new Date()))() : new Date(group.passesAt);
       const commit = await commitOf(repoDir(job));
-      const describe = (results: TestResults | null) => `${bomb.testId}: ${results?.[bomb.testId] ?? 'no result'}`;
+      const files = filesOf(group);
+      const failsIn = (results: TestResults | null) => group.testIds.filter((id) => results?.[id] !== 'pass');
+      const describe = (results: TestResults | null) => `${failsIn(results).length} of ${group.testIds.length} test(s) of ${groupLabel(group)} fail`;
       const fails = async (at: Date) => {
-        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), label: `the probe at ${dayOf(at.toISOString())}` };
-        return (await resultsOnce(job, unit, repoDir(job), describe))?.[bomb.testId] !== 'pass';
+        const day = dayOf(at.toISOString());
+        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), files, label: `the probe of ${groupLabel(group)} at ${day}` };
+        return failsIn(await resultsOnce(job, unit, repoDir(job), describe)).length > 0;
       };
-      return (await firstFailingDay(now, new Date(bomb.dates[0]), fails)).toISOString();
+      return (await firstFailingDay(start, new Date(group.failsAt), fails)).toISOString();
     },
 
-    async fix(job, bomb, diagnosis, handBack) {
-      const dir = worktree(job, bomb.testId);
-      await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, bomb.testId), run);
+    async fix(job, group, diagnosis, handBack) {
+      const dir = worktree(job, group);
+      await prepareWorktree(repoDir(job), dir, fixBranch(job.repo, group.id), run);
       await install(job, dir, 'fixer');
       const task = fixerTask({
         repo: job.repo,
-        testId: bomb.testId,
-        firstFailingDate: bomb.firstFailingDate,
-        failingCommand: faketimeCommandLine(plan(job).test, new Date(bomb.firstFailingDate), env),
+        testIds: group.testIds,
+        files: filesOf(group) ?? [],
+        firstFailingDate: group.firstFailingDate,
+        failingCommand: faketimeCommandLine(suite(job, dir, filesOf(group)).command, new Date(group.firstFailingDate), env),
         diagnosis,
-        failureOutput: bomb.output,
+        failureOutput: group.output,
         sonarProjectKey: await fixerProjectKey(job),
         handBack,
       });
@@ -271,15 +301,15 @@ export function realTools(options: RealToolsOptions): CrewTools {
       return `${result.status} (${result.outcome}): ${result.finalText.slice(0, 200)}`;
     },
 
-    async gate(job, bomb, before, attempt): Promise<GateVerdict> {
-      const dir = worktree(job, bomb.testId);
+    /** Policy first (no suite run), then the suite checks cheapest first, then the pull request and its quality gate. */
+    async gate(job, group, before, attempt): Promise<GateVerdict> {
+      const dir = worktree(job, group);
       const diff = await fixDiff(dir);
-      const after = await suiteAt(job, dir, Object.keys(before), shortHash(diff));
-      const policy = checkPolicy(diff);
-      const suiteIssues = suiteProblems(before, after);
-      const policyIssues = policyProblems(policy);
-      const published = suiteIssues.length || policyIssues.length ? undefined : await publish(job, dir, bomb);
-      const decision = decide({ before, after, policy, qualityGate: published?.qualityGate ?? null, attempt });
+      const policyIssues = policyProblems(checkPolicy(diff));
+      const suiteIssues = policyIssues.length ? [] : await suiteChecks(job, dir, group, before, shortHash(diff));
+      const problems = [...suiteIssues, ...policyIssues];
+      const published = problems.length ? undefined : await publish(job, dir, group);
+      const decision = decide({ problems, qualityGate: published?.qualityGate ?? null, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const rule = decision.action === 'merge' ? undefined : refusalRule(suiteIssues, policyIssues);
       return { ...decision, rule, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject: published?.sonarProject };

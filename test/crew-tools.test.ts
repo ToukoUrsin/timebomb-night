@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TODAY } from '../src/clock.ts';
+import { TODAY, type Bomb, type TestResults } from '../src/clock.ts';
+import type { DatedGroup } from '../src/crew.ts';
 import { realTools, refusalRule } from '../src/crew-tools.ts';
+import { groupBombs } from '../src/groups.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import type { ProcessRequest, ProcessRunner } from '../src/process.ts';
@@ -23,6 +25,12 @@ const DATE_BUMP = [
   "+const notAfter = '2036-12-31';",
   '',
 ].join('\n');
+const CLEAN_FIX = ['diff --git a/src/cert.js b/src/cert.js', '--- a/src/cert.js', '+++ b/src/cert.js', '@@ -1,1 +1,1 @@', '-a', '+b', ''].join('\n');
+
+/** The one bomb group of these bombs, dated by the Bisector. */
+function dated(bombs: Bomb[], before: Record<string, TestResults>, firstFailingDate = '2027-01-01T00:00:00.000Z'): DatedGroup {
+  return { ...groupBombs(bombs, before)[0], firstFailingDate, daysOfWarning: 12, tonight: true };
+}
 
 function fakeRunner(seen: ProcessRequest[]): ProcessRunner {
   return async (request) => {
@@ -84,7 +92,7 @@ test('the traveller clones, installs with the real clock and finds the bomb in 2
   const travel = await t.traveller(job);
   assert.deepEqual(travel.bombs.map((b) => b.testId), ['cert valid']);
   assert.deepEqual(Object.keys(travel.before), [TODAY, '2027-01-01T00:00:05.000Z']);
-  assert.match(travel.summary, /1 test\(s\) pass today and fail at 2027-01-01/);
+  assert.equal(travel.summary, '1 test(s) in 1 file pass today and fail from 2027-01-01');
   assert.deepEqual(seen[0].args?.slice(0, 3), ['clone', '--depth', '1']);
   assert.equal(seen[1].command, 'npm ci');
   assert.equal(seen[1].env, undefined); // installs never get the fake clock
@@ -115,11 +123,13 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
   const fake = fakeRunner(seen);
   const run: ProcessRunner = async (request) => {
     if (request.command === 'npm ci') mkdirSync(join(request.cwd ?? '', 'node_modules'), { recursive: true });
+    // A fix that passes the policy, so the gate runs the suite.
+    if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
     return fake(request);
   };
   const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
-  const bomb = { testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' };
   const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
   const night = () => {
     const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
     const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {}, log, now: () => new Date('2026-12-20T00:00:00Z') });
@@ -127,10 +137,9 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
   };
   const work = async () => {
     const { t } = night();
-    mkdirSync(join(dir, 'work', 'fixes', 'acme_pki.js', 'cert-valid'), { recursive: true });
     await t.traveller(job);
-    await t.bisect(job, bomb);
-    await t.gate(job, { ...bomb, firstFailingDate: '2027-01-01T00:00:00.000Z', daysOfWarning: 12 }, before, 1);
+    await t.bisect(job, group);
+    await t.gate(job, group, before, 1);
   };
   const othersCode = () => seen.filter((r) => r.shell).length;
 
@@ -146,7 +155,7 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
   const reused = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.includes('already done before the stop')).map((line) => line.slice(6));
   assert.ok(reused.includes('traveller acme/pki.js: 2027-01-01 already done before the stop (1 new failures), not run again'), reused.join('\n'));
   assert.ok(reused.includes('traveller acme/pki.js: the install already done before the stop (same lockfile, dependencies present), not run again'));
-  assert.ok(reused.some((line) => line.startsWith('bisector acme/pki.js: the probe at ')));
+  assert.ok(reused.some((line) => line.startsWith('bisector acme/pki.js: the probe of the suite (1 test) at ')));
   assert.ok(reused.includes('gatekeeper acme/pki.js: the gate run at today already done before the stop (0 failed), not run again'));
   assert.equal(new Set(reused).size, reused.length, 'each reuse is logged once');
   const data = collectReport(new Ledger({ dir: join(dir, 'state') }), readEvents(log.eventsPath));
@@ -154,24 +163,64 @@ test('after a stop no finished install, suite run, probe or gate run is done aga
   assert.deepEqual(replayProblems(readEvents(log.eventsPath)), []);
 });
 
-test('the bisect finds the first failing day through faked suite runs', async () => {
-  const { job, tools: t } = tools([]);
-  const first = await t.bisect(job, { testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' });
-  assert.equal(first, '2026-12-21T00:00:00.000Z'); // every faked run fails in this fake
-});
-
-test('the gate hands a date-bump back once, then refuses with rule b, never publishing', async () => {
+test('the bisect probes only the group\'s test file, day by day, in a few faked suite runs', async () => {
   const seen: ProcessRequest[] = [];
   const { job, tools: t } = tools(seen);
-  const bomb = { testId: 'cert valid', dates: [], output: '', firstFailingDate: '2027-01-01T00:00:00.000Z', daysOfWarning: 12 };
+  const bombs = [{ testId: 'test/cert.test.js::cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }];
+  const first = await t.bisect(job, groupBombs(bombs, {})[0]);
+  assert.equal(first, '2026-12-21T00:00:00.000Z'); // every faked run fails in this fake
+  const probes = seen.filter((r) => r.shell);
+  assert.ok(probes.length > 0 && probes.length <= 10, `${probes.length} probes`);
+  assert.ok(probes.every((r) => r.command.endsWith(" 'test/cert.test.js'") && r.env?.FAKETIME), probes.map((r) => r.command).join('\n'));
+});
+
+test('the gate checks the policy first: a date-bump is handed back once, then refused with rule b, no suite run, never publishing', async () => {
+  const seen: ProcessRequest[] = [];
+  const { job, tools: t } = tools(seen);
   const before = { [TODAY]: { 'cert valid': 'pass' as const } };
-  const first = await t.gate(job, bomb, before, 1);
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
+  const first = await t.gate(job, group, before, 1);
   assert.equal(first.action, 'retry');
   assert.equal(first.rule, 'b policy date-bump');
-  const second = await t.gate(job, bomb, before, 2);
+  const second = await t.gate(job, group, before, 2);
   assert.equal(second.action, 'refuse');
   assert.equal(second.qualityGate, null);
-  assert.ok(!seen.some((r) => r.command === 'gh' || r.command === 'sonar-scanner'));
+  assert.ok(!seen.some((r) => r.shell || r.command === 'gh' || r.command === 'sonar-scanner'));
+});
+
+test('the gate runs the group\'s file at its date, then the full suite at the urgent dates, then at the quiet ones', async () => {
+  const FILE = 'test/cert.test.js';
+  const [D1, D3, D2] = ['2027-01-01T00:00:05.000Z', '2028-02-29T00:00:05.000Z', '2038-01-19T03:14:10.000Z'];
+  const green = { [`${FILE}::cert valid`]: 'pass' as const, [`${FILE}::parse`]: 'pass' as const };
+  const before: Record<string, TestResults> = { [TODAY]: green, [D1]: { ...green, [`${FILE}::cert valid`]: 'fail' }, [D3]: green, [D2]: green };
+  const group = dated([{ testId: `${FILE}::cert valid`, dates: [D1], output: '' }], before, '2026-12-31T00:00:00.000Z');
+  const gateRuns = async (groupPasses: boolean) => {
+    const runs: string[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'tbn-gate-'));
+    // The fix makes the file pass; the full suite still breaks at 2038.
+    const run: ProcessRunner = async (request) => {
+      if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+      if (!request.shell) return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+      const year = request.env?.FAKETIME?.match(/\d{4}/)?.[0] ?? 'today';
+      const files = request.command.endsWith(` '${FILE}'`);
+      runs.push(`${files ? 'file' : 'full'} ${year}`);
+      const passes = (files ? groupPasses : year !== '2038') ? ['cert valid', 'parse'] : ['parse'];
+      const failures = ['cert valid', 'parse'].filter((title) => !passes.includes(title));
+      const report = { passes: passes.map((fullTitle) => ({ fullTitle, file: FILE })), failures: failures.map((fullTitle) => ({ fullTitle, file: FILE })) };
+      return { exitCode: failures.length ? 1 : 0, stdout: JSON.stringify(report), stderr: '', timedOut: false };
+    };
+    const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {} });
+    return { verdict: await t.gate({ ...JOB, format: 'mocha' as const }, group, before, 1), runs };
+  };
+
+  const cheap = await gateRuns(false);
+  assert.deepEqual(cheap.runs, ['file 2026'], 'a failing file stops the gate before any full-suite run');
+  assert.equal(cheap.verdict.action, 'retry');
+
+  const full = await gateRuns(true);
+  assert.deepEqual(full.runs, ['file 2026', 'full today', 'full 2026', 'full 2027', 'full 2028', 'full 2038']);
+  assert.equal(full.verdict.action, 'retry');
+  assert.equal(full.verdict.reason, `1 test(s) fail at ${D2}: ${FILE}::cert valid`);
 });
 
 test('refusalRule names the first broken gate rule; sonarProjectKey puts our organization before the fork', () => {

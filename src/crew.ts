@@ -25,6 +25,7 @@ import {
 import type { Bomb, ReportFormat, TestResults } from './clock.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
 import type { PullRequest } from './github.ts';
+import { groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
 import { readJson, safeName, writeJsonAtomic, type Ledger } from './ledger.ts';
 import type { RunLog } from './log.ts';
 import { NO_DIAGNOSIS } from './tirion.ts';
@@ -44,7 +45,7 @@ const ROLE: Record<CrewStep, string> = {
 export const MODEL_TIMEOUT_MS = 120_000;
 const DEFAULT_STEP_TIMEOUT_MIN = 45;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const SUMMARY_CHARS = 160;
+const SUMMARY_CHARS = 240;
 
 // ---------- the jobs ----------
 
@@ -82,10 +83,16 @@ export interface TravelReport {
   cannotRun?: string;
 }
 
-export interface DatedBomb extends Bomb {
+/** A bomb group after the Bisector: its first failing day and whether it gets a fix tonight. */
+export interface DatedGroup extends BombGroup {
   firstFailingDate: string;
   daysOfWarning: number;
+  /** False for the groups past MAX_FIXES_PER_REPO: found, not fixed tonight. */
+  tonight: boolean;
 }
+
+/** What the ledger keeps of a found group ("found:<repo>"): the group without its failure output. */
+export type FoundGroup = Omit<DatedGroup, 'output' | 'id' | 'failsAt' | 'passesAt'> & { group: string };
 
 export interface GateVerdict {
   action: 'merge' | 'retry' | 'refuse';
@@ -100,7 +107,9 @@ export interface GateVerdict {
 
 export interface BombOutcome {
   repo: string;
-  testId: string;
+  /** The group's id: "<test file>@<date>". */
+  group: string;
+  testIds: string[];
   firstFailingDate: string;
   daysOfWarning: number;
   status: 'fixed' | 'refused';
@@ -115,12 +124,12 @@ export interface BombOutcome {
 /** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */
 export interface CrewTools {
   traveller(job: RepoJob): Promise<TravelReport>;
-  /** The first failing day (ISO) of one bomb. */
-  bisect(job: RepoJob, bomb: Bomb): Promise<string>;
-  /** One Fixer run (Tirion) for one bomb; returns a short summary. */
-  fix(job: RepoJob, bomb: DatedBomb, diagnosis: string, handBack?: string): Promise<string>;
-  /** The Gatekeeper for one bomb's current fix; merges when every rule holds. */
-  gate(job: RepoJob, bomb: DatedBomb, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
+  /** The first failing day (ISO) of one bomb group, probing only its test files. */
+  bisect(job: RepoJob, group: BombGroup): Promise<string>;
+  /** One Fixer run (Tirion) for one group; returns a short summary. */
+  fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<string>;
+  /** The Gatekeeper for one group's current fix; merges when every rule holds. */
+  gate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
 }
 
 export interface CrewDeps {
@@ -275,7 +284,7 @@ async function once<T>(ledger: Ledger, key: string, work: () => Promise<T>): Pro
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const outcomeKey = (repo: string, testId: string) => `outcome:${repo}:${testId}`;
+const outcomeKey = (repo: string, group: string) => `outcome:${repo}:${group}`;
 const cannotRunKey = (repo: string) => `cannot-run:${repo}`;
 
 /** A suite that does not run here stops the repo's workflow; runRepo then records it as "cannot-run", not failed. */
@@ -289,76 +298,90 @@ async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport
   return travel;
 }
 
+const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonight }: DatedGroup): FoundGroup =>
+  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight });
+
+/**
+ * Bisect every bomb group, then order them by first failing day (nearest first): the first MAX_FIXES_PER_REPO get a
+ * fix tonight, the others are recorded as found, not fixed tonight.
+ */
 async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
   const now = (deps.now ?? (() => new Date()))().getTime();
-  const bombs: DatedBomb[] = [];
-  for (const bomb of travel.bombs ?? []) {
-    const dated = await once(deps.ledger, `bisect:${job.repo}:${bomb.testId}`, async () => {
-      const firstFailingDate = await deps.tools.bisect(job, bomb);
+  const dated: Array<Omit<DatedGroup, 'tonight'>> = [];
+  for (const group of groupBombs(travel.bombs ?? [], travel.before ?? {})) {
+    const day = await once(deps.ledger, `bisect:${job.repo}:${group.id}`, async () => {
+      const firstFailingDate = await deps.tools.bisect(job, group);
       return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS) };
     });
-    bombs.push({ ...bomb, ...dated });
+    dated.push({ ...group, ...day });
   }
-  deps.ledger.mark(`found:${job.repo}`, bombs.map(({ output: _output, ...found }) => found));
-  const first = bombs.map((b) => `${b.testId} from ${b.firstFailingDate.slice(0, 10)}`).join(', ');
-  return { bombs, summary: bombs.length ? `${bombs.length} time bomb(s): ${first}` : 'no time bombs' };
+  const limit = maxFixesPerRepo();
+  const groups: DatedGroup[] = dated
+    .sort((a, b) => Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate))
+    .map((group, i) => ({ ...group, tonight: i < limit }));
+  deps.ledger.mark(`found:${job.repo}`, groups.map(foundGroup));
+  const later = groups.length - Math.min(groups.length, limit);
+  const first = groups.map((g) => `${groupLabel(g)} from ${g.firstFailingDate.slice(0, 10)}`).join(', ');
+  const summary = groups.length ? `${groups.length} bomb group(s), nearest first: ${first}${later ? `; ${later} not fixed tonight` : ''}` : 'no time bombs';
+  return { groups: groups.filter((g) => g.tonight), summary };
 }
 
-function fixOnce(job: RepoJob, bomb: DatedBomb, diagnosis: string, attempt: number, handBack: string | undefined, deps: CrewDeps) {
-  return once(deps.ledger, `fixer:${job.repo}:${bomb.testId}:${attempt}`, async () => {
+function fixOnce(job: RepoJob, group: DatedGroup, diagnosis: string, attempt: number, handBack: string | undefined, deps: CrewDeps) {
+  return once(deps.ledger, `fixer:${job.repo}:${group.id}:${attempt}`, async () => {
     try {
-      return await deps.tools.fix(job, bomb, diagnosis, handBack);
+      return await deps.tools.fix(job, group, diagnosis, handBack);
     } catch (error) {
       return `fixer failed: ${message(error)}`;
     }
   });
 }
 
-async function fixStep(job: RepoJob, bombs: DatedBomb[], diagnosis: string, deps: CrewDeps) {
-  const open = bombs.filter((bomb) => !deps.ledger.has(outcomeKey(job.repo, bomb.testId)));
+async function fixStep(job: RepoJob, groups: DatedGroup[], diagnosis: string, deps: CrewDeps) {
+  const open = groups.filter((group) => !deps.ledger.has(outcomeKey(job.repo, group.id)));
   const results: string[] = [];
-  for (const bomb of open) results.push(`${bomb.testId}: ${await fixOnce(job, bomb, diagnosis, 1, undefined, deps)}`);
-  return { summary: open.length ? `Tirion worked on ${open.length} bomb(s). ${results.join('; ')}` : 'nothing to fix' };
+  for (const group of open) results.push(`${groupLabel(group)}: ${await fixOnce(job, group, diagnosis, 1, undefined, deps)}`);
+  return { summary: open.length ? `Tirion worked on ${open.length} bomb group(s). ${results.join('; ')}` : 'nothing to fix' };
 }
 
-async function verdictFor(job: RepoJob, bomb: DatedBomb, travel: TravelReport, attempt: number, deps: CrewDeps): Promise<GateVerdict> {
-  return once(deps.ledger, `verdict:${job.repo}:${bomb.testId}:${attempt}`, async () => {
+async function verdictFor(job: RepoJob, group: DatedGroup, travel: TravelReport, attempt: number, deps: CrewDeps): Promise<GateVerdict> {
+  return once(deps.ledger, `verdict:${job.repo}:${group.id}:${attempt}`, async () => {
     try {
-      return await deps.tools.gate(job, bomb, travel.before ?? {}, attempt);
+      return await deps.tools.gate(job, group, travel.before ?? {}, attempt);
     } catch (error) {
       return { action: 'refuse', rule: 'error', reason: `the gate could not finish: ${message(error)}` };
     }
   });
 }
 
-/** The fix/gate loop of one bomb: the first fix, at most one hand-back, then merge or refusal. */
-async function gateBomb(job: RepoJob, bomb: DatedBomb, travel: TravelReport, diagnosis: string, deps: CrewDeps): Promise<BombOutcome> {
+/** The fix/gate loop of one group: the first fix, at most one hand-back, then merge or refusal. */
+async function gateGroup(job: RepoJob, group: DatedGroup, travel: TravelReport, diagnosis: string, deps: CrewDeps): Promise<BombOutcome> {
   let handBack: string | undefined;
   for (let attempt = 1; ; attempt++) {
-    await fixOnce(job, bomb, diagnosis, attempt, handBack, deps);
-    const verdict = await verdictFor(job, bomb, travel, attempt, deps);
+    await fixOnce(job, group, diagnosis, attempt, handBack, deps);
+    const verdict = await verdictFor(job, group, travel, attempt, deps);
     if (verdict.action !== 'retry' || attempt >= MAX_ATTEMPTS) {
       const { action, ...rest } = verdict;
-      const { testId, firstFailingDate, daysOfWarning } = bomb;
-      return { repo: job.repo, testId, firstFailingDate, daysOfWarning, status: action === 'merge' ? 'fixed' : 'refused', attempts: attempt, ...rest };
+      const { id, testIds, firstFailingDate, daysOfWarning } = group;
+      const status = action === 'merge' ? 'fixed' : 'refused';
+      return { repo: job.repo, group: id, testIds, firstFailingDate, daysOfWarning, status, attempts: attempt, ...rest };
     }
     handBack = verdict.reason;
   }
 }
 
 function describeOutcome(outcome: BombOutcome): string {
-  if (outcome.status === 'fixed') return `${outcome.testId} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate})`;
-  return `${outcome.testId} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}`;
+  if (outcome.status === 'fixed') return `${outcome.group} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate})`;
+  return `${outcome.group} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}`;
 }
 
-/** Each bomb's outcome goes to the ledger as soon as it is decided, so a resume never decides it again. */
-async function gateStep(job: RepoJob, travel: TravelReport, bombs: DatedBomb[], diagnosis: string, deps: CrewDeps) {
+/** Each group's outcome goes to the ledger as soon as it is decided, so a resume never decides it again. */
+async function gateStep(job: RepoJob, travel: TravelReport, groups: DatedGroup[], diagnosis: string, deps: CrewDeps) {
   const outcomes: BombOutcome[] = [];
-  for (const bomb of bombs) {
-    const key = outcomeKey(job.repo, bomb.testId);
+  for (const group of groups) {
+    const key = outcomeKey(job.repo, group.id);
     const known = deps.ledger.has(key);
-    const outcome = await once(deps.ledger, key, () => gateBomb(job, bomb, travel, diagnosis, deps));
-    if (!known) deps.log.write('gatekeeper', `${job.repo}: ${describeOutcome(outcome)}`, { repo: job.repo, testId: bomb.testId, status: outcome.status });
+    const outcome = await once(deps.ledger, key, () => gateGroup(job, group, travel, diagnosis, deps));
+    if (!known) deps.log.write('gatekeeper', `${job.repo}: ${describeOutcome(outcome)}`, { repo: job.repo, group: group.id, status: outcome.status });
     outcomes.push(outcome);
   }
   const fixed = outcomes.filter((o) => o.status === 'fixed').length;
@@ -367,9 +390,9 @@ async function gateStep(job: RepoJob, travel: TravelReport, bombs: DatedBomb[], 
 
 function recordStep(job: RepoJob, outcomes: BombOutcome[], deps: CrewDeps) {
   const fixed = outcomes.filter((o) => o.status === 'fixed').length;
-  const detail = { bombs: outcomes.length, fixed, refused: outcomes.length - fixed };
+  const detail = { groups: outcomes.length, fixed, refused: outcomes.length - fixed };
   deps.ledger.saveJob(job.repo, { status: 'done', step: CREW_STEPS.length, detail });
-  return { ...detail, summary: `done: ${detail.bombs} bomb(s), ${fixed} fixed, ${detail.refused} refused` };
+  return { ...detail, summary: `done: ${detail.groups} bomb group(s) worked on, ${fixed} fixed, ${detail.refused} refused` };
 }
 
 // ---------- the workflow ----------
@@ -419,13 +442,13 @@ function withStepTimeout<T>(work: Promise<T>, limitMs: number): Promise<T> {
 function crewTools(deps: CrewDeps): ToolRegistry {
   const job = (args: Args) => args.job as RepoJob;
   const travel = (args: Args) => args.travel as TravelReport;
-  const bombs = (args: Args) => (args.bisect as { bombs?: DatedBomb[] }).bombs ?? [];
+  const groups = (args: Args) => (args.bisect as { groups?: DatedGroup[] }).groups ?? [];
   const diagnosis = (args: Args) => String(args.diagnosis ?? DIAGNOSER_FALLBACK);
   const registry = new ToolRegistry();
   registry.register(crewTool('traveller', deps, (a) => travellerStep(job(a), deps)));
   registry.register(crewTool('bisect', deps, (a) => bisectStep(job(a), travel(a), deps)));
-  registry.register(crewTool('fix', deps, (a) => fixStep(job(a), bombs(a), diagnosis(a), deps)));
-  registry.register(crewTool('gate', deps, (a) => gateStep(job(a), travel(a), bombs(a), diagnosis(a), deps)));
+  registry.register(crewTool('fix', deps, (a) => fixStep(job(a), groups(a), diagnosis(a), deps)));
+  registry.register(crewTool('gate', deps, (a) => gateStep(job(a), travel(a), groups(a), diagnosis(a), deps)));
   registry.register(crewTool('record', deps, (a) => recordStep(job(a), (a.gate as { outcomes?: BombOutcome[] }).outcomes ?? [], deps)));
   return registry;
 }
@@ -447,7 +470,7 @@ export function crewWorkflow(): AgentWorkflow {
       toolStep('traveller', 'traveller', { arguments: { job: JOB } }),
       toolStep('bisect', 'bisect', { arguments: { job: JOB, travel: TRAVEL } }),
       agentStep('diagnose', DIAGNOSER, {
-        input: `Time bombs in {{input.repo}} (test id, first failing date, failing output): ${BISECT}\nScout notes: {{nodes.scout.content}}`,
+        input: `Time bomb groups to fix tonight in {{input.repo}} (test file, test ids, first failing date, failing output of one test): ${BISECT}\nScout notes: {{nodes.scout.content}}`,
       }),
       toolStep('fix', 'fix', { arguments: { job: JOB, bisect: BISECT, diagnosis: DIAGNOSIS } }),
       toolStep('gate', 'gate', { arguments: { job: JOB, travel: TRAVEL, bisect: BISECT, diagnosis: DIAGNOSIS } }),

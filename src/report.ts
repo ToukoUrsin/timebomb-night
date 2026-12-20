@@ -3,21 +3,26 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
-import { reporterOpening, type BombOutcome } from './crew.ts';
+import { reporterOpening, type BombOutcome, type FoundGroup } from './crew.ts';
 import type { PullRequest } from './github.ts';
 import { writeJsonAtomic, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
 
+/** A bomb group: the tests of one file that first fail on the same day. */
 export interface FoundBomb {
   repo: string;
-  testId: string;
+  /** The group's id: "<test file>@<date>". */
+  group: string;
+  testIds: string[];
   firstFailingDate: string;
   daysOfWarning: number;
+  /** False when it was past MAX_FIXES_PER_REPO: found, not fixed tonight. */
+  tonight: boolean;
 }
 
 export interface FixedBomb {
   repo: string;
-  testId: string;
+  group: string;
   attempts: number;
   pr?: PullRequest;
   qualityGate?: string | null;
@@ -27,7 +32,7 @@ export interface FixedBomb {
 
 export interface RefusedBomb {
   repo: string;
-  testId: string;
+  group: string;
   attempts: number;
   rule?: string;
   reason?: string;
@@ -49,8 +54,10 @@ export interface ReportData {
   found: FoundBomb[];
   fixed: FixedBomb[];
   refused: RefusedBomb[];
-  /** Found, but no fix was decided before the report. */
+  /** Found and meant for tonight, but no fix was decided before the report. */
   undecided: FoundBomb[];
+  /** Found, not fixed tonight: past MAX_FIXES_PER_REPO, nearest first per repo. */
+  notTonight: FoundBomb[];
   broke: {
     stops: number;
     resumes: number;
@@ -99,7 +106,7 @@ export function repeats(events: LogEvent[]): Repeats {
   return counted(events, (event) => {
     const data = event.data ?? {};
     if (eventKind(event) === 'step.finished') return `${data.repo} step ${data.step} finished`;
-    if (event.role === 'gatekeeper' && data.testId) return `${data.repo} ${data.testId} decided`;
+    if (event.role === 'gatekeeper' && data.group) return `${data.repo} ${data.group} decided`;
     return undefined;
   });
 }
@@ -136,21 +143,21 @@ function perRepo<T>(ledger: Ledger, prefix: string): Array<[repo: string, items:
 }
 
 function foundBombs(ledger: Ledger): FoundBomb[] {
-  return perRepo<FoundBomb>(ledger, 'found:').flatMap(([repo, bombs]) =>
-    bombs.map(({ testId, firstFailingDate, daysOfWarning }) => ({ repo, testId, firstFailingDate, daysOfWarning })),
+  return perRepo<FoundGroup>(ledger, 'found:').flatMap(([repo, groups]) =>
+    groups.map(({ group, testIds, firstFailingDate, daysOfWarning, tonight }) => ({ repo, group, testIds, firstFailingDate, daysOfWarning, tonight })),
   );
 }
 
-const toFixed = ({ repo, testId, attempts, pr, qualityGate, sonarProject }: BombOutcome): FixedBomb => ({ repo, testId, attempts, pr, qualityGate, sonarProject });
-const toRefused = ({ repo, testId, attempts, rule, reason, pr, sonarProject }: BombOutcome): RefusedBomb =>
-  ({ repo, testId, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }) });
+const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject }: BombOutcome): FixedBomb => ({ repo, group, attempts, pr, qualityGate, sonarProject });
+const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject }: BombOutcome): RefusedBomb =>
+  ({ repo, group, attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }) });
 
 /** Everything the report says, from the ledger and the events only. */
 export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = new Date()): ReportData {
   const jobs = ledger.jobs();
   const found = foundBombs(ledger);
   const outcomes = ledger.entries('outcome:').map(([, value]) => value as BombOutcome);
-  const decided = new Set(outcomes.map((o) => `${o.repo}\n${o.testId}`));
+  const decided = new Set(outcomes.map((o) => `${o.repo}\n${o.group}`));
   const { fallbacks, ...cost } = modelCost(events);
   return {
     generatedAt: now.toISOString(),
@@ -164,7 +171,8 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     found,
     fixed: outcomes.filter((o) => o.status === 'fixed').map(toFixed),
     refused: outcomes.filter((o) => o.status === 'refused').map(toRefused),
-    undecided: found.filter((b) => !decided.has(`${b.repo}\n${b.testId}`)),
+    undecided: found.filter((b) => b.tonight && !decided.has(`${b.repo}\n${b.group}`)),
+    notTonight: found.filter((b) => !b.tonight),
     broke: {
       stops: events.filter((e) => eventKind(e) === 'stopped').length,
       resumes: events.filter((e) => eventKind(e) === 'resume').length,
@@ -187,21 +195,22 @@ export function reportFacts(data: ReportData): string {
   const soonest = [...data.found].sort((a, b) => a.daysOfWarning - b.daysOfWarning)[0];
   return [
     `repos checked: ${data.repos.checked}`,
-    `time bombs found: ${data.found.length}`,
+    `time bomb groups found: ${data.found.length}`,
+    `found, not fixed tonight: ${data.notTonight.length}`,
     `fixed and merged: ${data.fixed.length}`,
     `refused: ${data.refused.length}`,
     `process stops: ${data.broke.stops}`,
     `repeated steps: ${data.broke.repeatedSteps}`,
     `units of work reused after a stop: ${data.broke.reusedUnits}`,
     `units of work repeated: ${data.broke.repeatedUnits}`,
-    ...(soonest ? [`soonest time bomb: ${soonest.testId} in ${soonest.repo}, ${soonest.daysOfWarning} days of warning`] : []),
+    ...(soonest ? [`soonest time bomb: ${soonest.group} in ${soonest.repo}, ${soonest.daysOfWarning} days of warning`] : []),
   ].join('\n');
 }
 
 /** The code-written opening, used when the Reporter cannot answer or says too much. */
 export function fallbackOpening(data: ReportData): string {
   return [
-    `The clocks went forward on ${count(data.repos.checked, 'repo')} and ${count(data.found.length, 'time bomb')} went off.`,
+    `The clocks went forward on ${count(data.repos.checked, 'repo')} and ${count(data.found.length, 'time bomb group')} went off.`,
     `${count(data.fixed.length, 'fix', 'fixes')} passed every gate and got merged; ${data.refused.length} did not.`,
     `The process was stopped ${count(data.broke.stops, 'time')} and repeated ${count(data.broke.repeatedSteps, 'step')}.`,
   ].join(' ');
@@ -244,6 +253,8 @@ function brokeSection(data: ReportData): string[] {
   ];
 }
 
+const foundRow = (b: FoundBomb) => [b.repo, b.group, b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
+
 export function renderMarkdown(data: ReportData, opening: string): string {
   const { cost } = data;
   return [
@@ -253,14 +264,15 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     '',
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
-    ...table('Found', ['Repo', 'Test', 'First failing date', 'Days of warning'],
-      data.found.map((b) => [b.repo, b.testId, b.firstFailingDate.slice(0, 10), b.daysOfWarning]), 'No time bombs found.'),
-    ...table('Fixed', ['Repo', 'Test', 'Pull request', 'Quality gate', 'SonarQube project'],
-      data.fixed.map((b) => [b.repo, b.testId, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none']), 'Nothing was merged.'),
-    ...table('Refused', ['Repo', 'Test', 'Rule', 'Reason', 'Pull request', 'SonarQube project'],
-      data.refused.map((b) => [b.repo, b.testId, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none']), 'Nothing was refused.'),
-    ...table('Not decided yet', ['Repo', 'Test', 'First failing date', 'Days of warning'],
-      data.undecided.map((b) => [b.repo, b.testId, b.firstFailingDate.slice(0, 10), b.daysOfWarning]), 'Every time bomb found got a decision.'),
+    ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'], data.found.map(foundRow), 'No time bombs found.'),
+    ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project'],
+      data.fixed.map((b) => [b.repo, b.group, b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none']), 'Nothing was merged.'),
+    ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project'],
+      data.refused.map((b) => [b.repo, b.group, b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none']), 'Nothing was refused.'),
+    ...table('Found, not fixed tonight', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
+      data.notTonight.map(foundRow), 'Every group found was worked on tonight.'),
+    ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
+      data.undecided.map(foundRow), 'Every group worked on got a decision.'),
     ...brokeSection(data),
     '## Cost',
     '',
