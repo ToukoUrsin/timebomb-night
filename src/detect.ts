@@ -140,13 +140,47 @@ const EXIT_FALLBACK: Fallback = { when: 'no-results', name: 'exit code', ...EXIT
 const TRANSPILE_ONLY = 'TS_NODE_TRANSPILE_ONLY=true TS_NODE_FILES=true';
 /** A TypeScript loader named in the script ("-r ts-node/register", "--import=tsx") or installed. */
 const TS_LOADER = /\b(ts-node|tsx)\b/;
-/** `node` with its flags up to `--test` (not --test-reporter and the like). */
-const NODE_TEST = /\bnode(\s+-[^\s;&|]+(\s+[^-\s;&|][^\s;&|]*)?)*?\s+--test(?![-\w])/;
+/** The next shell word after whitespace, from `at` on: where it starts and ends. */
+const NEXT_WORD = /\s+([^\s;&|]+)/y;
+const TEST_FLAG = '--test';
+
+function nextWord(script: string, at: number): { text: string; end: number } | undefined {
+  NEXT_WORD.lastIndex = at;
+  const text = NEXT_WORD.exec(script)?.[1];
+  return text === undefined ? undefined : { text, end: NEXT_WORD.lastIndex };
+}
+
+/** `--test` itself, not --test-reporter and the like. */
+function isTestFlag(word: string): boolean {
+  return word.startsWith(TEST_FLAG) && !/[-\w]/.test(word.charAt(TEST_FLAG.length));
+}
+
+/** After `node` at `at`: its flags (each with an optional value) up to `--test`; the index right after `--test`. */
+function testFlagEnd(script: string, at: number): number | undefined {
+  for (let word = nextWord(script, at); word; word = nextWord(script, at)) {
+    if (isTestFlag(word.text)) return word.end - word.text.length + TEST_FLAG.length;
+    if (!word.text.startsWith('-') || word.text === '-') return undefined;
+    at = word.end;
+    const value = nextWord(script, at);
+    if (value && !value.text.startsWith('-')) at = value.end;
+  }
+  return undefined;
+}
+
+/** The index right after `--test` of the first `node` with its flags up to `--test`, if any. */
+function nodeTestEnd(script: string): number | undefined {
+  for (const node of script.matchAll(/\bnode/g)) {
+    const end = testFlagEnd(script, node.index + 'node'.length);
+    if (end !== undefined) return end;
+  }
+  return undefined;
+}
 
 /** A `node --test` script with its reporter flags replaced by TAP on stdout; every other flag stays. */
 export function tapScript(script: string): string {
   const bare = script.replace(/\s+--test-reporter(-destination)?(=|\s+)\S+/g, '');
-  return bare.replace(NODE_TEST, '$& --test-reporter=tap');
+  const end = nodeTestEnd(bare);
+  return end === undefined ? bare : `${bare.slice(0, end)} --test-reporter=tap${bare.slice(end)}`;
 }
 
 /** The fallbacks of a parsed Node plan: transpile only for mocha with a TypeScript loader, then the exit code. */
@@ -172,7 +206,7 @@ function parsedNodeTest(script: string, deps: Record<string, string>): { runner:
   const named = RUNNERS.find((r) => mentions(script, r.name));
   const chained = named && scriptCommands(script).length > 1 ? directCall(named, script) : undefined;
   if (named) return plan(named, chained ?? npmTest(named.args));
-  if (NODE_TEST.test(script)) return { runner: 'node --test', test: `PATH="$PWD/node_modules/.bin:$PATH" ${tapScript(script)}`, format: 'tap' };
+  if (nodeTestEnd(script) !== undefined) return { runner: 'node --test', test: `PATH="$PWD/node_modules/.bin:$PATH" ${tapScript(script)}`, format: 'tap' };
   const tap = TAP_RUNNERS.find((r) => mentions(script, r.name));
   if (tap) return { runner: tap.name, test: npmTest(tap.args), format: 'tap' };
   const installed = RUNNERS.find((r) => Object.hasOwn(deps, r.name));

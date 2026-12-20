@@ -6,14 +6,15 @@ const offset = Number(process.env.TIMEBOMB_OFFSET_MS) || 0;
 const RealDate = globalThis.Date;
 const now = () => RealDate.now() + offset;
 
-function Date(...args) {
+function ShiftedDate(...args) {
   if (!new.target) return new RealDate(now()).toString();
   return Reflect.construct(RealDate, args.length === 0 ? [now()] : args, new.target);
 }
 
-Object.setPrototypeOf(Date, RealDate);
-Object.defineProperty(Date, 'length', { value: RealDate.length });
-Object.defineProperty(Date, 'prototype', { value: RealDate.prototype, writable: false });
-Object.defineProperty(RealDate.prototype, 'constructor', { value: Date, writable: true, configurable: true });
-Object.defineProperty(Date, 'now', { value: now, writable: true, configurable: true });
-globalThis.Date = Date;
+Object.setPrototypeOf(ShiftedDate, RealDate);
+Object.defineProperty(ShiftedDate, 'name', { value: RealDate.name });
+Object.defineProperty(ShiftedDate, 'length', { value: RealDate.length });
+Object.defineProperty(ShiftedDate, 'prototype', { value: RealDate.prototype, writable: false });
+Object.defineProperty(RealDate.prototype, 'constructor', { value: ShiftedDate, writable: true, configurable: true });
+Object.defineProperty(ShiftedDate, 'now', { value: now, writable: true, configurable: true });
+globalThis.Date = ShiftedDate;

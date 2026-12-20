@@ -154,12 +154,31 @@ interface TapState {
 }
 
 /** node --test YAML: `error: 'text'` inline, or `error: |-` with the text on the next lines (the first one is kept). */
-const TAP_ERROR = /^[ \t]*error: (?:[|>]-?\n\s*)?['"]?(.*?)['"]?[ \t]*$/m;
+const TAP_ERROR = /^[ \t]*error: (.*)$/m;
+const BLOCK_SCALAR = /^[|>]-?$/;
+const QUOTES = `'"`;
+
+/** The text without one opening quote, its trailing spaces and tabs, then one closing quote. */
+function unquote(text: string): string {
+  const start = text.length > 0 && QUOTES.includes(text[0]) ? 1 : 0;
+  let end = text.length;
+  while (end > start && ' \t'.includes(text[end - 1])) end--;
+  if (end > start && QUOTES.includes(text[end - 1])) end--;
+  return text.slice(start, end);
+}
+
+function tapErrorMessage(detail: string): string {
+  const match = TAP_ERROR.exec(detail);
+  if (!match) return '';
+  const after = match.index + match[0].length;
+  if (!BLOCK_SCALAR.test(match[1]) || detail[after] !== '\n') return unquote(match[1]);
+  return unquote(detail.slice(after + 1).trimStart().split(/[\n\r\u2028\u2029]/)[0]);
+}
 
 function tapFailure(id: string, lines: string[]): Failure {
   const indent = /^\s*/.exec(lines[0] ?? '')?.[0].length ?? 0;
   const detail = lines.map((line) => line.slice(indent)).join('\n');
-  return { id, message: TAP_ERROR.exec(detail)?.[1] ?? '', detail };
+  return { id, message: tapErrorMessage(detail), detail };
 }
 
 function yamlLine(state: TapState, block: { id: string; lines: string[] }, line: string): void {

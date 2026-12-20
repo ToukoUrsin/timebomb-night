@@ -18,11 +18,21 @@ const NIGHT_MINUTES = 10;
 const SUITE = { language: 'javascript', install: '', test: 'node --test --test-concurrency=1 --test-reporter=tap', format: 'tap' } as const;
 const PLUG = 'try: press Ctrl+C or kill -9 this process at any time, then run npm run try again: it carries on from its last saved step';
 
+/** git from a fixed system directory rather than whatever PATH resolves first. */
+const GIT_DIRS = ['/usr/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+
+function gitBinary(): string {
+  const git = GIT_DIRS.map((dir) => join(dir, 'git')).find((path) => existsSync(path));
+  if (!git) throw new Error(`try: git not found in ${GIT_DIRS.join(', ')}`);
+  return git;
+}
+
 /** The example repo as a git repository the crew can clone. */
 function upstream(): void {
   if (existsSync(UPSTREAM)) return;
   cpSync(join(APP_DIR, 'examples', 'bomb-repo'), UPSTREAM, { recursive: true });
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', ...args], { cwd: UPSTREAM, stdio: 'ignore' });
+  const bin = gitBinary();
+  const git = (...args: string[]) => execFileSync(bin, ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', ...args], { cwd: UPSTREAM, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
   git('add', '-A');
   git('commit', '-q', '-m', 'bomb repo');
