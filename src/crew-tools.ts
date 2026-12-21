@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
 import { TODAY, clockCommandLine, fileOf, clockMode, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
-import type { CrewTools, DatedGroup, FileChange, GateVerdict, RepoJob, TravelReport } from './crew.ts';
+import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
@@ -264,10 +264,17 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return true;
   }
 
-  /** Shallow clone (skipped when present); the detection's reason when the crew cannot tell how to test it. */
+  /** Watch mode: the clone moves to the upstream default branch's new head (origin/HEAD follows it). */
+  async function moveToUpstream(dir: string): Promise<void> {
+    await sh('git', ['fetch', '--depth', '1', 'origin'], dir);
+    await sh('git', ['reset', '--hard', 'origin/HEAD'], dir);
+  }
+
+  /** Shallow clone (skipped when present; moved to `job.commit`'s upstream head when watch mode asks); the detection's reason when the crew cannot tell how to test it. */
   async function checkout(job: RepoJob): Promise<string | { skipped: string }> {
     const dir = repoDir(job);
     if (!existsSync(dir)) await sh('git', ['clone', '--depth', '1', job.cloneUrl ?? `https://github.com/${job.repo}.git`, dir]);
+    else if (job.commit && (await commitOf(dir)) !== job.commit) await moveToUpstream(dir);
     const detected = detection(job);
     if (!detected.plan) return { skipped: detected.reason };
     await install(job, dir, 'traveller');
@@ -459,6 +466,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const dir = await checkout(job);
       if (typeof dir !== 'string') return cannotRun(dir.skipped);
       const commit = await commitOf(dir);
+      options.ledger.mark(testedKey(job.repo), commit);
       let travel = await travelOnce(job, dir, commit);
       while (travel.cannotRun && (await fellBack(job, travel))) travel = await travelOnce(job, dir, commit);
       if (travel.cannotRun) return cannotRun(travel.cannotRun);

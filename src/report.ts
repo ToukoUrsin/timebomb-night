@@ -79,8 +79,21 @@ export interface ReportData {
     flaky: Array<{ repo: string; testId: string }>;
   };
   cost: { modelCalls: number; inputTokens: number; outputTokens: number; costUsd: number };
+  /** Watch mode, after every repo had its turn. */
+  watch: WatchSection;
   /** Records the report could not read (written by another version, or cut short): skipped, never trusted. */
   unreadableRecords: number;
+}
+
+export interface WatchSection {
+  /** Upstream check rounds. */
+  rounds: number;
+  /** Repos run again because their upstream head moved, with the commit and how the run ended. */
+  reran: Array<{ repo: string; commit: string; result: string }>;
+  /** Refusals of rule a re-opened by watch mode's regate. */
+  reopened: number;
+  /** Their new decisions (the latest per group). */
+  regated: Array<{ repo: string; group: string; status: string; rule?: string }>;
 }
 
 // ---------- events ----------
@@ -121,7 +134,7 @@ function counted(events: LogEvent[], keyOf: (event: LogEvent) => string | undefi
 export function repeats(events: LogEvent[]): Repeats {
   return counted(events, (event) => {
     const data = event.data ?? {};
-    if (eventKind(event) === 'step.finished') return `${data.repo} step ${data.step} finished`;
+    if (eventKind(event) === 'step.finished') return `${data.repo}${data.commit ? ` at ${data.commit}` : ''} step ${data.step} finished`;
     if (event.role === 'gatekeeper' && data.group && !data.regate) return `${data.repo} ${data.group} decided`;
     return undefined;
   });
@@ -249,6 +262,24 @@ function brokeCounts(events: LogEvent[], fallbacks: number): Omit<ReportData['br
   };
 }
 
+const readRerun = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.commit) ? { repo: item.repo, commit: item.commit, result: String(item.result ?? '') } : undefined);
+const readRegated = (item: unknown) =>
+  isObject(item) && isText(item.repo) && isText(item.group) && isText(item.status)
+    ? { repo: item.repo, group: item.group, status: item.status, ...(isText(item.rule) && { rule: item.rule }) }
+    : undefined;
+
+/** Watch mode's rounds, re-runs and regated groups, from the events (a group regated twice keeps its last decision). */
+function watchSection(events: LogEvent[]): WatchSection {
+  const of = (kind: string) => events.filter((e) => eventKind(e) === kind).map((e) => e.data);
+  const regated = new Map(of('watch.regated').map(readRegated).filter((r) => r !== undefined).map((r) => [`${r.repo}\n${r.group}`, r]));
+  return {
+    rounds: of('watch.round').length,
+    reran: of('watch.rerun').map(readRerun).filter((r) => r !== undefined),
+    reopened: amount(of('watch.regate').at(-1)?.reopened),
+    regated: [...regated.values()],
+  };
+}
+
 /** Everything the report says, from the ledger and the events only; records it cannot read are skipped and counted. */
 export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = new Date()): ReportData {
   const skipped = new Skipped();
@@ -268,6 +299,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     notTonight: found.filter((b) => !b.tonight),
     broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
+    watch: watchSection(events),
     unreadableRecords: skipped.count,
   };
 }
@@ -280,7 +312,7 @@ const decidedAs = (status: Decision['status']) => (item: unknown) => (isObject(i
 /** runs/report.json as this version reads it: what it cannot read is left out and counted; a minimal report claims nothing. */
 export function readReportJson(value: unknown): ReportData {
   const json = section(value);
-  const [repos, broke, cost] = [section(json.repos), section(json.broke), section(json.cost)];
+  const [repos, broke, cost, watch] = [section(json.repos), section(json.broke), section(json.cost), section(json.watch)];
   const skipped = new Skipped();
   const data: ReportData = {
     generatedAt: isText(json.generatedAt) ? json.generatedAt : '',
@@ -292,6 +324,7 @@ export function readReportJson(value: unknown): ReportData {
     notTonight: skipped.keep(json.notTonight, (item) => readFound(item)),
     broke: { ...brokeFrom(broke), flaky: skipped.keep(broke.flaky, readFlaky) },
     cost: { modelCalls: amount(cost.modelCalls), inputTokens: amount(cost.inputTokens), outputTokens: amount(cost.outputTokens), costUsd: amount(cost.costUsd) },
+    watch: { rounds: amount(watch.rounds), reran: skipped.keep(watch.reran, readRerun), reopened: amount(watch.reopened), regated: skipped.keep(watch.regated, readRegated) },
     unreadableRecords: 0,
   };
   return { ...data, unreadableRecords: amount(json.unreadableRecords) + skipped.count };
@@ -371,6 +404,19 @@ function brokeSection(data: ReportData): string[] {
   ];
 }
 
+function watchLines({ watch }: ReportData): string[] {
+  const reran = watch.reran.map((r) => `${r.repo} at ${r.commit.slice(0, 7)} (${r.result})`).join(', ') || 'none';
+  const regated = watch.regated.map((g) => `${g.repo} ${g.group}: ${g.status}${g.rule ? ` (${g.rule})` : ''}`).join('; ') || 'none';
+  return [
+    '## Watch',
+    '',
+    `- Upstream check rounds after every repo had its turn: ${watch.rounds}`,
+    `- Repos run again because upstream moved (${watch.reran.length}): ${reran}`,
+    `- Refusals of rule a re-opened by the regate: ${watch.reopened}; decided again (${watch.regated.length}): ${regated}`,
+    '',
+  ];
+}
+
 /** What the dates in this report mean: how far the clock really moved. */
 const CLOCK_SECTION = [
   '## How the clock was moved',
@@ -407,6 +453,7 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
       data.undecided.map(foundRow), 'Every group worked on got a decision.'),
     ...brokeSection(data),
+    ...watchLines(data),
     ...CLOCK_SECTION,
     '## Cost',
     '',

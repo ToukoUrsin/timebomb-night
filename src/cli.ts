@@ -1,11 +1,12 @@
 // Time Bomb Night's command line: night, report, status, replay-check, regate and numbers.
 import { readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
-import { CREW_STEPS, REGATE_RULE, crewModel, regate, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
+import { CREW_STEPS, REGATE_RULE, crewModel, regate, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
@@ -15,10 +16,10 @@ import { shownPath } from './paths.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
+import { beforeDeadline, keepWatch, upstreamHead, watchIntervalMs, withRerunCommit, type WatchOptions } from './watch-mode.ts';
 import { logPickUp, watch } from './watchman.ts';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
-const MAX_TIMER_MS = 2 ** 31 - 1;
 /** A repo that stops on an error gets one more try per night. */
 const PASSES = 2;
 
@@ -33,12 +34,16 @@ export interface NightOptions {
   deps: CrewDeps;
   /** The Scout's SonarQube date/time issues of one repo. */
   signals: (repo: string) => Promise<string[]>;
+  /** Watch mode after every repo had its turn (src/watch-mode.ts). */
+  watch?: Pick<WatchOptions, 'upstream' | 'intervalMs' | 'sleep'>;
 }
 
 export interface NightResult {
   results: Record<string, RepoResult>;
-  /** True when the deadline came before every repo was finished. */
+  /** True when the deadline came before every repo (or watch-mode re-run) was finished. */
   deadline: boolean;
+  /** Watch mode's check rounds in this process. */
+  watchRounds?: number;
 }
 
 async function scoutSignals(options: NightOptions): Promise<Record<string, string[]>> {
@@ -53,20 +58,15 @@ async function scoutSignals(options: NightOptions): Promise<Record<string, strin
   return signals;
 }
 
-/** `work`, or "deadline" when the deadline comes first (the crew's checkpoints make stopping safe). */
-function beforeDeadline<T>(work: Promise<T>, until: Date, now: () => Date): Promise<T | 'deadline'> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<'deadline'>((done) => {
-    timer = setTimeout(() => done('deadline'), Math.min(MAX_TIMER_MS, Math.max(0, until.getTime() - now().getTime())));
-  });
-  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
-}
-
-/** Run the fleet until the deadline: finished repos are skipped, unfinished ones resume from their checkpoint. */
+/**
+ * Run the fleet until the deadline: finished repos are skipped, unfinished ones resume from their checkpoint (a
+ * watch-mode re-run with its commit). With `watch`, the night then keeps watch until the deadline.
+ */
 export async function runNight(options: NightOptions): Promise<NightResult> {
   const { deps, until } = options;
   const now = deps.now ?? (() => new Date());
-  const queue = scoutQueue(options.fleet, await scoutSignals(options), options.dates, (repo) => suiteRanBefore(deps.ledger, repo));
+  const queue = scoutQueue(options.fleet, await scoutSignals(options), options.dates, (repo) => suiteRanBefore(deps.ledger, repo))
+    .map((job) => withRerunCommit(job, deps.ledger));
   deps.log.write('crew', `night starts: ${queue.length} repo(s), deadline ${until.toISOString()}`, { event: 'night.start' });
   const results: Record<string, RepoResult> = {};
   let pending = queue;
@@ -83,7 +83,9 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
     pending = pending.filter((job) => results[job.repo] === 'failed');
   }
   deps.log.write('crew', 'every repo had its turn', { event: 'night.end' });
-  return { results, deadline: false };
+  if (!options.watch || now() >= until) return { results, deadline: false };
+  const watched = await keepWatch({ ...options.watch, jobs: queue, until, deps });
+  return { results, deadline: watched.deadline, watchRounds: watched.rounds };
 }
 
 // ---------- arguments ----------
@@ -99,6 +101,10 @@ export interface CliContext {
   /** The LLM; from OMEGA_* by default. */
   model?: ModelProvider;
   now?: () => Date;
+  /** Watch mode's upstream head of a repo; git ls-remote by default. */
+  upstream?: (job: RepoJob) => Promise<string>;
+  /** Watch mode's wait between check rounds; a real timer by default. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 interface Values {
@@ -111,7 +117,7 @@ interface Values {
 
 export const USAGE = [
   'usage: node src/cli.ts <command>',
-  '  night --fleet fleet.json --until <ISO time> [--chaos N] [--dates d1,d2,...]',
+  '  night --fleet fleet.json --until <ISO time> [--chaos N] [--dates d1,d2,...]  (then watches upstream until --until)',
   '  report         write runs/morning-report.md and runs/report.json now',
   '  status         where every repo stands',
   '  replay-check   fail when a finished step or a decision was repeated',
@@ -225,7 +231,8 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   logRestart(ctx, ledger, log);
   const { tools, signals, model } = crewSetup(ctx, ledger, log);
   const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now };
-  const result = await runNight({ fleet, until, dates, deps, signals });
+  const watch = { upstream: ctx.upstream ?? ((job: RepoJob) => upstreamHead(job)), intervalMs: watchIntervalMs(ctx.env), sleep: ctx.sleep ?? sleep };
+  const result = await runNight({ fleet, until, dates, deps, signals, watch });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
   ledger.mark(RUNNING, false);
   ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${shownPath(report.markdownPath)}`);

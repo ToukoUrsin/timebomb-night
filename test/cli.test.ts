@@ -13,27 +13,37 @@ const FLEET = [
   { repo: 'acme/pki.js', cloneUrl: JOB.cloneUrl, language: 'javascript', test: 'npm test', format: 'mocha' },
   { repo: 'acme/clock.py', cloneUrl: 'https://github.com/acme/clock.py.git', language: 'python', test: 'pytest', format: 'junit' },
 ];
-const NOW = () => new Date('2026-12-20T23:00:00Z');
+const START = new Date('2026-12-20T23:00:00Z').getTime();
 const UNTIL = '2026-12-21T07:24:00Z';
+const HEAD = 'a'.repeat(40);
 
+/** A night's context; watch mode's sleep moves its clock, and `rewind` takes the clock back to 23:00. */
 function setup(tools?: (callsFile: string) => CrewTools) {
   const root = mkdtempSync(join(tmpdir(), 'tbn-cli-'));
   writeFileSync(join(root, 'fleet.json'), JSON.stringify(FLEET));
   const callsFile = join(root, 'calls.txt');
   const lines: string[] = [];
+  let slept = 0;
   const ctx: CliContext = {
     root,
     env: {},
     out: (line) => lines.push(line),
     tools: () => (tools ?? fakeTools)(callsFile),
     signals: async (repo) => (repo === 'acme/clock.py' ? ['python:S6903 clock.py:3 naive datetime'] : []),
-    now: NOW,
+    now: () => new Date(START + slept),
+    upstream: async () => HEAD,
+    sleep: async (ms) => {
+      slept += ms;
+    },
   };
-  return { root, ctx, lines, callsFile, read: (path: string) => readFileSync(join(root, path), 'utf8') };
+  const rewind = () => {
+    slept = 0;
+  };
+  return { root, ctx, lines, callsFile, rewind, read: (path: string) => readFileSync(join(root, path), 'utf8') };
 }
 
 test('night runs every repo (most signals first), writes the report, and a second night skips finished repos', async () => {
-  const { ctx, lines, callsFile, read } = setup();
+  const { ctx, lines, callsFile, rewind, read } = setup();
   assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], ctx), 0);
   assert.equal(calls(callsFile).filter((c) => c === 'traveller').length, 2);
   assert.match(lines.at(-1) ?? '', /^night finished; report: .*morning-report\.md$/);
@@ -44,6 +54,7 @@ test('night runs every repo (most signals first), writes the report, and a secon
   const log = read('runs/night-2026-12-20.log');
   assert.ok(log.indexOf('scout acme/clock.py') < log.indexOf('scout acme/pki.js'), 'the repo with a SonarQube signal goes first');
   const before = calls(callsFile).length;
+  rewind();
   assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], ctx), 0);
   assert.equal(calls(callsFile).length, before);
   assert.match(read('runs/night-2026-12-20.log'), /crew acme\/pki\.js: finished on an earlier run, skipped/);
@@ -54,7 +65,7 @@ test('night runs every repo (most signals first), writes the report, and a secon
 });
 
 test('with ECHO_LOG=1 every log line is printed; a night whose process was stopped says so when it runs again', async () => {
-  const { root, ctx, lines } = setup();
+  const { root, ctx, lines, rewind } = setup();
   const echoed = { ...ctx, env: { ECHO_LOG: '1' } };
   assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], echoed), 0);
   assert.ok(lines.includes('23:00 crew every repo had its turn'), lines.join('\n'));
@@ -62,6 +73,7 @@ test('with ECHO_LOG=1 every log line is printed; a night whose process was stopp
 
   new Ledger({ dir: join(root, 'state') }).mark('night:running', true); // as a process killed mid-night leaves it
   lines.length = 0;
+  rewind();
   assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], echoed), 0);
   assert.equal(lines[0], '23:00 system process stopped before the night was over (found on restart)');
   assert.equal(lines[1], '23:00 system picked up again; no repo was mid-way');
@@ -106,18 +118,26 @@ test('report, status and replay-check read the ledger and the events', async () 
   assert.deepEqual(lines, ['repeated: acme/clock.py step scout finished 2 times', 'replay check failed: 1 repeated']);
 });
 
-test('regate after the night re-opens the suite refusals of one repo, rewrites the report and is no repeat', async () => {
+test('watch mode regates the suite refusals once, checks upstream every 30 min, and the report has a Watch section', async () => {
   const { ctx, lines, callsFile, read } = setup((file) => fakeTools(file, { suiteRefusal: true }));
   assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], ctx), 0);
+  assert.deepEqual(calls(callsFile).filter((c) => c.startsWith('regate')), ['regate test/b.js 2', 'regate test/b.js 2'], 'one per repo; Tirion is not run again');
+  const log = read('runs/night-2026-12-20.log');
+  assert.match(log, /gatekeeper acme\/pki\.js: re-opened test\/b\.js@2027-01-01, refused by rule a suite/);
+  assert.match(log, /watch: regate of rule a suite: 2 re-opened, 2 decided again, 2 fixed/);
+  assert.match(log, /watch: 2 repos checked, nothing moved upstream/);
+  const report = JSON.parse(read('runs/report.json'));
+  assert.deepEqual([report.fixed.length, report.refused.length], [4, 0]);
+  assert.equal(report.watch.rounds, 17, '23:00 to 07:24 every 30 minutes');
+  assert.deepEqual([report.watch.reopened, report.watch.regated.map((g: { status: string }) => g.status)], [2, ['fixed', 'fixed']]);
+  assert.match(read('runs/morning-report.md'), /## Watch\n\n- Upstream check rounds after every repo had its turn: 17\n- Repos run again because upstream moved \(0\): none/);
+
   const night = calls(callsFile).length;
   const morning = { ...ctx, now: () => new Date('2026-12-21T09:00:00Z') }; // the night is over
   lines.length = 0;
   assert.equal(await main(['regate', '--repo', 'acme/pki.js'], morning), 0);
-  assert.match(lines[0], /^regate: 1 re-opened, 1 decided again, 1 fixed; report: .*morning-report\.md$/);
-  assert.deepEqual(calls(callsFile).slice(night), ['regate test/b.js 2']);
-  const report = JSON.parse(read('runs/report.json'));
-  assert.deepEqual([report.fixed.length, report.refused.length], [3, 1]);
-  assert.match(read('runs/night-2026-12-21.log'), /gatekeeper acme\/pki\.js: re-opened test\/b\.js@2027-01-01, refused by rule a suite/);
+  assert.match(lines[0], /^regate: 0 re-opened, 0 decided again, 0 fixed; report: .*morning-report\.md$/);
+  assert.equal(calls(callsFile).length, night);
   lines.length = 0;
   assert.equal(await main(['replay-check'], morning), 0);
   assert.equal(await main(['regate', '--repo', 'https://x/a/b'], morning), 1);

@@ -70,6 +70,8 @@ export interface RepoJob extends FleetEntry {
   dates: string[];
   /** The Scout's date-risk signals (SonarQube issues), one line each. */
   signals: string[];
+  /** Set by watch mode: the upstream commit this run is for (the clone moves to it; a finished run of another commit starts over). */
+  commit?: string;
 }
 
 export interface TravelReport {
@@ -318,6 +320,8 @@ async function once<T>(ledger: Ledger, key: string, work: () => Promise<T>): Pro
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const outcomeKey = (repo: string, group: string) => `outcome:${repo}:${group}`;
 const cannotRunKey = (repo: string) => `cannot-run:${repo}`;
+/** The commit the Time Traveller last ran a repo's suite on (written by the real tools). */
+export const testedKey = (repo: string) => `tested:${repo}`;
 
 /** A suite that does not run here stops the repo's workflow; runRepo then records it as "cannot-run", not failed. */
 async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport> {
@@ -568,7 +572,8 @@ function checkpointHandler(job: RepoJob, path: string, deps: CrewDeps, saved?: S
     );
     for (const step of fresh) {
       logged.add(step.nodeId);
-      deps.log.write(ROLE[step.nodeId as CrewStep], `${job.repo}: ${stepSummary(step)}`, { repo: job.repo, step: step.nodeId, event: 'step.finished' });
+      const data = { repo: job.repo, step: step.nodeId, event: 'step.finished', ...(job.commit && { commit: job.commit }) };
+      deps.log.write(ROLE[step.nodeId as CrewStep], `${job.repo}: ${stepSummary(step)}`, data);
     }
   };
 }
@@ -625,10 +630,11 @@ function recordError(job: RepoJob, step: number, error: unknown, deps: CrewDeps)
  * does not run here, is skipped.
  */
 export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult> {
-  const status = deps.ledger.job(job.repo)?.status;
-  if (status === 'done' || status === 'cannot-run') return 'skipped';
   const stateDir = deps.stateDir ?? deps.ledger.dir;
-  const saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
+  let saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
+  const status = deps.ledger.job(job.repo)?.status;
+  if (job.commit && savedCommit(saved) !== job.commit) saved = startOver(job, deps, stateDir);
+  else if (status === 'done' || status === 'cannot-run') return 'skipped';
   const step = saved ? stepNumber(saved) : 1;
   deps.ledger.saveJob(job.repo, { status: 'running', step });
   if (saved) {
@@ -648,14 +654,30 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
   }
 }
 
+/** The commit a checkpoint's run was for (set only for a watch-mode run). */
+const savedCommit = (checkpoint: SavedCheckpoint | undefined) => (checkpointInput(checkpoint) as Partial<RepoJob> | undefined)?.commit;
+
+/**
+ * A run for a new upstream commit starts from the first step: the checkpoint and tool journal of the earlier run go.
+ * The ledger stays, so a group already bisected or decided is not worked on again; units are keyed by commit.
+ */
+function startOver(job: RepoJob, deps: CrewDeps, stateDir: string): undefined {
+  const journal = journalPath(stateDir, job.repo);
+  for (const path of [checkpointPath(stateDir, job.repo), journal, `${journal}.lock`]) rmSync(path, { recursive: true, force: true });
+  deps.log.write('crew', `${job.repo}: running its workflow again at upstream commit ${job.commit?.slice(0, 7)}`, { repo: job.repo, event: 'rerun.start', commit: job.commit });
+  return undefined;
+}
+
 export interface ResumePoint {
   repo: string;
   step: number;
   of: number;
 }
 
+const checkpointInput = (checkpoint: SavedCheckpoint | undefined) => checkpoint?.state.steps?.find((s) => s.nodeId === 'input')?.output;
+
 function checkpointRepo(checkpoint: SavedCheckpoint, file: string): string {
-  const input = checkpoint.state.steps?.find((s) => s.nodeId === 'input')?.output as { repo?: unknown } | undefined;
+  const input = checkpointInput(checkpoint) as { repo?: unknown } | undefined;
   return typeof input?.repo === 'string' ? input.repo : file.replace(/\.checkpoint\.json$/, '');
 }
 
