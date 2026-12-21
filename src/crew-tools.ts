@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
 import { TODAY, clockCommandLine, fileOf, clockMode, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
+import type { Disk } from './disk.ts';
 import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
@@ -51,6 +52,8 @@ export interface RealToolsOptions {
   night?: Account;
   /** Where installs, suites, the scanner and Tirion wait for each other (the process-wide heavyLane by default). */
   heavy?: Lane;
+  /** Checks the free space before each install and suite run (src/disk.ts); none in tests by default. */
+  disk?: Pick<Disk, 'ensureSpace'>;
 }
 
 /** The Scout's code part: open SonarQube date/time issues of a project, one line each. */
@@ -160,8 +163,12 @@ function cannotRun(reason: string): TravelReport {
 export function realTools(options: RealToolsOptions): CrewTools {
   const run = options.run ?? runProcess;
   const heavy = options.heavy ?? heavyLane;
-  /** Other people's code: installs and suites, one at a time with the scanner and Tirion. */
-  const runOthers: ProcessRunner = (request) => heavy(() => run(options.runner ? { ...request, runAs: options.runner } : request));
+  /** Other people's code: installs and suites, one at a time with the scanner and Tirion, each after a free-space check. */
+  const runOthers: ProcessRunner = (request) =>
+    heavy(() => {
+      options.disk?.ensureSpace();
+      return run(options.runner ? { ...request, runAs: options.runner } : request);
+    });
   const env = options.env ?? process.env;
   const clock: ClockOptions = { run: runOthers, env };
   const once = unitsOnce(options.ledger, options.log, options.now);
@@ -270,10 +277,32 @@ export function realTools(options: RealToolsOptions): CrewTools {
     await sh('git', ['reset', '--hard', 'origin/HEAD'], dir);
   }
 
+  const clone = (job: RepoJob, dir: string) => sh('git', ['clone', '--depth', '1', job.cloneUrl ?? `https://github.com/${job.repo}.git`, dir]);
+
+  /**
+   * A finished repo's work folder is removed (src/disk.ts); a later step on it (a resume, a regate) clones it again at
+   * the commit its suite was tested on, with origin's default branch there too, and installs. Nothing to do while the
+   * clone is present or before the traveller ran.
+   */
+  async function restoredClone(job: RepoJob, role: string): Promise<void> {
+    const dir = repoDir(job);
+    const commit = options.ledger.get(testedKey(job.repo));
+    if (existsSync(dir) || typeof commit !== 'string') return;
+    await clone(job, dir);
+    if ((await commitOf(dir)) !== commit) {
+      const branch = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], dir)).trim();
+      await sh('git', ['fetch', '--depth', '1', 'origin', commit], dir);
+      await sh('git', ['update-ref', `refs/remotes/${branch}`, commit], dir);
+      await sh('git', ['reset', '--hard', commit], dir);
+    }
+    say(role, job)(`cloned again at ${commit.slice(0, 7)}: its work folder had been removed`, { event: 'clone.restored', commit });
+    await install(job, dir, role);
+  }
+
   /** Shallow clone (skipped when present; moved to `job.commit`'s upstream head when watch mode asks); the detection's reason when the crew cannot tell how to test it. */
   async function checkout(job: RepoJob): Promise<string | { skipped: string }> {
     const dir = repoDir(job);
-    if (!existsSync(dir)) await sh('git', ['clone', '--depth', '1', job.cloneUrl ?? `https://github.com/${job.repo}.git`, dir]);
+    if (!existsSync(dir)) await clone(job, dir);
     else if (job.commit && (await commitOf(dir)) !== job.commit) await moveToUpstream(dir);
     const detected = detection(job);
     if (!detected.plan) return { skipped: detected.reason };
@@ -478,6 +507,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
     /** Day-precise binary search between the group's last passing run date and its first failing one, on its files only. */
     async bisect(job, group) {
+      await restoredClone(job, 'bisector');
       const start = group.passesAt === TODAY ? (options.now ?? (() => new Date()))() : new Date(group.passesAt);
       const commit = await commitOf(repoDir(job));
       const files = filesOf(group);
@@ -492,11 +522,13 @@ export function realTools(options: RealToolsOptions): CrewTools {
     },
 
     async fix(job, group, diagnosis, handBack, attempt) {
+      await restoredClone(job, 'fixer');
       return (await fixOnce(job, group, attempt, () => tirion(job, group, diagnosis, handBack))).summary;
     },
 
     /** Stages a to d on the fix (put back first if it was made before a stop), then (e) the pull request and its quality gate. */
     async gate(job, group, before, attempt): Promise<GateVerdict> {
+      await restoredClone(job, 'gatekeeper');
       const dir = worktree(job, group);
       const { diff, explanation = '' } = await fixOnce(job, group, attempt, async () => ({ summary: 'the worktree as the gate found it', explanation: '' }));
       if (!diff.trim()) return noChange(explanation);
@@ -513,6 +545,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
     /** Clears the gate runs of the saved fix of this attempt, then gates that diff again; undefined when there is none. */
     async regate(job, group, before, attempt) {
+      await restoredClone(job, 'gatekeeper');
       const saved = options.ledger.record<{ value?: SavedFix }>(unitKey(await fixUnit(job, group, attempt)))?.value;
       if (!saved) return undefined;
       const fix = shortHash(saved.diff);

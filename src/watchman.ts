@@ -4,6 +4,7 @@
 // the deadline is not restarted: its night is over.
 import { spawn, type StdioOptions } from 'node:child_process';
 import { resumePoint } from './crew.ts';
+import type { Disk } from './disk.ts';
 import type { RunLog } from './log.ts';
 
 export const MAX_CRASHES = 5;
@@ -24,6 +25,8 @@ export interface WatchmanOptions {
   random?: () => number;
   now?: () => Date;
   stdio?: StdioOptions;
+  /** The disk keeper (src/disk.ts): a crash on a full disk frees space once before it counts towards giving up. */
+  disk?: Pick<Disk, 'isFull' | 'freeUp'>;
 }
 
 export interface WatchSummary {
@@ -86,11 +89,24 @@ export function logPickUp(log: RunLog, stateDir: string): void {
   log.write('system', `picked up again from step ${point.step} of ${point.of} (${point.repo})`, { event: 'picked-up', ...point });
 }
 
+/**
+ * A crash while the disk is full: the first one frees space and is not counted (true); later ones count, so a disk
+ * that stays full still ends in giving up.
+ */
+function diskFullCrash(options: WatchmanOptions, freed: { done: boolean }): boolean {
+  if (freed.done || !options.disk?.isFull()) return false;
+  freed.done = true;
+  options.disk.freeUp('the crew crashed while the disk was full');
+  options.log.write('system', 'the crew crashed on a full disk; space freed, this crash is not counted', { event: 'disk.crash' });
+  return true;
+}
+
 export async function watch(options: WatchmanOptions): Promise<WatchSummary> {
   const now = options.now ?? (() => new Date());
   const maxCrashes = options.maxCrashes ?? MAX_CRASHES;
   const planned = killTimes(now().getTime(), options.until.getTime(), options.kills, options.random);
   const summary: WatchSummary = { kills: 0, crashes: 0, exitCode: 0 };
+  const freed = { done: false };
   options.log.write('system', `watchman on duty: ${options.kills} kill(s) planned before ${options.until.toISOString()}`, { event: 'watchman' });
   for (let start = 0; ; start++) {
     if (start > 0) logPickUp(options.log, options.stateDir);
@@ -98,7 +114,7 @@ export async function watch(options: WatchmanOptions): Promise<WatchSummary> {
     if (exit.code === 0) return summary;
     logStop(options.log, exit);
     if (exit.killedByUs) summary.kills++;
-    else summary.crashes++;
+    else if (!diskFullCrash(options, freed)) summary.crashes++;
     if (!exit.killedByUs && now() >= options.until) {
       options.log.write('system', 'the deadline has passed; not restarting the crew', { event: 'gave-up', reason: 'deadline' });
       return { ...summary, exitCode: exit.code ?? 1 };

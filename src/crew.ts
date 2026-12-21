@@ -23,6 +23,7 @@ import {
   type ModelResponse,
 } from '@future-agi/omega-core';
 import type { Bomb, ReportFormat, TestResults } from './clock.ts';
+import type { Disk } from './disk.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
 import type { PullRequest } from './github.ts';
 import { groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
@@ -171,6 +172,8 @@ export interface CrewDeps {
    */
   stepTimeoutMs?: number;
   now?: () => Date;
+  /** The disk keeper (src/disk.ts): removes a finished repo's work folders and says when a repo stopped on a full disk. */
+  disk?: Pick<Disk, 'release' | 'takeShortage'>;
 }
 
 /** STEP_TIMEOUT_MIN in milliseconds; 120 minutes when unset or not a positive number. */
@@ -610,10 +613,19 @@ async function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?
   });
 }
 
-export type RepoResult = 'done' | 'failed' | 'skipped' | 'cannot-run';
+/** "skipped": finished on an earlier run; "no-disk": stopped because the disk had no space left for it. */
+export type RepoResult = 'done' | 'failed' | 'skipped' | 'cannot-run' | 'no-disk';
 
-/** How a repo's workflow error is recorded: "cannot-run" when its suite does not run here, else "failed". */
+/**
+ * How a repo's workflow error is recorded: "skipped" (no disk space) when it stopped on a full disk, "cannot-run" when
+ * its suite does not run here, else "failed".
+ */
 function recordError(job: RepoJob, step: number, error: unknown, deps: CrewDeps): RepoResult {
+  if (deps.disk?.takeShortage()) {
+    deps.ledger.saveJob(job.repo, { status: 'skipped', step, detail: { reason: 'no disk space' } });
+    deps.log.write('crew', `${job.repo}: skipped: no disk space`, { repo: job.repo, event: 'no-disk' });
+    return 'no-disk';
+  }
   const reason = deps.ledger.get(cannotRunKey(job.repo));
   if (typeof reason === 'string') {
     deps.ledger.saveJob(job.repo, { status: 'cannot-run', step, detail: { reason } });
@@ -636,6 +648,7 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
   if (job.commit && savedCommit(saved) !== job.commit) saved = startOver(job, deps, stateDir);
   else if (status === 'done' || status === 'cannot-run') return 'skipped';
   const step = saved ? stepNumber(saved) : 1;
+  deps.disk?.takeShortage(); // a shortage an earlier repo's step caught itself is not this repo's
   deps.ledger.saveJob(job.repo, { status: 'running', step });
   if (saved) {
     const data = { repo: job.repo, event: 'resume', step, of: CREW_STEPS.length };
@@ -754,6 +767,8 @@ export async function regate(deps: CrewDeps, repo?: string): Promise<RegateResul
     const again = await regateGroup(outcome, deps, stateDir);
     if (again) decided.push(again);
   }
+  // A regate may have cloned a repo again; its night is still over.
+  for (const done of new Set(refused.map((o) => o.repo))) deps.disk?.release(done);
   return { reopened: refused.length, decided };
 }
 

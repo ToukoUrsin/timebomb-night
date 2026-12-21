@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { surviveDiskFull } from './disk-full.ts';
 import { shownPath } from './paths.ts';
 
 export interface LogEvent {
@@ -40,12 +41,15 @@ export function formatLine(event: LogEvent): string {
 
 /**
  * Append to a log file, recreating its folder when it was removed while the crew runs. A log write never fails a
- * crew step: when the file cannot be written, the text goes to stderr instead.
+ * crew step: a full disk frees space once (src/disk-full.ts); when the file still cannot be written, the text goes
+ * to stderr instead.
  */
 export function appendLog(path: string, text: string): void {
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, text);
+    surviveDiskFull(`${shownPath(path)} (${text.trimEnd()})`, () => {
+      mkdirSync(dirname(path), { recursive: true });
+      appendFileSync(path, text);
+    });
   } catch (error) {
     process.stderr.write(`cannot write ${shownPath(path)} (${(error as Error).message}): ${text}`);
   }

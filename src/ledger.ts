@@ -1,19 +1,32 @@
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { surviveDiskFull } from './disk-full.ts';
+import { shownPath } from './paths.ts';
 
-/** Write JSON durably: write a temp file next to the target, fsync it, then rename over the target. */
-export function writeJsonAtomic(path: string, value: unknown): void {
+/** Write a temp file next to the target, fsync it, then rename over the target; a failed temp file is removed. */
+function writeThenRename(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  const fd = openSync(tmp, 'w');
   try {
-    writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(tmp, 'w');
+    try {
+      writeSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
   }
-  renameSync(tmp, path);
+}
+
+/** Write JSON durably; a full disk frees space once and never crashes the crew (src/disk-full.ts). */
+export function writeJsonAtomic(path: string, value: unknown): void {
+  const text = `${JSON.stringify(value, null, 2)}\n`;
+  surviveDiskFull(shownPath(path), () => writeThenRename(path, text));
 }
 
 /** Read JSON, or return the fallback when the file does not exist yet. */
@@ -31,8 +44,11 @@ export function safeName(name: string): string {
   return name.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
-/** "cannot-run": the repo's suite does not run here, so it is skipped (never retried). */
-export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cannot-run';
+/**
+ * "cannot-run": the repo's suite does not run here, so it is skipped (never retried). "skipped": no disk space was
+ * left for it tonight; it resumes on the next run.
+ */
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cannot-run' | 'skipped';
 
 export interface JobRecord {
   repo: string;

@@ -246,7 +246,7 @@ function reposSection(jobs: JobRecord[]): ReportData['repos'] {
     checked: jobs.length,
     done: jobs.filter((j) => j.status === 'done').length,
     failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
-    unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running').map((j) => j.repo),
+    unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.status === 'skipped').map((j) => j.repo),
     cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
   };
 }

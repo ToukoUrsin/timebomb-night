@@ -8,6 +8,8 @@ import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
 import { CREW_STEPS, REGATE_RULE, crewModel, regate, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
+import { Disk } from './disk.ts';
+import { onDiskFull } from './disk-full.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
 import { createRunLog, type RunLog } from './log.ts';
@@ -79,6 +81,8 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
       }
       if (result === 'skipped') deps.log.write('crew', `${job.repo}: finished on an earlier run, skipped`, { repo: job.repo, event: 'skipped' });
       results[job.repo] = result;
+      // Finished for the night (a failure only after its retry): its work folders go; the ledger keeps every result.
+      if (result !== 'failed' || pass === PASSES) deps.disk?.release(job.repo);
     }
     pending = pending.filter((job) => results[job.repo] === 'failed');
   }
@@ -105,6 +109,8 @@ export interface CliContext {
   upstream?: (job: RepoJob) => Promise<string>;
   /** Watch mode's wait between check rounds; a real timer by default. */
   sleep?: (ms: number) => Promise<void>;
+  /** Free MB of DATA_DIR; statfs by default. */
+  freeMb?: (dir: string) => number;
 }
 
 interface Values {
@@ -199,21 +205,28 @@ function accounts(env: NodeJS.ProcessEnv) {
   return { runner: accountFromEnv(env.RUNNER_ACCOUNT), night: accountFromEnv(env.NIGHT_ACCOUNT) };
 }
 
-function crewSetup(ctx: CliContext, ledger: Ledger, log: RunLog) {
+/** The disk keeper of DATA_DIR (src/disk.ts), also what a write that finds the disk full frees (src/disk-full.ts). */
+function diskKeeper(ctx: CliContext, ledger: Ledger, log: RunLog): Disk {
+  const disk = new Disk({ dataDir: ctx.root, workDir: join(ctx.root, 'work'), ledger, log, env: ctx.env, free: ctx.freeMb });
+  onDiskFull(() => disk.freeUp('a write found the disk full'));
+  return disk;
+}
+
+function crewSetup(ctx: CliContext, ledger: Ledger, log: RunLog, disk: Disk) {
   const { env } = ctx;
   const github = env.GITHUB_TOKEN ? new GitHub({ ledger }) : undefined;
   const sonar = env.SONAR_TOKEN && env.SONAR_ORG ? new SonarClient(sonarConfigFromEnv(env)) : undefined;
   return {
-    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, log, workDir: join(ctx.root, 'work'), now: ctx.now, ...accounts(env) }),
+    tools: ctx.tools?.(ledger) ?? realTools({ ledger, env, github, sonar, log, workDir: join(ctx.root, 'work'), now: ctx.now, disk, ...accounts(env) }),
     signals: ctx.signals ?? forkSignals(sonar, github),
     model: ctx.model ?? crewModel(env),
   };
 }
 
-async function chaosNight(values: Values, fleetPath: string, until: Date, log: RunLog, ctx: CliContext): Promise<number> {
+async function chaosNight(values: Values, fleetPath: string, until: Date, disk: Disk, log: RunLog, ctx: CliContext): Promise<number> {
   const args = [CLI_PATH, 'night', '--fleet', fleetPath, '--until', until.toISOString(), ...(values.dates ? ['--dates', values.dates] : [])];
   const kills = parseChaos(values.chaos ?? '0');
-  const summary = await watch({ command: process.execPath, args, cwd: ctx.root, until, kills, log, stateDir: stateDir(ctx) });
+  const summary = await watch({ command: process.execPath, args, cwd: ctx.root, until, kills, log, stateDir: stateDir(ctx), disk });
   ctx.out(`watchman: ${summary.kills} kill(s), ${summary.crashes} crash(es)`);
   return summary.exitCode;
 }
@@ -226,11 +239,12 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   const dates = parseDates(values.dates);
   const ledger = new Ledger({ dir: stateDir(ctx) });
   const log = nightLog(ctx, ledger, until);
-  if (values.chaos !== undefined) return chaosNight(values, fleetPath, until, log, ctx);
+  const disk = diskKeeper(ctx, ledger, log);
+  if (values.chaos !== undefined) return chaosNight(values, fleetPath, until, disk, log, ctx);
 
   logRestart(ctx, ledger, log);
-  const { tools, signals, model } = crewSetup(ctx, ledger, log);
-  const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now };
+  const { tools, signals, model } = crewSetup(ctx, ledger, log, disk);
+  const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now, disk };
   const watch = { upstream: ctx.upstream ?? ((job: RepoJob) => upstreamHead(job)), intervalMs: watchIntervalMs(ctx.env), sleep: ctx.sleep ?? sleep };
   const result = await runNight({ fleet, until, dates, deps, signals, watch });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
@@ -275,10 +289,11 @@ async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
   const ledger = new Ledger({ dir: stateDir(ctx) });
   const echo = ctx.env.ECHO_LOG === '1' ? ctx.out : undefined;
   const log = createRunLog({ dir: runsDir(ctx), now: ctx.now, echo });
-  const { tools, model } = crewSetup(ctx, ledger, log);
+  const disk = diskKeeper(ctx, ledger, log);
+  const { tools, model } = crewSetup(ctx, ledger, log, disk);
   const scope = values.repo ?? 'every repo';
   log.write('crew', `regate starts: refusals of rule ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
-  const result = await regate({ ledger, log, tools, model, now: ctx.now }, values.repo);
+  const result = await regate({ ledger, log, tools, model, now: ctx.now, disk }, values.repo);
   const fixed = result.decided.filter((o) => o.status === 'fixed').length;
   const summary = `regate: ${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed`;
   log.write('crew', summary, { event: 'regate.end', reopened: result.reopened, decided: result.decided.length, fixed });

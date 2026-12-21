@@ -114,7 +114,9 @@ async function rerun({ job, commit }: Moved, options: WatchOptions, now: () => D
   const { deps } = options;
   deps.ledger.mark(rerunKey(job.repo), commit);
   const result = await beforeDeadline(runRepo({ ...job, commit }, deps), options.until, now);
-  if (result !== 'deadline') deps.log.write('crew', `watch: ${job.repo} re-run at ${commit.slice(0, 7)}: ${result}`, { event: 'watch.rerun', repo: job.repo, commit, result });
+  if (result === 'deadline') return result;
+  deps.log.write('crew', `watch: ${job.repo} re-run at ${commit.slice(0, 7)}: ${result}`, { event: 'watch.rerun', repo: job.repo, commit, result });
+  deps.disk?.release(job.repo);
   return result;
 }
 
