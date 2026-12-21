@@ -18,6 +18,7 @@ import {
   type AgentSpec,
   type AgentWorkflow,
   type AgentWorkflowCheckpoint,
+  type JsonValue,
   type ModelProvider,
   type ModelRequest,
   type ModelResponse,
@@ -461,7 +462,7 @@ async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
       return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn, ...notNarrowedOf({ notNarrowed }) };
     });
     // A bisect recorded by an older version has no foundOn: it was dated tonight.
-    dated.push({ foundOn, ...group, ...day });
+    dated.push({ ...group, ...day, foundOn: day.foundOn ?? foundOn });
   }
   const limit = maxFixesPerRepo();
   const groups: DatedGroup[] = dated
@@ -567,7 +568,7 @@ function crewTool(name: CrewStep, deps: CrewDeps, run: (args: Args) => Promise<o
     annotations: { idempotent: true },
     execute: async (args: Args) => {
       try {
-        return await withStepTimeout(Promise.resolve().then(() => run(args)), limitMs);
+        return (await withStepTimeout(Promise.resolve().then(() => run(args)), limitMs)) as JsonValue;
       } catch (error) {
         const repo = (args.job as RepoJob).repo;
         const timedOut = error instanceof StepTimeoutError;

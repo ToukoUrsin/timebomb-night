@@ -233,7 +233,7 @@ test('the Scout keeps the fleet order without calling the model when a repo has 
 test('a step that outlives the step timeout is stopped, logged, and its repo marked failed', async () => {
   const deps = setup();
   // A slow step holds a handle (like a running suite), far longer than the 50 ms limit.
-  deps.tools.traveller = () => new Promise((resolve) => setTimeout(resolve, 2_000));
+  deps.tools.traveller = () => new Promise<never>(() => setTimeout(() => undefined, 2_000));
   deps.stepTimeoutMs = 50;
   assert.equal(await runRepo(JOB, deps), 'failed');
   assert.equal(deps.ledger.job(JOB.repo)?.status, 'failed');

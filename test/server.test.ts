@@ -14,6 +14,11 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+/** The JSON a route answers, loosely typed for assertions. */
+async function getJson(url: string): Promise<any> {
+  return (await fetch(url)).json();
+}
+
 async function withServer(env: NodeJS.ProcessEnv, check: (base: string, root: string) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'tbn-server-'));
   const server = nightServer({ root, env, now: () => new Date('2026-12-21T20:00:00Z') });
@@ -40,7 +45,7 @@ test('the page, the health check and a live report from the ledger and the event
     night(root);
     assert.match(await (await fetch(`${base}/`)).text(), /The longest night/);
     assert.equal((await fetch(`${base}/healthz`)).status, 200);
-    const report = await (await fetch(`${base}/api/report`)).json();
+    const report = await getJson(`${base}/api/report`);
     assert.equal(report.final, false);
     assert.deepEqual(report.current, { repo: 'acme/pki', step: 2, of: 7 });
     assert.equal(report.found[0].group, 'test/cert.js@2027-01-01');
@@ -57,7 +62,7 @@ test('an interruption is a short line for the page, with the full line as its de
     const trace = 'crew crashed: TypeError: x is undefined\n    at run (src/crew.ts:10:3)\n'.repeat(10);
     log.write('system', trace, { event: 'gave-up' });
     log.write('system', 'process stopped', { event: 'stopped' });
-    const report = await (await fetch(`${base}/api/report`)).json();
+    const report = await getJson(`${base}/api/report`);
     const [crash, stop] = report.interruptions;
     assert.equal(crash.text, '18:00 system crew crashed: TypeError: x is undefined');
     assert.match(crash.detail, /at run \(src\/crew\.ts:10:3\)/);
@@ -76,11 +81,11 @@ test('the written report.json wins over the live numbers; /api/events pages by l
   await withServer({}, async (base, root) => {
     night(root);
     writeJsonAtomic(join(root, 'runs', 'report.json'), { opening: 'A quiet night.', found: [] });
-    const report = await (await fetch(`${base}/api/report`)).json();
+    const report = await getJson(`${base}/api/report`);
     assert.equal(report.final, true);
     assert.equal(report.opening, 'A quiet night.');
     assert.deepEqual(report.found, []);
-    const page = await (await fetch(`${base}/api/events?since=3`)).json();
+    const page = await getJson(`${base}/api/events?since=3`);
     assert.equal(page.next, 4);
     assert.deepEqual(page.events.map((e: { message: string }) => e.message), ['picked up again from step 2 of 7 (acme/pki)']);
     assert.equal((await fetch(`${base}/nope`)).status, 404);

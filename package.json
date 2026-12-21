@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p .",
     "night": "node src/cli.ts night",
     "numbers": "node src/cli.ts numbers",
     "try": "node scripts/try.ts"
@@ -17,5 +18,9 @@
     "@future-agi/omega-core": "^1.8.0",
     "@future-agi/omega-memory": "^1.8.0",
     "@future-agi/omega-sdk": "^1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
   }
 }

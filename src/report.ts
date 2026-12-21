@@ -285,7 +285,7 @@ const toRefused = ({ repo, group, attempts, rule, reason, detail, pr, sonarProje
 const readRetry = (item: unknown) =>
   isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result) ? { repo: item.repo, attempt: item.attempt, result: item.result } : undefined;
 const readCannotRun = (item: unknown) =>
-  isObject(item) && isText(item.repo) ? { repo: item.repo, ...shortReason(String(item.reason ?? ''), isText(item.detail) ? item.detail : undefined) } : undefined;
+  isObject(item) && isText(item.repo) ? { repo: item.repo, ...withDetail(isText(item.detail) ? item.detail : String(item.reason ?? '')) } : undefined;
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
 
 // ---------- the ledger ----------

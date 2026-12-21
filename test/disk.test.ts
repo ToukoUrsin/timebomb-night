@@ -108,7 +108,7 @@ test('a repo that stops on a full disk is "skipped: no disk space", never crashe
         throw new NoDiskSpaceError('no disk space: 100 MB free, MIN_FREE_MB is 900');
       },
     },
-    disk: { release: (repo) => (released.push(repo), 0), takeShortage: () => [short, (short = false)][0] },
+    disk: { release: (repo) => (released.push(repo), 0), takeShortage: () => [short, (short = false)][0], freeUp: () => undefined },
     now: () => new Date('2026-12-20T23:00:00Z'),
   };
   assert.equal(await runRepo(JOB, deps), 'no-disk');

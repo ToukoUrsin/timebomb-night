@@ -29,12 +29,12 @@ test('the night\'s errors are classed: the machine, the network, a registry or t
 });
 
 test('an older failed record without a class is classed from its error; a crash quarantine is infrastructure', () => {
-  const failed = (detail: Record<string, unknown>) => ({ repo: 'a/b', status: 'failed' as const, updatedAt: '', detail });
+  const failed = (detail: Record<string, unknown>) => ({ repo: 'a/b', status: 'failed' as const, step: 0, updatedAt: '', detail });
   assert.equal(failureOf(failed({ error: ENOSPC })), 'infrastructure');
   assert.equal(failureOf(failed({ error: 'boom' })), 'code');
   assert.equal(failureOf(failed({ error: 'boom', quarantined: true })), 'infrastructure');
   assert.equal(failureOf(failed({ error: ENOSPC, failure: 'code' })), 'code', 'the stored class wins');
-  assert.equal(failureOf({ repo: 'a/b', status: 'done', updatedAt: '', detail: {} }), undefined);
+  assert.equal(failureOf({ repo: 'a/b', status: 'done', step: 0, updatedAt: '', detail: {} }), undefined);
   assert.equal(failureReason(failed({ error: ENOSPC })), 'no disk space');
   assert.equal(failureReason(failed({ error: 'x', quarantined: true })), 'crashed the crew');
 });
@@ -107,7 +107,7 @@ test('infrastructure failures get at most 2 retries; code failures none; the rep
   assert.ok(data);
   assert.deepEqual(data.repos.couldNotSetUp, [{ repo: JOB.repo, reason: 'no disk space' }]);
   assert.deepEqual([data.repos.checked, data.repos.failed], [1, ['acme/code']], 'never counted as checked');
-  const markdown = renderMarkdown(data);
+  const markdown = renderMarkdown(data, 'A night.');
   assert.match(markdown, /Could not set up tonight \(infrastructure, not counted as checked\): 1, acme\/pki\.js \(no disk space\)/);
   assert.match(markdown, /acme\/pki\.js retry 1: failed; acme\/pki\.js retry 2: failed/);
 });

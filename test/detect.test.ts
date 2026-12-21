@@ -96,7 +96,7 @@ test('Node: mocha with ts-node or tsx tries once more without type checks, then 
 });
 
 test('the fallback fitting how the run today failed is next; the ones before it are dropped', () => {
-  const plan = { language: 'javascript', install: '', format: 'mocha', ...(nodeTest({ scripts: { test: 'mocha' }, devDependencies: { tsx: '^4' } }) as SuitePlan) } as SuitePlan;
+  const plan = nodeTest({ scripts: { test: 'mocha' }, devDependencies: { tsx: '^4' } }) as SuitePlan;
   assert.equal(nextFallback(plan, { results: true, exitCode: 1, output: '0 passing, 3 failing' }), undefined);
   const typed = nextFallback(plan, { results: false, exitCode: 1, output: 'TSError: ⨯ Unable to compile TypeScript:\nerror TS2322' });
   assert.equal(typed?.fallback.name, 'transpile only');
@@ -117,7 +117,7 @@ test('Node: a suite that cannot import a file of the repo runs the build-like sc
   assert.equal((nodeTest({ scripts: { test: 'make check', pretest: 'node gen.js' } }) as SuitePlan).fallbacks, undefined, 'npm test runs its pretest itself');
   const dir = '/data/work/commenthol_date-holidays';
   const output = `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${dir}/src/data.js' imported from ${dir}/src/Holidays.js`;
-  const plan = { language: 'javascript', install: '', ...holidays };
+  const plan = holidays;
   assert.equal(nextFallback(plan, { results: true, exitCode: 1, output, dir })?.fallback.name, 'npm run build');
   assert.equal(nextFallback(plan, { results: true, exitCode: 1, output, dir: '/elsewhere' }), undefined, 'outside the checkout');
   assert.equal(missingRepoFile(output.replace('/src/data.js', '/node_modules/x/index.js')), undefined, 'a dependency is not built');
