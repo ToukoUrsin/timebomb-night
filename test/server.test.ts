@@ -63,7 +63,11 @@ test('an interruption is a short line for the page, with the full line as its de
     assert.match(crash.detail, /at run \(src\/crew\.ts:10:3\)/);
     assert.deepEqual(stop, { text: '18:00 system process stopped' });
     const page = await (await fetch(`${base}/`)).text();
-    assert.match(page, /<summary>full error<\/summary><pre class="err">/);
+    assert.match(page, /from '\/page\.js'/);
+    const script = await fetch(`${base}/page.js`);
+    assert.equal(script.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.match(await script.text(), /<summary>full error<\/summary><pre class="err">/);
+    assert.match(await (await fetch(`${base}/brief.js`)).text(), /export function brief/);
     assert.doesNotMatch(page, /<details class="full"[^>]* open>/);
   });
 });
