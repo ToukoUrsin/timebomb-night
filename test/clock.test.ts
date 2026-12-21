@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,10 +29,28 @@ import {
   DISMISS_REASON,
   timeTravel,
   wallClock,
+  inFiles,
+  pathCandidates,
+  testFilePath,
   type SuiteRun,
   type TestResults,
 } from '../src/clock.ts';
 import type { ProcessRequest, ProcessResult } from '../src/process.ts';
+
+// ---------- test file paths ----------
+
+test('a dotted JUnit classname maps to its module file, dropping the class and method until a file exists', () => {
+  assert.deepEqual(pathCandidates('tests.test_parser'), ['tests.test_parser', 'tests/test_parser.py', 'tests.py']);
+  assert.deepEqual(pathCandidates('test/cert.js'), ['test/cert.js']);
+  assert.deepEqual(pathCandidates('tests/test_parser.py'), ['tests/test_parser.py']);
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-paths-'));
+  mkdirSync(join(dir, 'src', 'croniter', 'tests'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'croniter', 'tests', 'test_croniter.py'), '');
+  assert.equal(testFilePath('src.croniter.tests.test_croniter.CroniterTest', dir), 'src/croniter/tests/test_croniter.py');
+  assert.equal(testFilePath('src.croniter.tests.test_other', dir), undefined);
+  assert.ok(inFiles('src.croniter.tests.test_croniter.CroniterTest::test_init_no_start_time', ['src/croniter/tests/test_croniter.py']));
+  assert.ok(!inFiles('tests.test_tz::test_utc', ['tests/test_parser.py']));
+});
 
 // ---------- parsers ----------
 

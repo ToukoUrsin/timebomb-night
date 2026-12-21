@@ -4,8 +4,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
-import { firstFailingDay } from './bisect.ts';
-import { TODAY, clockCommandLine, dismissal, fileOf, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
+import { TODAY, clockCommandLine, dismissal, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
 import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
@@ -139,7 +139,7 @@ export function gateRun(diff: string, group: DatedGroup, fix: string): GateRun {
   if (paths.length && !others.length && !group.suiteLevel) {
     const files = parseDiff(diff).flatMap((file) => file.newPath ?? []);
     const gatePath = `test files only: the fix changes only test files (${listed(paths)}), so those run at every date`;
-    return { fix, files, mustPass: group.testIds.filter((id) => files.includes(fileOf(id))), gatePath };
+    return { fix, files, mustPass: group.testIds.filter((id) => inFiles(id, files)), gatePath };
   }
   const changes = others.length ? `the fix changes ${listed(others)}` : 'the fix changes no file';
   const why = group.suiteLevel ? 'the group is suite-level (only the exit code is known)' : changes;
@@ -169,7 +169,7 @@ const alreadyFailingOf = (checked: Checked) => (checked.alreadyFailing?.length ?
 /** The baseline of only these files' tests (all of it when `files` is unset). */
 function onlyFiles(before: Record<string, TestResults>, files?: string[]): Record<string, TestResults> {
   if (!files) return before;
-  const keep = (results: TestResults) => Object.fromEntries(Object.entries(results).filter(([id]) => files.includes(fileOf(id))));
+  const keep = (results: TestResults) => Object.fromEntries(Object.entries(results).filter(([id]) => inFiles(id, files)));
   return Object.fromEntries(Object.entries(before).map(([date, results]) => [date, keep(results)]));
 }
 
@@ -194,7 +194,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
   const repoDir = (job: RepoJob) => join(workDir, safeName(job.repo));
   const venv = (job: RepoJob) => join(workDir, 'venvs', safeName(job.repo));
   const worktree = (job: RepoJob, group: BombGroup) => join(workDir, 'fixes', safeName(job.repo), testSlug(group.id));
-  const filesOf = (group: BombGroup) => (group.file ? [group.file] : undefined);
+  /** The group's test file as a path in the clone (a dotted Python module name becomes its file), for narrowed runs. */
+  const filesOf = (job: RepoJob, group: BombGroup) => (group.file ? [testFilePath(group.file, repoDir(job)) ?? group.file] : undefined);
   const say = (role: string, job: RepoJob) => (message: string, data: Record<string, unknown>) =>
     options.log?.write(role, `${job.repo}: ${message}`, { repo: job.repo, ...data });
 
@@ -383,6 +384,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return once(unit, () => timedRun(job, unit, cwd), { describe: (t) => `${failedCount(t.results)} in ${duration(t.ms)}` });
   }
 
+  /**
+   * A unit narrowed to files that gave no results runs once more on the whole suite (a probe or gate run with no
+   * results says nothing); returns the value and the unit that gave it.
+   */
+  async function wholeSuiteOnce<T>(job: RepoJob, unit: Unit, attempt: (unit: Unit) => Promise<T>, results: (value: T) => TestResults | null): Promise<{ value: T; unit: Unit }> {
+    const value = await attempt(unit);
+    if (results(value) || !unit.files) return { value, unit };
+    const whole: Unit = { ...unit, files: undefined, label: `${unit.label} on the whole suite` };
+    say(unit.role, job)(`${unit.label}: no results from ${listed(unit.files)}; once more with the whole suite`, { event: 'suite.no-results', at: unit.at, files: unit.files });
+    return { value: await attempt(whole), unit: whole };
+  }
+
+  /** A narrowed unit and its whole-suite fallback (both cleared by a regate). */
+  const withWholeSuite = (unit: Unit): Unit[] => (unit.files ? [unit, { ...unit, files: undefined }] : [unit]);
+
   /** Stage c's run of the fix (keyed by the hash of its diff) at one date: the whole suite or the changed test files. */
   function gateUnit(job: RepoJob, group: DatedGroup, run: GateRun, date: string): Unit {
     const what = run.files ? `the gate run of ${run.files.length} changed test file(s)` : 'the gate run';
@@ -391,7 +407,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   /** Stage b's run of the group's own files on the fix at one date. */
   function groupUnit(job: RepoJob, group: DatedGroup, fix: string, date: string): Unit {
-    return { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files: filesOf(group), ...clockOf(group), label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
+    return { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files: filesOf(job, group), ...clockOf(group), label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
   }
 
   /**
@@ -414,22 +430,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
    * Stage b: the group's own files at its first failing date and at today, on the fix. Returns the problems and the
    * run at today, which the speed check compares.
    */
-  async function groupChecked(job: RepoJob, cwd: string, group: DatedGroup, fix: string, counts: GateRunCount[]): Promise<{ problems: string[]; today?: TimedResults }> {
-    const files = filesOf(group);
-    if (!files) return { problems: [] };
-    const runs: Record<string, TimedResults> = {};
+  async function groupChecked(job: RepoJob, cwd: string, group: DatedGroup, fix: string, counts: GateRunCount[]): Promise<{ problems: string[]; today?: TimedResults; files?: string[] }> {
+    if (!filesOf(job, group)) return { problems: [] };
+    let today: { value: TimedResults; unit: Unit } | undefined;
     for (const date of [group.firstFailingDate, TODAY]) {
-      runs[date] = await timedOnce(job, groupUnit(job, group, fix, date), cwd);
-      counts.push(counted(`The group's file ${group.file}`, date, runs[date].results));
-      const problems = groupProblems(runs[date].results, group.testIds, date);
+      const ran = await wholeSuiteOnce(job, groupUnit(job, group, fix, date), (unit) => timedOnce(job, unit, cwd), (t) => t.results);
+      counts.push(counted(ran.unit.files ? `The group's file ${group.file}` : 'Whole suite (no results from the group\'s file)', date, ran.value.results));
+      const problems = groupProblems(ran.value.results, group.testIds, date);
       if (problems.length) return { problems };
+      today = ran;
     }
-    return { problems: [], today: runs[TODAY] };
+    return { problems: [], today: today?.value, files: today?.unit.files };
   }
 
   /** Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. */
-  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults): Promise<{ problems: string[]; speed: SpeedCheck }> {
-    const files = filesOf(group);
+  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults, files?: string[]): Promise<{ problems: string[]; speed: SpeedCheck }> {
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, ...clockOf(group), label: `the run of ${groupLabel(group)} at today before the fix` };
     const speed = { beforeMs: (await timedOnce(job, unit, repoDir(job))).ms, afterMs: withFix.ms };
     return { problems: speedProblems(speed.beforeMs, speed.afterMs), speed };
@@ -454,7 +469,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const found = { gatePath: run.gatePath, runs, alreadyFailing: notes };
     if (suite.length) return { problems: suite, rule: refusalRule(suite, []), ...found };
     if (!grouped.today) return { problems: [], ...found };
-    const { problems, speed } = await speedChecked(job, group, grouped.today);
+    const { problems, speed } = await speedChecked(job, group, grouped.today, grouped.files);
     return { problems, rule: problems.length ? 'slower-suite' : undefined, ...found, speed };
   }
 
@@ -540,7 +555,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string, checked: Checked, explanation: string) {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
-    const inclusions = scanFiles(diff, group.file);
+    const inclusions = scanFiles(diff, filesOf(job, group)?.[0] ?? '');
     await sonarBaseline(job, projectKey, inclusions);
     const branch = fixBranch(job.repo, group.id);
     const name = groupLabel(group);
@@ -581,21 +596,35 @@ export function realTools(options: RealToolsOptions): CrewTools {
     /** Day-precise binary search between the group's last passing run date and its first failing one, on its files only. */
     async bisect(job, group) {
       await restoredClone(job, 'bisector');
-      const start = group.passesAt === TODAY ? (options.now ?? (() => new Date()))() : new Date(group.passesAt);
+      const now = (options.now ?? (() => new Date()))();
+      const start = group.passesAt === TODAY ? now : new Date(group.passesAt);
+      const fails = await prober(job, group);
+      try {
+        const first = await firstFailingDay(start, new Date(group.failsAt), (at) => fails(at, 'probe'));
+        return await accepted(job, group, first, now, fails);
+      } catch (error) {
+        if (!(error instanceof NoProbeResults)) throw error;
+        const kept = notNarrowed(group.failsAt, error.message);
+        say('bisector', job)(`${groupLabel(group)}: ${kept.notNarrowed}; keeping the traveller's date ${dayOf(group.failsAt)}`, { event: 'bisect.not-narrowed', groupId: group.id, reason: error.message });
+        return kept;
+      }
+    },
+
+    /**
+     * True when the group's stored first failing date came from a probe that gave no results and no whole-suite run
+     * of that probe gave any: an older bisect counted it as failing.
+     */
+    async probedWithoutResults(job, group) {
+      if (group.notNarrowed) return false;
+      await restoredClone(job, 'bisector');
       const commit = await commitOf(repoDir(job));
-      const files = filesOf(group);
-      const failsIn = (results: TestResults | null) => group.testIds.filter((id) => results?.[id] !== 'pass');
-      const describe = (results: TestResults | null) => `${failsIn(results).length} of ${group.testIds.length} test(s) of ${groupLabel(group)} fail`;
-      const fails = async (at: Date, faketime?: 'faketime') => {
-        const day = dayOf(at.toISOString());
-        const how = faketime ? ' under libfaketime' : '';
-        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), files, ...(faketime && { clock: faketime }), label: `the probe of ${groupLabel(group)} at ${day}${how}` };
-        return failsIn(await resultsOnce(job, unit, repoDir(job), describe)).length > 0;
+      const saved = (files: string[] | undefined) => {
+        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: group.firstFailingDate, files, label: '' };
+        const record = options.ledger.record<{ value?: TestResults | null; cleared?: string }>(unitKey(unit));
+        return record && !record.cleared ? record.value : undefined;
       };
-      const first = await firstFailingDay(start, new Date(group.failsAt), (at) => fails(at));
-      // The Node offset finds the day fast; a confirmed group's first day must also fail under libfaketime.
-      if (!group.confirmedBy || first.getTime() === Date.parse(group.failsAt) || (await fails(first, 'faketime'))) return first.toISOString();
-      return group.failsAt;
+      const narrowed = [group.file ? [group.file] : undefined, filesOf(job, group)].filter((files) => files);
+      return narrowed.some((files) => saved(files) === null) && !saved(undefined);
     },
 
     async fix(job, group, diagnosis, handBack, attempt) {
@@ -627,7 +656,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       if (!saved) return undefined;
       const fix = shortHash(saved.diff);
       const run = gateRun(saved.diff, group, fix);
-      const fileRuns = filesOf(group) ? [group.firstFailingDate, TODAY].map((date) => groupUnit(job, group, fix, date)) : [];
+      const fileRuns = filesOf(job, group) ? [group.firstFailingDate, TODAY].flatMap((date) => withWholeSuite(groupUnit(job, group, fix, date))) : [];
       const units = [...fileRuns, ...gateDates(group, before).map((date) => gateUnit(job, group, run, date))];
       const cleared = units.filter((unit) => clearUnit(options.ledger, unit, REOPENED)).length;
       const message = `re-opened the gate of ${groupLabel(group)}: ${cleared} gate run(s) cleared, Tirion's saved diff gated again`;
@@ -660,6 +689,44 @@ export function realTools(options: RealToolsOptions): CrewTools {
   };
   return tools;
 
+  /**
+   * The Bisector's probe of the group's files at a date: true when one of its tests fails. A probe without results
+   * runs once more on the whole suite; still none: NoProbeResults (never counted as failing).
+   */
+  async function prober(job: RepoJob, group: BombGroup) {
+    const commit = await commitOf(repoDir(job));
+    const files = filesOf(job, group);
+    const failsIn = (results: TestResults | null) => group.testIds.filter((id) => results?.[id] !== 'pass');
+    const describe = (results: TestResults | null) => (results ? `${failsIn(results).length} of ${group.testIds.length} test(s) of ${groupLabel(group)} fail` : 'no results');
+    const how = { probe: '', 'probe-again': ' again', faketime: ' under libfaketime' };
+    return async (at: Date, kind: keyof typeof how): Promise<boolean> => {
+      const day = dayOf(at.toISOString());
+      const clock = kind === 'faketime' ? { clock: 'faketime' as const } : {};
+      const unit: Unit = { role: 'bisector', repo: job.repo, kind: kind === 'faketime' ? 'probe' : kind, commit, at: at.toISOString(), files, ...clock, label: `the probe of ${groupLabel(group)} at ${day}${how[kind]}` };
+      const { value } = await wholeSuiteOnce(job, unit, (u) => resultsOnce(job, u, repoDir(job), describe), (r) => r);
+      if (!value) throw new NoProbeResults(`no results at ${day} from ${groupLabel(group)} nor from the whole suite`);
+      return failsIn(value).length > 0;
+    };
+  }
+
+  /**
+   * The bisect's first failing day, checked: within NEAR_MS of now it is probed once more (a bomb failing at every
+   * future date is suspicious), and a confirmed group's first day must also fail under libfaketime.
+   */
+  async function accepted(job: RepoJob, group: BombGroup, first: Date, now: Date, fails: Awaited<ReturnType<typeof prober>>): Promise<Bisected> {
+    if (first.getTime() === Date.parse(group.failsAt)) return { firstFailingDate: group.failsAt };
+    const day = dayOf(first.toISOString());
+    if (first.getTime() - now.getTime() <= NEAR_MS) {
+      const again = await fails(first, 'probe-again');
+      const what = again ? 'it failed again, accepted' : 'it passed this time';
+      say('bisector', job)(`${groupLabel(group)}: first failing date ${day} is within 2 days of now; probed it once more: ${what}`, { event: 'bisect.near', groupId: group.id, again });
+      if (!again) return notNarrowed(group.failsAt, `the probe at ${day} failed, then passed when run again`);
+    }
+    // The Node offset finds the day fast; a confirmed group's first day must also fail under libfaketime.
+    if (!group.confirmedBy || (await fails(first, 'faketime'))) return { firstFailingDate: first.toISOString() };
+    return { firstFailingDate: group.failsAt };
+  }
+
   /** Tirion's run on one group in its worktree; returns a short summary and Tirion's own words about the fix. */
   async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<TirionNote> {
       const dir = worktree(job, group);
@@ -669,11 +736,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
         return { summary: NO_TIRION, explanation: NO_TIRION };
       }
       await install(job, dir, 'fixer');
-      const failing = suite(job, dir, filesOf(group), clockOf(group).clock);
+      const files = filesOf(job, group);
+      const failing = suite(job, dir, files, clockOf(group).clock);
       const task = fixerTask({
         repo: job.repo,
         testIds: group.testIds,
-        files: filesOf(group) ?? [],
+        files: files ?? [],
         firstFailingDate: group.firstFailingDate,
         failingCommand: clockCommandLine(failing.command, new Date(group.firstFailingDate), failing.clock ?? 'faketime', env),
         diagnosis,

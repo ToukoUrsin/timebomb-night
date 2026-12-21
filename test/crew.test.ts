@@ -113,6 +113,27 @@ test('regate re-opens only the refusals of rule a, gates the saved fix again wit
   assert.deepEqual(repeats(events(deps.dir)), []);
 });
 
+test('regate bisects a group dated by probes without results again before gating it, and keeps the new date', async () => {
+  const deps = { ...setup(), stateDir: undefined };
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  assert.equal(await runRepo(JOB, deps), 'done');
+  const kept = { firstFailingDate: '2027-01-01T00:00:05.000Z', notNarrowed: 'first failing date not narrowed (no results)' };
+  const bisected: string[] = [];
+  deps.tools = {
+    ...fakeTools(deps.callsFile, { suiteRefusal: true }),
+    probedWithoutResults: async (_job, group) => !group.notNarrowed,
+    bisect: async (_job, group) => (bisected.push(group.id), kept),
+  };
+  const result = await regate(deps);
+  assert.deepEqual(bisected, ['test/b.js@2027-01-01']);
+  assert.equal(result.decided[0].daysOfWarning, 11, 'the gate saw the moved date (10 days of warning before)');
+  type Found = { group: string; firstFailingDate: string; notNarrowed?: string };
+  const b = (deps.ledger.get(`found:${JOB.repo}`) as Found[]).find((g) => g.group === 'test/b.js@2027-01-01');
+  assert.deepEqual([b?.firstFailingDate, b?.notNarrowed], [kept.firstFailingDate, kept.notNarrowed]);
+  assert.equal((deps.ledger.get(`bisect:${JOB.repo}:test/b.js@2027-01-01`) as Found).firstFailingDate, kept.firstFailingDate);
+  assert.equal(events(deps.dir).filter((e) => e.data?.event === 'regate.rebisected').length, 1);
+});
+
 test('regate first checks earlier Node-offset groups under libfaketime: a dismissed refusal drops out, a confirmed group moves to its libfaketime date', async () => {
   const deps = { ...setup(), stateDir: undefined };
   deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });

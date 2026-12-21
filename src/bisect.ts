@@ -1,4 +1,18 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** A first failing date this close to now is probed once more before it is accepted. */
+export const NEAR_MS = 2 * DAY_MS;
+
+/** Thrown by a probe that got no results even from the whole suite: the bisect stops, its date is not narrowed. */
+export class NoProbeResults extends Error {}
+
+/** What the Bisector says about a group: its first failing date, and why it was not narrowed when it was not. */
+export interface Bisected {
+  firstFailingDate: string;
+  notNarrowed?: string;
+}
+
+/** The traveller's date kept, the reason said: "first failing date not narrowed (reason)". */
+export const notNarrowed = (failsAt: string, reason: string): Bisected => ({ firstFailingDate: failsAt, notNarrowed: `first failing date not narrowed (${reason})` });
 
 /**
  * Binary search for the first day the predicate fails, between `start` (known to pass)

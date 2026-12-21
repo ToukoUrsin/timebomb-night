@@ -47,6 +47,22 @@ function testKey(file: string | undefined, title: string): string {
 /** The file part of a "file::title" test id ("" when there is none). */
 export const fileOf = (testId: string) => (testId.includes('::') ? testId.slice(0, testId.indexOf('::')) : '');
 
+/**
+ * The paths a test file name may stand for: itself, and for a JUnit-style dotted name (pytest's classname, "a.b.C")
+ * the module path with trailing components (class, method) dropped one by one: a/b/C.py, a/b.py, a.py.
+ */
+export function pathCandidates(name: string): string[] {
+  if (!name || name.includes('/') || name.endsWith('.py')) return [name];
+  const parts = name.split('.');
+  return [name, ...parts.map((_, i) => `${parts.slice(0, parts.length - i).join('/')}.py`)];
+}
+
+/** The file in `cwd` a test file name stands for (see pathCandidates); undefined when none exists. */
+export const testFilePath = (name: string, cwd: string) => pathCandidates(name).find((path) => path && existsSync(resolve(cwd, path)));
+
+/** True when the test id's file is one of these paths (by name or by its dotted module path). */
+export const inFiles = (testId: string, files: string[]) => pathCandidates(fileOf(testId)).some((path) => files.includes(path));
+
 function relFile(file: string, root?: string): string {
   return root && isAbsolute(file) ? relative(root, file) : file;
 }
@@ -674,12 +690,12 @@ export function narrowSuite(spec: SuiteSpec, files: string[]): SuiteSpec {
   return { ...spec, command: `${spec.command} ${files.map(shellQuote).join(' ')}` };
 }
 
-/** The test files of these "file::title" ids, when every one names a file in cwd; else undefined. */
+/** The test files of these "file::title" ids (dotted names as paths), when every one names a file in cwd; else undefined. */
 function testFiles(ids: string[], cwd: string): string[] | undefined {
   const files = new Set<string>();
   for (const id of ids) {
-    const file = fileOf(id);
-    if (!file || !existsSync(resolve(cwd, file))) return undefined;
+    const file = testFilePath(fileOf(id), cwd);
+    if (!file) return undefined;
     files.add(file);
   }
   return [...files].sort((a, b) => a.localeCompare(b));

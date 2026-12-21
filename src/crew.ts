@@ -22,6 +22,7 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from '@future-agi/omega-core';
+import type { Bisected } from './bisect.ts';
 import type { Bomb, Dismissal, ReportFormat, TestResults } from './clock.ts';
 import type { Disk } from './disk.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
@@ -106,6 +107,8 @@ export interface DatedGroup extends BombGroup {
   daysOfWarning: number;
   /** The day (YYYY-MM-DD) the Bisector dated the group. */
   foundOn: string;
+  /** Set when the Bisector kept the traveller's date: "first failing date not narrowed (reason)". */
+  notNarrowed?: string;
   /** False for the groups past MAX_FIXES_PER_REPO: found, not fixed tonight. */
   tonight: boolean;
 }
@@ -161,8 +164,10 @@ export interface BombOutcome {
 /** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */
 export interface CrewTools {
   traveller(job: RepoJob): Promise<TravelReport>;
-  /** The first failing day (ISO) of one bomb group, probing only its test files. */
-  bisect(job: RepoJob, group: BombGroup): Promise<string>;
+  /** The first failing day (ISO) of one bomb group, probing only its test files; why it was not narrowed when it was not. */
+  bisect(job: RepoJob, group: BombGroup): Promise<Bisected>;
+  /** True when the group's stored first failing date came from probes that gave no results: regate bisects it again. */
+  probedWithoutResults?(job: RepoJob, group: DatedGroup): Promise<boolean>;
   /** One Fixer run (Tirion) for one group and attempt; returns a short summary. */
   fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack: string | undefined, attempt: number): Promise<string>;
   /** The Gatekeeper for one group's current fix; merges when every rule holds. */
@@ -356,8 +361,10 @@ async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport
 
 const suiteLevelOf = (group: Pick<BombGroup, 'suiteLevel'>) => (group.suiteLevel ? { suiteLevel: true } : {});
 
+const notNarrowedOf = (group: Pick<DatedGroup, 'notNarrowed'>) => (group.notNarrowed ? { notNarrowed: group.notNarrowed } : {});
+
 const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...rest }: DatedGroup): FoundGroup =>
-  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...suiteLevelOf(rest), ...confirmationOf(rest) });
+  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...suiteLevelOf(rest), ...confirmationOf(rest), ...notNarrowedOf(rest) });
 
 // ---------- libfaketime confirmation of groups found under the Node offset ----------
 
@@ -436,7 +443,7 @@ export function ledgerGroups(repo: string, groups: DatedGroup[], deps: Pick<Crew
   return groups.flatMap((group) => {
     const known = byId.get(group.id);
     if (!known) return [];
-    return [{ ...group, firstFailingDate: known.firstFailingDate, daysOfWarning: known.daysOfWarning, ...confirmationOf(known) }];
+    return [{ ...group, firstFailingDate: known.firstFailingDate, daysOfWarning: known.daysOfWarning, ...confirmationOf(known), ...notNarrowedOf(known) }];
   });
 }
 
@@ -450,8 +457,8 @@ async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
   const dated: Array<Omit<DatedGroup, 'tonight'>> = [];
   for (const group of groupBombs(travel.bombs ?? [], travel.before ?? {})) {
     const day = await once(deps.ledger, `bisect:${job.repo}:${group.id}`, async () => {
-      const firstFailingDate = await deps.tools.bisect(job, group);
-      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn };
+      const { firstFailingDate, notNarrowed } = await deps.tools.bisect(job, group);
+      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn, ...notNarrowedOf({ notNarrowed }) };
     });
     // A bisect recorded by an older version has no foundOn: it was dated tonight.
     dated.push({ foundOn, ...group, ...day });
@@ -843,10 +850,11 @@ function savedNight(stateDir: string, repo: string): SavedNight | undefined {
 async function regateVerdict(outcome: BombOutcome, deps: CrewDeps, stateDir: string): Promise<{ night: SavedNight; group: DatedGroup; verdict: GateVerdict } | undefined> {
   const say = (text: string, event: string) => deps.log.write('gatekeeper', `${outcome.repo}: ${text}`, { repo: outcome.repo, event, groupId: outcome.group });
   const night = savedNight(stateDir, outcome.repo);
-  const group = night && ledgerGroups(outcome.repo, night.groups, deps).find((g) => g.id === outcome.group);
-  if (!night || !group) return void say(`${outcome.group} not re-opened: the checkpoint of its night is gone`, 'regate.skipped');
+  const known = night && ledgerGroups(outcome.repo, night.groups, deps).find((g) => g.id === outcome.group);
+  if (!night || !known) return void say(`${outcome.group} not re-opened: the checkpoint of its night is gone`, 'regate.skipped');
   say(`re-opened ${outcome.group}, refused by rule ${REGATE_RULE} at attempt ${outcome.attempts}: ${outcome.reason}`, 'regate.reopened');
   try {
+    const group = await rebisected(night.job, known, deps);
     const verdict = await deps.tools.regate(night.job, group, night.travel.before ?? {}, outcome.attempts);
     if (verdict) return { night, group, verdict };
     say(`${outcome.group} stays refused: no saved Tirion diff to gate again`, 'regate.skipped');
@@ -854,6 +862,24 @@ async function regateVerdict(outcome: BombOutcome, deps: CrewDeps, stateDir: str
     say(`${outcome.group} stays refused: the gate could not finish: ${message(error)}`, 'regate.skipped');
   }
   return undefined;
+}
+
+/**
+ * A group whose stored first failing date came from probes without results (counted as failing by an older bisect) is
+ * bisected again before it is gated: its bisect and found records move to the new date.
+ */
+async function rebisected(job: RepoJob, group: DatedGroup, deps: CrewDeps): Promise<DatedGroup> {
+  if (!(await deps.tools.probedWithoutResults?.(job, group))) return group;
+  const { firstFailingDate, notNarrowed } = await deps.tools.bisect(job, group);
+  const found = (deps.ledger.get(foundKey(job.repo)) as FoundGroup[] | undefined) ?? [];
+  // An undefined notNarrowed is dropped when the ledger writes JSON: the old mark goes.
+  const moved = (g: FoundGroup): FoundGroup => ({ ...redate(job.repo, g, firstFailingDate, deps), notNarrowed });
+  deps.ledger.mark(foundKey(job.repo), found.map((g) => (g.group === group.id ? moved(g) : g)));
+  const bisectKey = `bisect:${job.repo}:${group.id}`;
+  deps.ledger.mark(bisectKey, { ...(deps.ledger.get(bisectKey) as object | undefined), notNarrowed });
+  const why = notNarrowed ?? `first failing date ${firstFailingDate.slice(0, 10)}`;
+  deps.log.write('bisector', `${job.repo}: ${group.id} bisected again before the regate (its probes had no results): ${why}`, { repo: job.repo, event: 'regate.rebisected', groupId: group.id, firstFailingDate });
+  return ledgerGroups(job.repo, [group], deps)[0] ?? group;
 }
 
 /** The new decision of one re-opened group, replacing its verdict and outcome in the ledger (logged as a regate). */

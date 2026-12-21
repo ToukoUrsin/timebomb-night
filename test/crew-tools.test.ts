@@ -42,11 +42,18 @@ function fakeRunner(seen: ProcessRequest[]): ProcessRunner {
   };
 }
 
-function tools(seen: ProcessRequest[]) {
+/** `answer` replaces the fake process's result for the requests it answers (they are still seen). */
+function tools(seen: ProcessRequest[], answer: (request: ProcessRequest) => ProcessResult | undefined = () => undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'tbn-tools-'));
   const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
   const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
-  const options = { ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run: fakeRunner(seen), env: {}, log };
+  const fake = fakeRunner(seen);
+  const run: ProcessRunner = async (request) => {
+    const answered = answer(request);
+    if (answered) seen.push(request);
+    return answered ?? fake(request);
+  };
+  const options = { ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {}, log };
   return { job, log, tools: realTools({ ...options, now: () => new Date('2026-12-20T00:00:00Z') }) };
 }
 
@@ -289,12 +296,80 @@ test('the bisect probes only the group\'s test file, day by day, in a few faked 
   const { job, log, tools: t } = tools(seen);
   const bombs = [{ testId: 'test/cert.test.js::cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }];
   const first = await t.bisect(job, groupBombs(bombs, {})[0]);
-  assert.equal(first, '2026-12-21T00:00:00.000Z'); // every faked run fails in this fake
+  // Every faked run fails in this fake; a day this near is probed once more.
+  assert.deepEqual(first, { firstFailingDate: '2026-12-21T00:00:00.000Z' });
   const probes = seen.filter((r) => r.shell);
   assert.ok(probes.length > 0 && probes.length <= 10, `${probes.length} probes`);
   const clockLines = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.includes('clock: node date offset'));
   assert.equal(clockLines.length, probes.length, 'every probe logs how it moved the clock');
   assert.ok(probes.every((r) => r.command.endsWith(" 'test/cert.test.js'") && r.env?.TIMEBOMB_OFFSET_MS), probes.map((r) => r.command).join('\n'));
+  assert.match(readFileSync(log.humanPath, 'utf8'), /first failing date 2026-12-21 is within 2 days of now; probed it once more: it failed again, accepted/);
+});
+
+const NO_OUTPUT: ProcessResult = { exitCode: 1, stdout: '', stderr: 'collected 0 items', timedOut: false };
+const BOMB = [{ testId: 'test/cert.test.js::cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }];
+
+test('a probe with no results is never failing: the whole suite once, still none and the traveller\'s date is kept, not narrowed', async () => {
+  const seen: ProcessRequest[] = [];
+  const { job, log, tools: t } = tools(seen, (r) => (r.shell && r.env?.TIMEBOMB_OFFSET_MS ? NO_OUTPUT : undefined));
+  const bisected = await t.bisect(job, groupBombs(BOMB, {})[0]);
+  assert.equal(bisected.firstFailingDate, '2027-01-01T00:00:05.000Z');
+  assert.match(bisected.notNarrowed ?? '', /^first failing date not narrowed \(no results at \d{4}-\d\d-\d\d from test\/cert\.test\.js \(1 test\) nor from the whole suite\)$/);
+  const probes = seen.filter((r) => r.shell).map((r) => r.command.endsWith(" 'test/cert.test.js'"));
+  assert.deepEqual(probes, [true, false], 'one narrowed probe, then the whole suite once, then the bisect stops');
+  assert.match(readFileSync(log.humanPath, 'utf8'), /no results from test\/cert\.test\.js; once more with the whole suite/);
+});
+
+test('a near first failing day that passes when probed again is not accepted: the traveller\'s date is kept', async () => {
+  const seen: ProcessRequest[] = [];
+  const probedAt = new Map<string, number>();
+  const flaky = (r: ProcessRequest) => {
+    const offset = r.shell ? r.env?.TIMEBOMB_OFFSET_MS : undefined;
+    if (!offset) return undefined;
+    const at = new Date(Date.now() + Number(offset)).toISOString().slice(0, 10);
+    probedAt.set(at, (probedAt.get(at) ?? 0) + 1);
+    return probedAt.get(at) === 1 ? undefined : { exitCode: 0, stdout: TAP_TODAY.replace('cert valid', 'test/cert.test.js::cert valid'), stderr: '', timedOut: false };
+  };
+  const { job, tools: t } = tools(seen, flaky);
+  const bisected = await t.bisect(job, groupBombs(BOMB, {})[0]);
+  assert.equal(bisected.firstFailingDate, '2027-01-01T00:00:05.000Z');
+  assert.match(bisected.notNarrowed ?? '', /the probe at 2026-12-21 failed, then passed when run again/);
+});
+
+test('a dotted Python test file is probed as its module path in the clone', async () => {
+  const seen: ProcessRequest[] = [];
+  // The clone is there before the bisect asks for its commit.
+  const clone = (r: ProcessRequest) => {
+    if (r.args?.[0] !== 'rev-parse') return undefined;
+    const target = r.cwd ?? '';
+    mkdirSync(join(target, 'src', 'croniter', 'tests'), { recursive: true });
+    writeFileSync(join(target, 'src', 'croniter', 'tests', 'test_croniter.py'), '');
+    return { exitCode: 0, stdout: 'abc123\n', stderr: '', timedOut: false };
+  };
+  const { job, tools: t } = tools(seen, clone);
+  const id = 'src.croniter.tests.test_croniter.CroniterTest::test_init_no_start_time';
+  await t.bisect(job, groupBombs([{ testId: id, dates: ['2027-01-01T00:00:05.000Z'], output: '' }], {})[0]);
+  const probes = seen.filter((r) => r.shell);
+  assert.ok(probes.length && probes.every((r) => r.command.endsWith(" 'src/croniter/tests/test_croniter.py'")), probes.map((r) => r.command).join('\n'));
+});
+
+test('a gate run with no results for the group\'s file runs the whole suite once before it decides', async () => {
+  const seen: ProcessRequest[] = [];
+  const passing = 'TAP version 13\nok 1 - test/cert.test.js::cert valid\n1..1\n';
+  const answer = (r: ProcessRequest): ProcessResult | undefined => {
+    if (r.args?.[0] === 'diff') {
+      mkdirSync(r.cwd ?? '', { recursive: true });
+      return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+    }
+    if (!r.shell) return undefined;
+    return r.command.endsWith(" 'test/cert.test.js'") ? NO_OUTPUT : { exitCode: 0, stdout: passing, stderr: '', timedOut: false };
+  };
+  const { job, log, tools: t } = tools(seen, answer);
+  const before = { [TODAY]: { 'test/cert.test.js::cert valid': 'pass' as const } };
+  const verdict = await t.gate(job, dated(BOMB, before), before, 1);
+  assert.doesNotMatch(verdict.reason ?? '', /no results/);
+  const text = readFileSync(log.humanPath, 'utf8');
+  assert.match(text, /no results from test\/cert\.test\.js; once more with the whole suite/);
 });
 
 test('the gate checks the policy first: a date-bump is handed back once, then refused with rule b, no suite run, never publishing', async () => {

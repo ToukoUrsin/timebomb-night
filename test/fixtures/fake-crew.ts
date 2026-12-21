@@ -54,7 +54,7 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
     },
     async bisect(_job, group) {
       note(`bisect ${group.file}`);
-      return group.file === 'test/c.js' ? '2038-01-18T00:00:00.000Z' : '2026-12-31T00:00:00.000Z';
+      return { firstFailingDate: group.file === 'test/c.js' ? '2038-01-18T00:00:00.000Z' : '2026-12-31T00:00:00.000Z' };
     },
     async fix(_job, group, _diagnosis, handBack, _attempt) {
       note(`fix ${group.file}${handBack ? ' handback' : ''}`);
