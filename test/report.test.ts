@@ -160,6 +160,34 @@ test('report.json of any shape reads as a report: missing parts are empty, unrea
   assert.equal(readReportJson(null).generatedAt, '');
 });
 
+const SONAR_TRACE = [
+  'the gate could not finish: sonar-scanner failed (exit 1): at org.sonar.scanner.bootstrap.ScannerMain.main(ScannerMain.java:64)',
+  '[INFO] Sensor JavaScript/TypeScript analysis [javascript]',
+  'Caused by: org.sonar.plugins.javascript.nodejs.NodeCommandException: Failed to start the bridge server (300s timeout)',
+  'at org.sonar.plugins.javascript.nodejs.NodeCommand.start(NodeCommand.java:77)',
+].join(' | ');
+const NPM_LOG = `npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\n${'npm error peer dep\n'.repeat(20)}`;
+
+test('long reasons are short in the report and the markdown; the full text is kept in report.json as "detail"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-report-brief-'));
+  mkdirSync(join(dir, 'jobs'));
+  writeFileSync(join(dir, 'jobs', 'b_b.json'), JSON.stringify({ repo: 'b/b', status: 'cannot-run', step: 2, updatedAt: 'x', detail: { reason: NPM_LOG } }));
+  writeFileSync(join(dir, 'keys.json'), JSON.stringify({
+    'outcome:a/a': { repo: 'expressjs/session', group: 'test/session.js@2027-01-01', status: 'refused', attempts: 1, rule: 'error', reason: SONAR_TRACE },
+  }));
+  const written = await writeReport({ ledger: new Ledger({ dir }), eventsPath: join(dir, 'none.jsonl'), dir: join(dir, 'runs'), now: NOW });
+  const short = 'the gate could not finish: sonar-scanner failed (exit 1): NodeCommandException: Failed to start the bridge server (300s timeout)';
+  assert.deepEqual(written.data?.refused.map((r) => [r.reason, r.detail]), [[short, SONAR_TRACE]]);
+  assert.deepEqual(written.data?.repos.cannotRun, [{ repo: 'b/b', reason: 'npm error code ERESOLVE: ERESOLVE unable to resolve dependency tree', detail: NPM_LOG }]);
+  const md = readFileSync(written.markdownPath, 'utf8');
+  assert.ok(md.includes(`| ${short} |`));
+  assert.ok(md.includes('b/b (npm error code ERESOLVE: ERESOLVE unable to resolve dependency tree)'));
+  assert.ok(!md.includes('ScannerMain') && !md.includes('peer dep'));
+  const json = JSON.parse(readFileSync(written.jsonPath, 'utf8'));
+  assert.equal(json.refused[0].detail, SONAR_TRACE);
+  assert.deepEqual(readReportJson(json).refused, written.data?.refused);
+});
+
 test('an exit-code suite\'s group reads back as suite-level and is marked so in every table', () => {
   const found = { repo: 'a/a', group: 'npm test@2027-01-01', testIds: ['npm test'], firstFailingDate: '2026-12-31T00:00:00.000Z', daysOfWarning: 10, suiteLevel: true };
   const data = readReportJson({ generatedAt: '2026-12-21T07:24:00Z', found: [found], refused: [{ repo: 'a/a', group: 'npm test@2027-01-01', suiteLevel: true, rule: 'b policy' }] });

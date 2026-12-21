@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { withDetail } from './brief.ts';
 import { CREW_STEPS } from './crew.ts';
 import { Ledger, readJson } from './ledger.ts';
 import { formatLine, type LogEvent } from './log.ts';
@@ -48,6 +49,12 @@ export function eventTicks(events: LogEvent[]): Array<{ ts: string; kind: TickKi
 /** Events for "what went wrong": stops, where the crew picked up again, give-ups and report errors. */
 const INTERRUPTIONS = new Set(['stopped', 'picked-up', 'gave-up', 'report.error']);
 
+/** An interruption's line for the page: its short form as text, the full line as its detail. */
+function interruption(line: string): { text: string; detail?: string } {
+  const { reason, detail } = withDetail(line);
+  return { text: reason, ...(detail && { detail }) };
+}
+
 /** What the page shows: runs/report.json when the night wrote one, on top of the live numbers from the ledger. */
 export function liveReport(root: string, now: Date): Record<string, unknown> {
   const ledger = new Ledger({ dir: join(root, 'state') });
@@ -58,7 +65,7 @@ export function liveReport(root: string, now: Date): Record<string, unknown> {
     current: running ? { repo: running.repo, step: running.step, of: CREW_STEPS.length } : null,
     ticks: eventTicks(events),
     log: events.slice(-LOG_LINES).map(formatLine),
-    interruptions: events.filter((event) => INTERRUPTIONS.has(String(event.data?.event))).map(formatLine),
+    interruptions: events.filter((event) => INTERRUPTIONS.has(String(event.data?.event))).map((event) => interruption(formatLine(event))),
     final: false,
   };
   const written = readJson<Record<string, unknown> | undefined>(join(root, 'runs', 'report.json'), undefined);

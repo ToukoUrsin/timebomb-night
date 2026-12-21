@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
+import { brief, withDetail } from './brief.ts';
 import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
 import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
@@ -61,7 +62,10 @@ export interface RefusedBomb {
   suiteLevel?: boolean;
   attempts: number;
   rule?: string;
+  /** The short form for people (src/brief.ts). */
   reason?: string;
+  /** The full reason, when it says more than the short form. */
+  detail?: string;
   /** Set when the fix got as far as a pull request (a quality gate refusal). */
   pr?: PullRequest;
   sonarProject?: string;
@@ -75,8 +79,8 @@ export interface ReportData {
     done: number;
     failed: string[];
     unfinished: string[];
-    /** Repos skipped because their suite does not run here, with the first lines of the error. */
-    cannotRun: Array<{ repo: string; reason: string }>;
+    /** Repos skipped because their suite does not run here: the short reason, and the full error as its detail. */
+    cannotRun: Array<{ repo: string; reason: string; detail?: string }>;
     /** Repos that failed only for an infrastructure reason (src/failures.ts): never counted as checked. */
     couldNotSetUp: Array<{ repo: string; reason: string }>;
   };
@@ -242,7 +246,7 @@ function readDismissed(item: unknown, repo: unknown = (item as Partial<Dismissed
 /** `{ suiteLevel: true }` for a record of an exit-code suite's group, else nothing. */
 const suiteLevel = (item: Record<string, unknown>) => (item.suiteLevel === true ? { suiteLevel: true } : {});
 
-type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'>;
+type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'> & { detail?: string };
 
 function readDecision(item: unknown): Decision | undefined {
   if (!isObject(item) || !isText(item.repo) || !isText(item.group) || (item.status !== 'fixed' && item.status !== 'refused')) return undefined;
@@ -255,6 +259,7 @@ function readDecision(item: unknown): Decision | undefined {
     attempts: amount(item.attempts),
     rule: optionalText(item.rule),
     reason: optionalText(item.reason),
+    detail: optionalText(item.detail),
     pr,
     qualityGate: optionalText(item.qualityGate),
     sonarProject: optionalText(item.sonarProject),
@@ -271,12 +276,16 @@ function readFileChange(item: unknown): FileChange[] {
 
 const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath, ...rest }: Decision): FixedBomb =>
   ({ repo, group, ...suiteLevel(rest), attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }) });
-const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject, gatePath, ...rest }: Decision): RefusedBomb =>
-  ({ repo, group, ...suiteLevel(rest), attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
+/** The short reason and, when it says more, the full one (a report.json written before keeps its detail). */
+const shortReason = (reason?: string, detail?: string) => (reason === undefined ? { reason } : withDetail(detail ?? reason));
+
+const toRefused = ({ repo, group, attempts, rule, reason, detail, pr, sonarProject, gatePath, ...rest }: Decision): RefusedBomb =>
+  ({ repo, group, ...suiteLevel(rest), attempts, rule, ...shortReason(reason, detail), ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
 
 const readRetry = (item: unknown) =>
   isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result) ? { repo: item.repo, attempt: item.attempt, result: item.result } : undefined;
-const readCannotRun = (item: unknown) => (isObject(item) && isText(item.repo) ? { repo: item.repo, reason: String(item.reason ?? '') } : undefined);
+const readCannotRun = (item: unknown) =>
+  isObject(item) && isText(item.repo) ? { repo: item.repo, ...shortReason(String(item.reason ?? ''), isText(item.detail) ? item.detail : undefined) } : undefined;
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
 
 // ---------- the ledger ----------
@@ -292,7 +301,7 @@ function reposSection(all: JobRecord[]): ReportData['repos'] {
     failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
     couldNotSetUp: notSetUp.map((j) => ({ repo: j.repo, reason: failureReason(j) })),
     unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.status === 'skipped').map((j) => j.repo),
-    cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
+    cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, ...withDetail(String(j.detail?.reason ?? '')) })),
   };
 }
 
@@ -441,7 +450,7 @@ function brokeSection(data: ReportData): string[] {
   const { broke, repos } = data;
   const flaky = broke.flaky.map((f) => `${f.testId} (${f.repo})`).join(', ') || 'none';
   const listed = (items: Array<{ repo: string; reason: string }>) => items.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
-  const retries = data.retries.map((r) => `${r.repo} retry ${r.attempt}: ${r.result}`).join('; ') || 'none';
+  const retries = data.retries.map((r) => `${r.repo} retry ${r.attempt}: ${brief(r.result)}`).join('; ') || 'none';
   return [
     '## What broke during the night',
     '',
@@ -459,7 +468,7 @@ function brokeSection(data: ReportData): string[] {
 }
 
 function watchLines({ watch }: ReportData): string[] {
-  const reran = watch.reran.map((r) => `${r.repo} at ${r.commit.slice(0, 7)} (${r.result})`).join(', ') || 'none';
+  const reran = watch.reran.map((r) => `${r.repo} at ${r.commit.slice(0, 7)} (${brief(r.result)})`).join(', ') || 'none';
   const regated = watch.regated.map((g) => `${g.repo} ${g.group}: ${g.status}${g.rule ? ` (${g.rule})` : ''}`).join('; ') || 'none';
   return [
     '## Watch',
@@ -561,11 +570,12 @@ async function writeFullReport(options: ReportOptions, now: Date): Promise<Writt
 
 /** A report that claims nothing but the error, so the page and the numbers still read the ledger's live numbers. */
 function writeMinimalReport(options: ReportOptions, now: Date, error: unknown): WrittenReport {
-  const reason = error instanceof Error ? error.message : String(error);
-  options.log?.write('reporter', `the morning report could not be written in full: ${reason}; wrote a minimal one`, { event: 'report.error', error: reason });
+  const full = error instanceof Error ? error.message : String(error);
+  const { reason, detail } = withDetail(full);
+  options.log?.write('reporter', `the morning report could not be written in full: ${full}; wrote a minimal one`, { event: 'report.error', error: full });
   const opening = `The morning report could not be written in full (${reason}). Every step of the night is in the log.`;
   const { markdownPath, jsonPath } = paths(options.dir);
-  writeJsonAtomic(jsonPath, { generatedAt: now.toISOString(), opening, error: reason });
+  writeJsonAtomic(jsonPath, { generatedAt: now.toISOString(), opening, error: reason, ...(detail && { detail }) });
   writeFileSync(markdownPath, `# Morning report, ${now.toISOString().slice(0, 10)}\n\n${opening}\n`);
   return { data: null, opening, markdownPath, jsonPath };
 }

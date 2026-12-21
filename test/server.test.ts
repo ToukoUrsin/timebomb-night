@@ -51,6 +51,23 @@ test('the page, the health check and a live report from the ledger and the event
   });
 });
 
+test('an interruption is a short line for the page, with the full line as its detail; the page hides it behind "full error"', async () => {
+  await withServer({}, async (base, root) => {
+    const log = createRunLog({ dir: join(root, 'runs'), now: () => new Date('2026-12-21T18:00:00Z') });
+    const trace = 'crew crashed: TypeError: x is undefined\n    at run (src/crew.ts:10:3)\n'.repeat(10);
+    log.write('system', trace, { event: 'gave-up' });
+    log.write('system', 'process stopped', { event: 'stopped' });
+    const report = await (await fetch(`${base}/api/report`)).json();
+    const [crash, stop] = report.interruptions;
+    assert.equal(crash.text, '18:00 system crew crashed: TypeError: x is undefined');
+    assert.match(crash.detail, /at run \(src\/crew\.ts:10:3\)/);
+    assert.deepEqual(stop, { text: '18:00 system process stopped' });
+    const page = await (await fetch(`${base}/`)).text();
+    assert.match(page, /<summary>full error<\/summary><pre class="err">/);
+    assert.doesNotMatch(page, /<details class="full"[^>]* open>/);
+  });
+});
+
 test('the written report.json wins over the live numbers; /api/events pages by line', async () => {
   await withServer({}, async (base, root) => {
     night(root);

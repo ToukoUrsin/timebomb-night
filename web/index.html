@@ -40,7 +40,12 @@
   ul.rows { list-style: none; padding: 0; margin: 0; }
   .rows li { padding: 14px 0; border-top: 1px solid var(--line); }
   .rows li:last-child { border-bottom: 1px solid var(--line); }
-  .bomb .what { overflow-wrap: anywhere; }
+  /* Text that can grow without bound (paths, test ids, commands) stays on one line; its title holds all of it. */
+  .clip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .clip.line { display: block; }
+  .full { margin-top: 4px; }
+  .full summary { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+  pre.err { margin: 6px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: #FBFAF7; color: #3A3D42; font-size: 12px; font-weight: 400; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
   .bomb .when, .bomb .links { font-size: 14px; }
   .bomb .status { font-size: 14px; font-weight: 600; }
   .bomb .links a { margin-right: 14px; }
@@ -134,6 +139,22 @@
     });
   }
 
+  // One line, cut with an ellipsis; the title attribute keeps the full text.
+  function clip(text, line) {
+    return '<span class="clip' + (line ? ' line' : '') + '" title="' + esc(text) + '">' + esc(text) + '</span>';
+  }
+
+  // The full text of an error behind a collapsed "full error" toggle; one the reader opened stays open on refresh.
+  function fullError(detail, opened) {
+    if (!detail) return '';
+    var open = opened.indexOf(String(detail)) >= 0 ? ' open' : '';
+    return '<details class="full" data-key="' + esc(detail) + '"' + open + '><summary>full error</summary><pre class="err">' + esc(detail) + '</pre></details>';
+  }
+
+  function openedIn(id) {
+    return Array.prototype.map.call($(id).querySelectorAll('details.full[open]'), function (d) { return d.getAttribute('data-key'); });
+  }
+
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
 
   function longDate(iso) {
@@ -225,12 +246,12 @@
 
   // ---------- time bombs ----------
 
-  function status(r, bomb) {
+  function status(r, bomb, opened) {
     var fixed = fixedOf(r, bomb);
     if (fixed) return fixed.qualityGate === 'OK' ? '<span class="green">Fixed · gate passed</span>' : 'Fixed · gate ' + esc(fixed.qualityGate || 'not known');
     var refused = refusedOf(r, bomb);
     if (refused) return '<span class="red">Refused: ' + esc(refused.rule || 'quality gate') + '</span>' +
-      (refused.reason ? '<div class="muted">' + esc(refused.reason) + '</div>' : '');
+      (refused.reason ? '<div class="muted">' + esc(refused.reason) + '</div>' : '') + fullError(refused.detail, opened);
     var waiting = !r.final && bomb.tonight !== false;
     return '<span class="muted">' + (waiting ? 'Found, fix in progress' : 'Found, not fixed tonight') + '</span>';
   }
@@ -240,22 +261,23 @@
     var html = '';
     if (decided.pr && decided.pr.url) html += '<a href="' + esc(decided.pr.url) + '">pull request</a>';
     if (decided.sonarProject) html += '<a href="' + esc(decided.sonarProject) + '">SonarQube</a>';
-    var files = (decided.files || []).map(function (f) { return esc(f.path) + ' +' + Number(f.added) + ' -' + Number(f.removed); }).join(', ');
-    var detail = (files ? '<div class="muted">changed ' + files + '</div>' : '') + (decided.gatePath ? '<div class="muted">' + esc(decided.gatePath) + '</div>' : '');
+    var files = (decided.files || []).map(function (f) { return f.path + ' +' + Number(f.added) + ' -' + Number(f.removed); }).join(', ');
+    var detail = (files ? '<div class="muted">' + clip('changed ' + files, true) + '</div>' : '') + (decided.gatePath ? '<div class="muted">' + clip(decided.gatePath, true) + '</div>' : '');
     return (html ? '<div class="links">' + html + '</div>' : '') + detail;
   }
 
-  function bombRow(r, bomb) {
+  function bombRow(r, bomb, opened) {
     var file = String(bomb.group).split('@')[0];
-    return '<li class="bomb"><div class="what"><b>' + esc(bomb.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
+    return '<li class="bomb"><div class="what clip line" title="' + esc(bomb.repo + ' ' + file) + '"><b>' + esc(bomb.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
       '<div class="when muted">breaks on ' + esc(longDate(bomb.firstFailingDate)) + ' · ' + esc(plural(bomb.daysOfWarning, 'day')) + ' of warning</div>' +
-      '<div class="status">' + status(r, bomb) + '</div>' + links(r, bomb) + '</li>';
+      '<div class="status">' + status(r, bomb, opened) + '</div>' + links(r, bomb) + '</li>';
   }
 
   function drawBombs(r) {
     var found = bombs(r);
     var shown = expanded ? found : found.slice(0, SHOWN_BOMBS);
-    $('bombs').innerHTML = found.length ? shown.map(function (b) { return bombRow(r, b); }).join('')
+    var opened = openedIn('bombs');
+    $('bombs').innerHTML = found.length ? shown.map(function (b) { return bombRow(r, b, opened); }).join('')
       : '<li class="muted">' + (r.final ? 'No time bombs were found.' : 'None found yet.') + '</li>';
     var hidden = found.length - shown.length;
     $('more').hidden = hidden <= 0;
@@ -264,25 +286,31 @@
 
   // ---------- what went wrong ----------
 
+  // Each line: its HTML (short text, long names clipped) and the full error, if any, for the toggle.
+  function said(text, detail) { return { html: esc(text), detail: detail }; }
+
   function wrongLines(r) {
-    var lines = (r.interruptions || []).slice();
+    var lines = (r.interruptions || []).map(function (i) { return typeof i === 'string' ? said(i) : said(i.text, i.detail); });
     var repos = r.repos || {};
     var broke = r.broke || {};
-    (repos.cannotRun || []).forEach(function (c) { lines.push(c.repo + ': its suite cannot run here (' + c.reason + ')'); });
-    (repos.failed || []).forEach(function (repo) { lines.push(repo + ': stopped on an error'); });
-    if (r.final) (repos.unfinished || []).forEach(function (repo) { lines.push(repo + ': not finished by sunrise'); });
-    (r.refused || []).forEach(function (f) { lines.push('Refused a fix for ' + f.repo + ' ' + f.group + ': ' + (f.reason || f.rule || 'no reason given')); });
-    (broke.flaky || []).forEach(function (f) { lines.push('Flaky test dropped: ' + f.repo + ' ' + f.testId); });
-    if (broke.modelFallbacks) lines.push(plural(broke.modelFallbacks, 'model answer') + ' replaced by a code fallback');
-    if (broke.repeatedSteps) lines.push(plural(broke.repeatedSteps, 'step') + ' ran twice after a crash');
-    if (r.unreadableRecords) lines.push(plural(r.unreadableRecords, 'record') + ' the report could not read (skipped)');
-    if (r.error) lines.push('The morning report could not be written in full: ' + r.error);
+    (repos.cannotRun || []).forEach(function (c) { lines.push(said(c.repo + ': its suite cannot run here (' + c.reason + ')', c.detail)); });
+    (repos.failed || []).forEach(function (repo) { lines.push(said(repo + ': stopped on an error')); });
+    if (r.final) (repos.unfinished || []).forEach(function (repo) { lines.push(said(repo + ': not finished by sunrise')); });
+    (r.refused || []).forEach(function (f) {
+      lines.push({ html: 'Refused a fix for ' + esc(f.repo) + ' ' + clip(f.group) + ': ' + esc(f.reason || f.rule || 'no reason given'), detail: f.detail });
+    });
+    (broke.flaky || []).forEach(function (f) { lines.push({ html: 'Flaky test dropped: ' + esc(f.repo) + ' ' + clip(f.testId) }); });
+    if (broke.modelFallbacks) lines.push(said(plural(broke.modelFallbacks, 'model answer') + ' replaced by a code fallback'));
+    if (broke.repeatedSteps) lines.push(said(plural(broke.repeatedSteps, 'step') + ' ran twice after a crash'));
+    if (r.unreadableRecords) lines.push(said(plural(r.unreadableRecords, 'record') + ' the report could not read (skipped)'));
+    if (r.error) lines.push(said('The morning report could not be written in full: ' + r.error, r.detail));
     return lines;
   }
 
   function drawWrong(r) {
     var lines = wrongLines(r);
-    $('wrong').innerHTML = lines.length ? lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('')
+    var opened = openedIn('wrong');
+    $('wrong').innerHTML = lines.length ? lines.map(function (l) { return '<li>' + l.html + fullError(l.detail, opened) + '</li>'; }).join('')
       : '<li>Nothing has gone wrong' + (r.final ? ' tonight.' : ' so far.') + '</li>';
   }
 
