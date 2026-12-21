@@ -207,7 +207,24 @@ export interface ScanTarget {
   /** Analyse only these files (the fix's files and the group's test file); every file when absent. */
   inclusions?: string[];
   baseUrl?: string;
+  /** The JS/TS analyser's Node bridge heap in MB (scannerMaxSpace); 512 when absent. */
+  maxSpaceMb?: number;
 }
+
+/** The bridge heap never goes above this (MB), nor below SCANNER_MIN_SPACE_MB. */
+export const SCANNER_MAX_SPACE_MB = 768;
+const SCANNER_MIN_SPACE_MB = 256;
+/** What the scanner's own Java heap and the crew keep of the free memory (MB). */
+const SCANNER_RESERVED_MB = 448;
+
+/** The bridge heap that fits in `freeBytes` beside the scanner's Java heap: at most 768 MB. */
+export function scannerMaxSpace(freeBytes: number): number {
+  const fits = Math.floor(freeBytes / 2 ** 20) - SCANNER_RESERVED_MB;
+  return Math.min(SCANNER_MAX_SPACE_MB, Math.max(SCANNER_MIN_SPACE_MB, fits));
+}
+
+/** The JS/TS analyser's Node bridge did not start (on a small machine, short of memory); worth one more try. */
+export const isBridgeFailure = (output: string) => /Failed to start the bridge server/i.test(output);
 
 /** The scanner's Java heap: with a suite or Tirion done, it still has to fit in 1 GB beside the crew. */
 export const SCANNER_JAVA_OPTS = '-Xmx384m';
@@ -228,7 +245,7 @@ export function scannerCommand(scan: ScanTarget): { command: string; args: strin
     ...(pr ? { 'sonar.pullrequest.key': pr.key, 'sonar.pullrequest.branch': pr.branch, 'sonar.pullrequest.base': pr.base } : {}),
     ...(scan.inclusions?.length ? { 'sonar.inclusions': scan.inclusions.join(',') } : {}),
     // The JS/TS analyser's Node bridge must fit beside the crew on a 1 GB machine.
-    'sonar.javascript.node.maxspace': '512',
+    'sonar.javascript.node.maxspace': String(scan.maxSpaceMb ?? 512),
     'sonar.nodejs.executable': process.execPath,
     'sonar.scm.disabled': 'true',
   };

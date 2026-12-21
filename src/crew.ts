@@ -27,6 +27,7 @@ import type { Disk } from './disk.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
 import type { PullRequest } from './github.ts';
 import { confirmationOf, groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
+import { classifyFailure } from './failures.ts';
 import { isQuarantined, Ledger, readJson, safeName, writeJsonAtomic } from './ledger.ts';
 import type { RunLog } from './log.ts';
 import { NO_DIAGNOSIS } from './tirion.ts';
@@ -188,7 +189,7 @@ export interface CrewDeps {
   stepTimeoutMs?: number;
   now?: () => Date;
   /** The disk keeper (src/disk.ts): removes a finished repo's work folders and says when a repo stopped on a full disk. */
-  disk?: Pick<Disk, 'release' | 'takeShortage'>;
+  disk?: Pick<Disk, 'release' | 'takeShortage' | 'freeUp'>;
 }
 
 /** STEP_TIMEOUT_MIN in milliseconds; 120 minutes when unset or not a positive number. */
@@ -565,11 +566,15 @@ function crewTool(name: CrewStep, deps: CrewDeps, run: (args: Args) => Promise<o
         const timedOut = error instanceof StepTimeoutError;
         const what = timedOut ? error.message : `${name} failed: ${message(error)}`;
         deps.log.write(ROLE[name], `${repo}: ${what}`, { repo, step: name, event: timedOut ? 'timeout' : 'step.failed', error: message(error) });
+        deps.ledger.mark(stepErrorKey(repo), what);
         throw error;
       }
     },
   });
 }
+
+/** The error of the step that failed the repo's last run (recordError stores it with the failure). */
+const stepErrorKey = (repo: string) => `step-error:${repo}`;
 
 class StepTimeoutError extends Error {}
 
@@ -729,25 +734,39 @@ function recordError(job: RepoJob, step: number, error: unknown, deps: CrewDeps)
     deps.log.write('crew', `${job.repo}: the suite does not run here, skipped: ${reason}`, { repo: job.repo, event: 'cannot-run', reason });
     return 'cannot-run';
   }
-  deps.ledger.saveJob(job.repo, { status: 'failed', step, detail: { error: message(error) } });
-  deps.log.write('crew', `${job.repo}: stopped on an error: ${message(error)}`, { repo: job.repo, event: 'failed' });
+  // The failing step's own error, not Omega's "workflow failed": it says whether the code or the machine failed.
+  const stepError = deps.ledger.get(stepErrorKey(job.repo));
+  const text = typeof stepError === 'string' ? stepError : message(error);
+  const failure = classifyFailure(text);
+  deps.ledger.saveJob(job.repo, { status: 'failed', step, detail: { error: text, failure } });
+  deps.log.write('crew', `${job.repo}: stopped on an error (${failure}): ${text}`, { repo: job.repo, event: 'failed', failure });
   return 'failed';
+}
+
+export interface RunRepoOptions {
+  /** Run a repo that failed (or was quarantined) on an earlier try again: an infrastructure retry (src/retry.ts). */
+  retry?: boolean;
 }
 
 /**
  * Run one repo's workflow, resuming from its saved checkpoint when there is one; a finished repo, or one whose suite
- * does not run here, is skipped.
+ * does not run here, is skipped, and so is a failed one unless this is its retry.
  */
-export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult> {
+export async function runRepo(job: RepoJob, deps: CrewDeps, options: RunRepoOptions = {}): Promise<RepoResult> {
   const record = deps.ledger.job(job.repo);
-  if (isQuarantined(record)) {
+  if (isQuarantined(record) && !options.retry) {
     deps.log.write('crew', `${job.repo}: skipped: ${String(record?.detail?.error)}`, { repo: job.repo, event: 'quarantine.skipped' });
     return 'quarantined';
   }
   const stateDir = deps.stateDir ?? deps.ledger.dir;
   let saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
+  const newCommit = Boolean(job.commit) && savedCommit(saved) !== job.commit;
+  if (record?.status === 'failed' && !options.retry && !newCommit) {
+    deps.log.write('crew', `${job.repo}: failed on an earlier try, skipped: ${String(record.detail?.error)}`, { repo: job.repo, event: 'failed.skipped' });
+    return 'failed';
+  }
   const status = record?.status;
-  if (job.commit && savedCommit(saved) !== job.commit) saved = startOver(job, deps, stateDir);
+  if (newCommit) saved = startOver(job, deps, stateDir);
   else if (status === 'done' || status === 'cannot-run') return 'skipped';
   const step = saved ? stepNumber(saved) : 1;
   deps.disk?.takeShortage(); // a shortage an earlier repo's step caught itself is not this repo's
@@ -756,6 +775,7 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
     const data = { repo: job.repo, event: 'resume', step, of: CREW_STEPS.length };
     deps.log.write('crew', `resuming ${job.repo} from step ${step} of ${CREW_STEPS.length}`, data);
   }
+  deps.ledger.unmark(stepErrorKey(job.repo));
   try {
     await confirmFound(job, deps);
     const runner = await crewRunner(job, deps, stateDir, saved);

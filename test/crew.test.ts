@@ -225,7 +225,7 @@ test('a step that outlives the step timeout is stopped, logged, and its repo mar
 test('a tool step that fails with an error marks the repo failed, never done with no time bombs', async () => {
   for (const step of ['traveller', 'bisect'] as const) {
     const deps = setup();
-    deps.tools[step] = async () => Promise.reject(new Error('git clone failed: network down'));
+    deps.tools[step] = async () => Promise.reject(new Error('unexpected output: network down'));
     assert.equal(await runRepo(JOB, deps), 'failed');
     assert.equal(deps.ledger.job(JOB.repo)?.status, 'failed');
     assert.ok(!deps.ledger.has(`found:${JOB.repo}`), 'no "found nothing" is recorded');

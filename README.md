@@ -67,6 +67,7 @@ node src/cli.ts status        # where every repo stands
 node src/cli.ts report        # write the morning report now
 node src/cli.ts replay-check  # fail if a finished step was repeated
 node src/cli.ts regate [--repo owner/name]  # gate again the saved fixes refused by rule "a suite" (Tirion is not run)
+node src/cli.ts retry-failed --fleet fleet.json  # retry once the repos that failed for an infrastructure reason (at most 2 retries each)
 npm run numbers               # fill the results section of this README
 ```
 

@@ -2,12 +2,13 @@
 // Every side effect is either repeatable (clone/worktree reuse) or keyed in the ledger (github.ts, units.ts).
 // Installs and suites run as the "runner" account and Tirion as "night" when those are given; git runs as us.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
 import { TODAY, clockCommandLine, dismissal, fileOf, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
-import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
+import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
@@ -16,7 +17,7 @@ import { duration, type RunLog } from './log.ts';
 import { checkPolicy, isTestPath, parseDiff } from './policy.ts';
 import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck } from './pr-body.ts';
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
-import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
+import { DATE_RISK_RULES, SonarClient, isBridgeFailure, scannerCommand, scannerFailure, scannerMaxSpace, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
 import { clearUnit, shortHash, unitKey, unitsOnce, type Unit } from './units.ts';
 
@@ -54,7 +55,15 @@ export interface RealToolsOptions {
   heavy?: Lane;
   /** Checks the free space before each install and suite run (src/disk.ts); none in tests by default. */
   disk?: Pick<Disk, 'ensureSpace'>;
+  /** Free memory in bytes, for the scanner's bridge heap (os.freemem by default). */
+  freeMemory?: () => number;
+  /** Waits before the scanner's second try (a real timer by default). */
+  pause?: (ms: number) => Promise<void>;
 }
+
+/** How long the scanner waits before its one retry after the bridge did not start. */
+export const BRIDGE_RETRY_MS = 30_000;
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** The Scout's code part: open SonarQube date/time issues of a project, one line each. */
 export async function dateRiskSignals(sonar: SonarClient, projectKey: string): Promise<string[]> {
@@ -232,9 +241,26 @@ export function realTools(options: RealToolsOptions): CrewTools {
     await once(unit, () => runInstall(job, dir, role, command), { describe: () => 'same lockfile, dependencies present', stillValid: present });
   }
 
-  /** Install with the real clock and the scrubbed environment (other people's code never sees our secrets). */
+  /**
+   * Install with the real clock and the scrubbed environment (other people's code never sees our secrets); a failure
+   * with a known way around it (src/detect.ts installFallback) tries each such way once.
+   */
   async function runInstall(job: RepoJob, dir: string, role: string, command: string): Promise<true> {
     const note = say(role, job);
+    const tried: string[] = [];
+    for (let current = command; ; ) {
+      const failure = await installOnce(note, dir, current);
+      if (!failure) return true;
+      const fallback = installFallback(current, failure.output, venv(job), tried);
+      if (!fallback) throw failure.error;
+      tried.push(fallback.name);
+      note(`install fallback: ${fallback.name}`, { event: 'install.fallback', fallback: fallback.name, error: failure.error.message.slice(-200) });
+      current = fallback.command;
+    }
+  }
+
+  /** One install command; when it failed, the error to throw and its whole output. */
+  async function installOnce(note: ReturnType<typeof say>, dir: string, command: string): Promise<{ error: Error; output: string } | undefined> {
     note(`installing dependencies (${command.slice(0, 80)})`, { event: 'install.start' });
     const started = Date.now();
     const installed = await runOthers({ command, shell: true, cwd: dir, timeoutMs: installTimeoutMs(env) });
@@ -242,8 +268,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const failed = installed.timedOut ? `install timed out after ${installTimeoutMs(env) / 1000}s` : `install failed (exit ${installed.exitCode})`;
     const done = installed.exitCode === 0 && !installed.timedOut ? 'installed' : failed;
     note(`${done} in ${duration(durationMs)}`, { event: 'install.finish', durationMs, exitCode: installed.exitCode });
-    if (done !== 'installed') throw new Error(`${failed}: ${`${installed.stdout}${installed.stderr}`.trim().slice(-500)}`);
-    return true;
+    const output = `${installed.stdout}${installed.stderr}`.trim();
+    return done === 'installed' ? undefined : { error: new Error(`${failed}: ${output.slice(-500)}`), output };
   }
 
   /** The Time Traveller's runs with the repo's current plan; a plan that came from a fallback keys its runs apart. */
@@ -427,13 +453,29 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return { github: options.github, sonar: options.sonar };
   }
 
-  /** One sonar-scanner run in `cwd` (with SONAR_TOKEN, never beside a suite), then the wait for its background task. */
+  /**
+   * One sonar-scanner run in `cwd` (with SONAR_TOKEN, alone in the heavy lane), then the wait for its background
+   * task; a bridge that did not start gets one more try after a pause.
+   */
   async function analyse(cwd: string, target: ScanTarget): Promise<CeTask> {
     const submittedAfter = new Date();
-    const scan = scannerCommand(target);
-    const result = await heavy(() => run({ command: scan.command, args: scan.args, env: scan.env, cwd, keepSecrets: true }));
-    if (result.exitCode !== 0) throw new Error(scannerFailure(result.exitCode, `${result.stdout}\n${result.stderr}`));
+    let output = await scanOnce(cwd, target);
+    if (output && isBridgeFailure(output)) {
+      options.log?.write('gatekeeper', `sonar bridge did not start; one more try in ${BRIDGE_RETRY_MS / 1000}s`, { event: 'sonar.bridge.retry' });
+      await (options.pause ?? pause)(BRIDGE_RETRY_MS);
+      output = await scanOnce(cwd, target);
+    }
+    if (output) throw new Error(output);
     return publishing().sonar.waitForAnalysis(target.projectKey, { pullRequest: target.pullRequest?.key, submittedAfter });
+  }
+
+  /** The scanner once, its bridge heap sized from the memory free once the lane is ours; the failure, if any. */
+  function scanOnce(cwd: string, target: ScanTarget): Promise<string | undefined> {
+    return heavy(async () => {
+      const scan = scannerCommand({ ...target, maxSpaceMb: scannerMaxSpace((options.freeMemory ?? freemem)()) });
+      const result = await run({ command: scan.command, args: scan.args, env: scan.env, cwd, keepSecrets: true });
+      return result.exitCode === 0 ? undefined : scannerFailure(result.exitCode, `${result.stdout}\n${result.stderr}`);
+    });
   }
 
   /** Without GITHUB_TOKEN and SonarQube the gate ends after its local checks: no pull request, no quality gate. */

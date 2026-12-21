@@ -28,7 +28,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const { data } = written;
   assert.ok(data);
   assert.equal(data.unreadableRecords, 0);
-  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [] });
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.found.map((b) => [b.group, b.testIds, b.firstFailingDate, b.daysOfWarning, b.tonight]), [
     ['test/a.js@2027-01-01', ['test/a.js::t1'], '2026-12-31T00:00:00.000Z', 10, true],
     ['test/b.js@2027-01-01', ['test/b.js::t2'], '2026-12-31T00:00:00.000Z', 10, true],
@@ -127,7 +127,7 @@ test('a ledger with unknown or partial records: they are skipped and counted, th
   const { data } = written;
   assert.ok(data);
   assert.equal(data.unreadableRecords, 8);
-  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [] });
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.found.map((b) => [b.repo, b.group, b.tonight]), [['a/a', 'test/a.js@2027-01-01', true]]);
   assert.deepEqual(data.fixed.map((b) => [b.group, b.pr?.url, b.qualityGate]), [['test/a.js@2027-01-01', 'https://github.com/us/a/pull/1', 'OK']]);
   assert.deepEqual(data.broke.flaky, [{ repo: 'a/a', testId: 't9' }]);
@@ -153,7 +153,7 @@ test('a report that cannot be written in full is logged and leaves a minimal rep
 
 test('report.json of any shape reads as a report: missing parts are empty, unreadable items are counted', () => {
   const data = readReportJson({ repos: { checked: 2, cannotRun: 'x' }, found: [{ repo: 'a/a' }], refused: [{ repo: 'a/a', group: 'g', rule: 'b policy' }], broke: { stops: 'three' }, unreadableRecords: 1 });
-  assert.deepEqual(data.repos, { checked: 2, done: 0, failed: [], unfinished: [], cannotRun: [] });
+  assert.deepEqual(data.repos, { checked: 2, done: 0, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.refused, [{ repo: 'a/a', group: 'g', attempts: 0, rule: 'b policy', reason: undefined }]);
   assert.equal(data.broke.stops, 0);
   assert.equal(data.unreadableRecords, 3);

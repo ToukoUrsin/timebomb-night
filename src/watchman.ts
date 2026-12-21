@@ -154,7 +154,7 @@ function quarantine(track: CrashTrack, options: WatchmanOptions): void {
   if (!track.repo || track.inARow < QUARANTINE_CRASHES) return;
   const ledger = new Ledger({ dir: options.stateDir });
   const error = `crashed the crew twice (${track.lastError})`;
-  ledger.saveJob(track.repo, { status: 'failed', step: ledger.job(track.repo)?.step ?? 1, detail: { error, quarantined: true } });
+  ledger.saveJob(track.repo, { status: 'failed', step: ledger.job(track.repo)?.step ?? 1, detail: { error, quarantined: true, failure: 'infrastructure' } });
   options.log.write('system', `${track.repo}: failed: ${error}; skipped for the rest of the night`, { event: 'quarantined', repo: track.repo, error });
   track.repo = undefined;
   track.inARow = 0;

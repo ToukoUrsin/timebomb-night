@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DATE_RISK_RULES, SonarClient, SonarError, scannerCommand, sonarConfigFromEnv } from '../src/sonar.ts';
+import { DATE_RISK_RULES, SonarClient, SonarError, isBridgeFailure, scannerCommand, scannerMaxSpace, sonarConfigFromEnv } from '../src/sonar.ts';
 
 interface Call {
   url: URL;
@@ -121,6 +121,15 @@ test('scannerCommand builds a pull request analysis without the token', () => {
     `-Dsonar.nodejs.executable=${process.execPath}`,
     '-Dsonar.scm.disabled=true',
   ]);
+});
+
+test('the bridge heap comes from free memory, at most 768 MB; a bridge that did not start is recognised', () => {
+  const MB = 2 ** 20;
+  assert.deepEqual([scannerMaxSpace(4096 * MB), scannerMaxSpace(1000 * MB), scannerMaxSpace(300 * MB)], [768, 552, 256]);
+  const args = scannerCommand({ projectKey: 'k', organization: 'o', maxSpaceMb: 600 }).args;
+  assert.ok(args.includes('-Dsonar.javascript.node.maxspace=600'));
+  assert.ok(isBridgeFailure('ERROR Failed to start the bridge server (300s timeout)'));
+  assert.ok(!isBridgeFailure('ERROR Not authorized'));
 });
 
 test('sonarConfigFromEnv needs the token and organization', () => {

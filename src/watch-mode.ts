@@ -5,6 +5,7 @@
 import { REGATE_RULE, regate, runRepo, testedKey, type CrewDeps, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import type { Ledger } from './ledger.ts';
 import { runProcess, type ProcessRunner } from './process.ts';
+import { retryFailed } from './retry.ts';
 
 const DEFAULT_WATCH_INTERVAL_MIN = 30;
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -148,6 +149,9 @@ export async function keepWatch(options: WatchOptions): Promise<WatchResult> {
         return { rounds, deadline: true };
       }
     }
+    // Once per round: the infrastructure failures that still have a retry left.
+    const retried = await retryFailed(options.jobs, deps, { guard: (work) => beforeDeadline(work, options.until, now) });
+    if (retried.at(-1)?.result === 'deadline') return { rounds, deadline: true };
   }
   deps.log.write('crew', `watch over at the deadline after ${rounds} round(s)`, { event: 'watch.end', rounds });
   return { rounds, deadline: false };

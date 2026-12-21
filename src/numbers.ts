@@ -27,7 +27,7 @@ export interface NumberedBomb {
 export interface Numbers {
   night: { start: string | null; end: string | null; hoursUnattended: number };
   /** withBombs: repos with at least one counted time bomb. */
-  repos: { checked: number; cannotRun: number; withBombs: number };
+  repos: { checked: number; cannotRun: number; withBombs: number; couldNotSetUp: Array<{ repo: string; reason: string }> };
   /** Groups confirmed under libfaketime or found under it; an unconfirmed Node-offset group is not counted. */
   timeBombs: NumberedBomb[];
   /** Node-offset groups kept but not confirmed, because libfaketime was missing. */
@@ -73,7 +73,7 @@ export function collectNumbers(report: ReportData, events: LogEvent[]): Numbers 
   const bombs = timeBombs(report, events);
   return {
     night: nightSpan(events),
-    repos: { checked: report.repos.checked, cannotRun: report.repos.cannotRun.length, withBombs: new Set(bombs.map((b) => b.repo)).size },
+    repos: { checked: report.repos.checked, cannotRun: report.repos.cannotRun.length, withBombs: new Set(bombs.map((b) => b.repo)).size, couldNotSetUp: report.repos.couldNotSetUp },
     timeBombs: bombs,
     unconfirmed: report.found.filter((b) => b.unconfirmed).length,
     dismissed: report.dismissed.map(({ repo, file, date, faketimeCommand }) => ({ repo, file, date, faketimeCommand })),
@@ -122,6 +122,7 @@ export function renderNumbers(numbers: Numbers): string {
   return [
     nightLine(numbers),
     `- Repos checked: ${repos.checked}. Repos whose suite cannot run here: ${repos.cannotRun}.`,
+    ...(repos.couldNotSetUp?.length ? [`- Could not set up tonight (infrastructure, not counted as checked): ${repos.couldNotSetUp.length}, ${repos.couldNotSetUp.map((r) => `${r.repo} (${r.reason})`).join('; ')}.`] : []),
     `- Time bombs found: ${numbers.timeBombs.length}, in ${repos.withBombs} ${repos.withBombs === 1 ? 'repo' : 'repos'} (confirmed under libfaketime or found under it).`,
     ...table(['Repo', 'Group', 'First failing date', 'Days of warning', 'Reproduce under libfaketime'],
       numbers.timeBombs.map((b) => [b.repo, b.group, b.firstFailingDate.slice(0, 10), String(b.daysOfWarning), b.reproduce ? `\`${b.reproduce}\`` : 'found under libfaketime'])),

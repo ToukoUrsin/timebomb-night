@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
+import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
 import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
@@ -76,7 +77,11 @@ export interface ReportData {
     unfinished: string[];
     /** Repos skipped because their suite does not run here, with the first lines of the error. */
     cannotRun: Array<{ repo: string; reason: string }>;
+    /** Repos that failed only for an infrastructure reason (src/failures.ts): never counted as checked. */
+    couldNotSetUp: Array<{ repo: string; reason: string }>;
   };
+  /** Retries of infrastructure failures (src/retry.ts) and how each ended. */
+  retries: Array<{ repo: string; attempt: number; result: string }>;
   found: FoundBomb[];
   fixed: FixedBomb[];
   refused: RefusedBomb[];
@@ -269,6 +274,8 @@ const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, 
 const toRefused = ({ repo, group, attempts, rule, reason, pr, sonarProject, gatePath, ...rest }: Decision): RefusedBomb =>
   ({ repo, group, ...suiteLevel(rest), attempts, rule, reason, ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
 
+const readRetry = (item: unknown) =>
+  isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result) ? { repo: item.repo, attempt: item.attempt, result: item.result } : undefined;
 const readCannotRun = (item: unknown) => (isObject(item) && isText(item.repo) ? { repo: item.repo, reason: String(item.reason ?? '') } : undefined);
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
 
@@ -276,11 +283,14 @@ const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isT
 
 const perRepo = (ledger: Ledger, prefix: string) => ledger.entries(prefix).map(([key, value]) => [key.slice(prefix.length), value] as const);
 
-function reposSection(jobs: JobRecord[]): ReportData['repos'] {
+function reposSection(all: JobRecord[]): ReportData['repos'] {
+  const notSetUp = all.filter((j) => failureOf(j) === 'infrastructure');
+  const jobs = all.filter((j) => !notSetUp.includes(j));
   return {
     checked: jobs.length,
     done: jobs.filter((j) => j.status === 'done').length,
     failed: jobs.filter((j) => j.status === 'failed').map((j) => j.repo),
+    couldNotSetUp: notSetUp.map((j) => ({ repo: j.repo, reason: failureReason(j) })),
     unfinished: jobs.filter((j) => j.status === 'queued' || j.status === 'running' || j.status === 'skipped').map((j) => j.repo),
     cannotRun: jobs.filter((j) => j.status === 'cannot-run').map((j) => ({ repo: j.repo, reason: String(j.detail?.reason ?? '') })),
   };
@@ -327,6 +337,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
   return {
     generatedAt: now.toISOString(),
     repos: reposSection(jobs),
+    retries: events.filter((e) => eventKind(e) === 'retry.done').flatMap((e) => readRetry(e.data) ?? []),
     found,
     fixed: decisions.filter((o) => o.status === 'fixed').map(toFixed),
     refused: decisions.filter((o) => o.status === 'refused').map(toRefused),
@@ -352,7 +363,8 @@ export function readReportJson(value: unknown): ReportData {
   const skipped = new Skipped();
   const data: ReportData = {
     generatedAt: isText(json.generatedAt) ? json.generatedAt : '',
-    repos: { checked: amount(repos.checked), done: amount(repos.done), failed: texts(repos.failed), unfinished: texts(repos.unfinished), cannotRun: skipped.keep(repos.cannotRun, readCannotRun) },
+    repos: { checked: amount(repos.checked), done: amount(repos.done), failed: texts(repos.failed), unfinished: texts(repos.unfinished), cannotRun: skipped.keep(repos.cannotRun, readCannotRun), couldNotSetUp: skipped.keep(repos.couldNotSetUp, readCannotRun) },
+    retries: skipped.keep(json.retries, readRetry),
     found: skipped.keep(json.found, (item) => readFound(item)),
     fixed: skipped.keep(json.fixed, decidedAs('fixed')).map(toFixed),
     refused: skipped.keep(json.refused, decidedAs('refused')).map(toRefused),
@@ -381,6 +393,7 @@ export function reportFacts(data: ReportData): string {
   const soonest = [...data.found].sort((a, b) => a.daysOfWarning - b.daysOfWarning)[0];
   return [
     `repos checked: ${data.repos.checked}`,
+    `repos that could not be set up tonight: ${data.repos.couldNotSetUp.length}`,
     `time bomb groups found: ${data.found.length}`,
     `found, not fixed tonight: ${data.notTonight.length}`,
     `fixed and merged: ${data.fixed.length}`,
@@ -427,7 +440,8 @@ function table(title: string, head: string[], rows: unknown[][], empty: string):
 function brokeSection(data: ReportData): string[] {
   const { broke, repos } = data;
   const flaky = broke.flaky.map((f) => `${f.testId} (${f.repo})`).join(', ') || 'none';
-  const cannotRun = repos.cannotRun.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
+  const listed = (items: Array<{ repo: string; reason: string }>) => items.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
+  const retries = data.retries.map((r) => `${r.repo} retry ${r.attempt}: ${r.result}`).join('; ') || 'none';
   return [
     '## What broke during the night',
     '',
@@ -436,7 +450,9 @@ function brokeSection(data: ReportData): string[] {
     `- Flaky tests dropped: ${flaky}`,
     `- Model answers replaced by a fallback: ${broke.modelFallbacks}`,
     `- Repos stopped by an error: ${repos.failed.join(', ') || 'none'}; unfinished: ${repos.unfinished.join(', ') || 'none'}`,
-    `- Suites that do not run here (skipped, no dates compared): ${cannotRun}`,
+    `- Suites that do not run here (skipped, no dates compared): ${listed(repos.cannotRun)}`,
+    `- Could not set up tonight (infrastructure, not counted as checked): ${repos.couldNotSetUp.length}, ${listed(repos.couldNotSetUp)}`,
+    `- Retries of infrastructure failures (${data.retries.length}): ${retries}`,
     `- Records the report could not read (written by another version, or cut short; skipped): ${data.unreadableRecords}`,
     '',
   ];

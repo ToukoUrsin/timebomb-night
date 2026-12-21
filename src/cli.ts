@@ -1,4 +1,4 @@
-// Time Bomb Night's command line: night, report, status, replay-check, regate and numbers.
+// Time Bomb Night's command line: night, report, status, replay-check, regate, retry-failed and numbers.
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
@@ -17,13 +17,12 @@ import { numberProblems, writeNumbers } from './numbers.ts';
 import { shownPath } from './paths.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
+import { retryFailed } from './retry.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
 import { beforeDeadline, keepWatch, upstreamHead, watchIntervalMs, withRerunCommit, type WatchOptions } from './watch-mode.ts';
 import { logPickUp, watch } from './watchman.ts';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
-/** A repo that stops on an error gets one more try per night. */
-const PASSES = 2;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -71,20 +70,22 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
     .map((job) => withRerunCommit(job, deps.ledger));
   deps.log.write('crew', `night starts: ${queue.length} repo(s), deadline ${until.toISOString()}`, { event: 'night.start' });
   const results: Record<string, RepoResult> = {};
-  let pending = queue;
-  for (let pass = 1; pass <= PASSES && pending.length; pass++) {
-    for (const job of pending) {
-      const result = now() < until ? await beforeDeadline(runRepo(job, deps), until, now) : 'deadline';
-      if (result === 'deadline') {
-        deps.log.write('crew', `deadline reached during ${job.repo}; it resumes next time`, { event: 'deadline', repo: job.repo });
-        return { results, deadline: true };
-      }
-      if (result === 'skipped') deps.log.write('crew', `${job.repo}: finished on an earlier run, skipped`, { repo: job.repo, event: 'skipped' });
-      results[job.repo] = result;
-      // Finished for the night (a failure only after its retry): its work folders go; the ledger keeps every result.
-      if (result !== 'failed' || pass === PASSES) deps.disk?.release(job.repo);
+  const guard = (work: Promise<RepoResult>) => (now() < until ? beforeDeadline(work, until, now) : Promise.resolve('deadline' as const));
+  // A start after an infrastructure failure (a full disk, the network) first retries those repos.
+  for (const retried of await retryFailed(queue, deps, { guard })) {
+    if (retried.result === 'deadline') return { results, deadline: true };
+    results[retried.repo] = retried.result;
+  }
+  for (const job of queue) {
+    const result = await guard(runRepo(job, deps));
+    if (result === 'deadline') {
+      deps.log.write('crew', `deadline reached during ${job.repo}; it resumes next time`, { event: 'deadline', repo: job.repo });
+      return { results, deadline: true };
     }
-    pending = pending.filter((job) => results[job.repo] === 'failed');
+    if (result === 'skipped') deps.log.write('crew', `${job.repo}: finished on an earlier run, skipped`, { repo: job.repo, event: 'skipped' });
+    results[job.repo] ??= result;
+    // Finished for the night: its work folders go; the ledger keeps every result.
+    deps.disk?.release(job.repo);
   }
   deps.log.write('crew', 'every repo had its turn', { event: 'night.end' });
   if (!options.watch || now() >= until) return { results, deadline: false };
@@ -129,6 +130,7 @@ export const USAGE = [
   '  replay-check   fail when a finished step or a decision was repeated',
   `  regate [--repo owner/name]  gate again the saved fixes refused by rule "${REGATE_RULE}" (Tirion is not run)`,
   '  numbers        write numbers.json from runs/ and rewrite the README results section',
+  '  retry-failed --fleet fleet.json [--dates d1,d2,...]  retry once the repos that failed for an infrastructure reason',
 ].join('\n');
 
 const FLEET_FIELDS = ['cloneUrl', 'language', 'install', 'test', 'format', 'resultFile'] as const;
@@ -302,6 +304,24 @@ async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
   return 0;
 }
 
+/** On demand: one retry of each infrastructure failure that has one left (src/retry.ts), then the report is rewritten. */
+async function retryFailedCommand(values: Values, ctx: CliContext): Promise<number> {
+  if (!values.fleet) throw new Error('retry-failed needs --fleet <fleet.json>');
+  const fleet = readFleet(resolve(ctx.root, values.fleet));
+  const ledger = new Ledger({ dir: stateDir(ctx) });
+  const echo = ctx.env.ECHO_LOG === '1' ? ctx.out : undefined;
+  const log = createRunLog({ dir: runsDir(ctx), now: ctx.now, echo });
+  const disk = diskKeeper(ctx, ledger, log);
+  const { tools, model } = crewSetup(ctx, ledger, log, disk);
+  const jobs = scoutQueue(fleet, {}, parseDates(values.dates)).map((job) => withRerunCommit(job, ledger));
+  const retried = await retryFailed(jobs, { ledger, log, tools, model, now: ctx.now, disk });
+  const summary = `retry-failed: ${retried.length} retried${retried.map((r) => `, ${r.repo} ${r.result}`).join('')}`;
+  log.write('crew', summary, { event: 'retry.end', retried: retried.length });
+  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  ctx.out(`${summary}; report: ${shownPath(written.markdownPath)}`);
+  return 0;
+}
+
 async function numbers(_values: Values, ctx: CliContext): Promise<number> {
   const jsonPath = join(ctx.root, 'numbers.json');
   const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
@@ -316,6 +336,7 @@ const COMMANDS: Record<string, (values: Values, ctx: CliContext) => Promise<numb
   status,
   'replay-check': replayCheck,
   regate: regateCommand,
+  'retry-failed': retryFailedCommand,
   numbers,
 };
 

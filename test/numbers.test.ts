@@ -30,7 +30,7 @@ test('numbers come from the report and the events: night span, bombs, merges, re
 
   const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
   assert.deepEqual(numbers.night, { start: '2026-12-21T13:13:00.000Z', end: '2026-12-22T07:24:00.000Z', hoursUnattended: 18.2 });
-  assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1, withBombs: 2 });
+  assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1, withBombs: 2, couldNotSetUp: [] });
   assert.equal(numbers.unconfirmed, 0);
   assert.deepEqual(numbers.timeBombs, [
     { repo: 'acme/pki.js', group: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68, reproduce: null },
@@ -99,7 +99,7 @@ test('a report.json from an older version or a minimal one still gives numbers, 
   const ctx = { root, env: {}, out: () => undefined };
   assert.equal(await main(['numbers'], ctx), 0);
   const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
-  assert.deepEqual([numbers.repos, numbers.timeBombs.length, numbers.merged.length, numbers.unreadableRecords], [{ checked: 2, cannotRun: 0, withBombs: 1 }, 1, 1, 2]);
+  assert.deepEqual([numbers.repos, numbers.timeBombs.length, numbers.merged.length, numbers.unreadableRecords], [{ checked: 2, cannotRun: 0, withBombs: 1, couldNotSetUp: [] }, 1, 1, 2]);
   assert.deepEqual(numbers.dismissed, []);
   assert.ok(readFileSync(join(root, 'README.md'), 'utf8').includes('- Records the report could not read (skipped): 2.'));
 

@@ -289,6 +289,26 @@ export function pipSetup(venv: string): string {
   ].join(' ');
 }
 
+/** A second way to install after `command` failed with `output`; each is tried once (src/crew-tools.ts). */
+export interface InstallFallback {
+  name: string;
+  command: string;
+}
+
+const npmFallbacks: Array<[pattern: RegExp, fallback: (command: string) => InstallFallback]> = [
+  [/\bERESOLVE\b/, (command) => ({ name: 'legacy peer deps', command: `${command} --legacy-peer-deps` })],
+  [/\bEINTEGRITY\b|integrity checksum failed/i, (command) => ({ name: 'clean npm cache', command: `npm cache clean --force && ${command}` })],
+  [/Cannot read properties of null/, () => ({ name: 'no package lock', command: 'rm -rf node_modules && npm install --no-package-lock' })],
+];
+
+/** The fallback for this failed install, if one fits and has not been `tried` (names): npm's, else a fresh venv. */
+export function installFallback(command: string, output: string, venv: string, tried: string[] = []): InstallFallback | undefined {
+  const fits = command.startsWith('npm ')
+    ? npmFallbacks.filter(([pattern]) => pattern.test(output)).map(([, fallback]) => fallback(command))
+    : command.includes(venv) ? [{ name: 'fresh venv', command: `rm -rf ${shellQuote(venv)} && ${command}` }] : [];
+  return fits.find((fallback) => !tried.includes(fallback.name));
+}
+
 /** Install these packages into the venv (the retry after a ModuleNotFoundError). */
 export const pipInstall = (venv: string, packages: string[]) => `${pipSetup(venv)} && pipi ${packages.map(shellQuote).join(' ')}`;
 

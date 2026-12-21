@@ -105,6 +105,38 @@ test('pytest refusing the repo addopts runs once more with them dropped, and the
   assert.equal(plan.step, "the repo's pytest addopts dropped (-o addopts=)");
 });
 
+test('a failed npm install tries each known way around it once: legacy peer deps, then a clean cache', async () => {
+  const seen: ProcessRequest[] = [];
+  const fail = (stderr: string) => ({ exitCode: 1, stdout: '', stderr, timedOut: false });
+  const npm = (request: ProcessRequest) => {
+    if (request.command === 'npm ci') return fail('npm error code ERESOLVE\nnpm error Fix the upstream dependency conflict');
+    if (request.command === 'npm ci --legacy-peer-deps') return fail('npm error code EINTEGRITY\nintegrity checksum failed when using sha512');
+    return request.command.startsWith('npm cache clean --force') ? fail('npm error code ERESOLVE') : undefined;
+  };
+  const { tools } = detectingTools(seen, { 'package.json': '{"scripts":{"test":"node --test"}}', 'package-lock.json': '{}' }, npm);
+  await assert.rejects(tools.traveller({ repo: 'acme/cookie', dates: ['2027-01-01T00:00:05Z'], signals: [] }), /install failed \(exit 1\): npm error code ERESOLVE/);
+  assert.deepEqual(seen.filter((r) => r.shell).map((r) => r.command), ['npm ci', 'npm ci --legacy-peer-deps', 'npm cache clean --force && npm ci --legacy-peer-deps']);
+});
+
+test('npm\'s tree builder failing installs without the lock; a Python venv failure gets a fresh venv once', async () => {
+  const seen: ProcessRequest[] = [];
+  const nullEdges = (request: ProcessRequest) =>
+    request.command === 'npm ci' ? { exitCode: 1, stdout: '', stderr: "npm error Cannot read properties of null (reading 'edgesOut')", timedOut: false } : undefined;
+  const node = detectingTools(seen, { 'package.json': '{"scripts":{"test":"node --test"}}', 'package-lock.json': '{}' }, nullEdges);
+  await node.tools.traveller({ repo: 'acme/timeago', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  assert.deepEqual(seen.filter((r) => r.shell).slice(0, 2).map((r) => r.command), ['npm ci', 'rm -rf node_modules && npm install --no-package-lock']);
+
+  const pip: ProcessRequest[] = [];
+  let failures = 0;
+  const brokenVenv = (request: ProcessRequest) =>
+    request.shell && request.command.includes('pipi') && !request.command.includes('-m pytest') && failures++ < 2 ? { exitCode: 1, stdout: '', stderr: 'Error: [Errno 28] No space left on device', timedOut: false } : undefined;
+  const python = detectingTools(pip, { 'requirements.txt': 'pytest\n' }, brokenVenv);
+  await assert.rejects(python.tools.traveller({ repo: 'acme/jwt', dates: ['2027-01-01T00:00:05Z'], signals: [] }), /No space left on device/);
+  const installs = pip.filter((r) => r.shell).map((r) => r.command);
+  assert.equal(installs.length, 2, 'one retry, then the failure stands');
+  assert.match(installs[1], /^rm -rf '.*venvs\/acme_jwt' && /);
+});
+
 test('a repo the crew cannot tell how to test is a suite that does not run here, with the reason', async () => {
   const seen: ProcessRequest[] = [];
   const { tools } = detectingTools(seen, { 'main.go': 'package main' });
