@@ -20,21 +20,34 @@ const UNRECOGNIZED_ARGS = /unrecognized arguments:/;
  * Another way to run a suite that did not run here today, tried once: when the run gave no per-test results or
  * exited 0 with no passing test ('no-results'), failed on TypeScript type errors ('type-errors'), on options pytest
  * does not know ('unrecognized-args') or on a Python module that is not installed ('missing-module': pytest and that
- * module go into the venv, then the same tests run again).
+ * module go into the venv, then the same tests run again) or on a file of the repo that its build makes
+ * ('missing-build': the package script runs once, then the same tests run again).
  */
 export type Fallback =
   | { when: 'no-results' | 'type-errors' | 'unrecognized-args'; name: string; test: string; format: ReportFormat; resultFile?: string }
-  | { when: 'missing-module'; name: string; venv: string };
+  | { when: 'missing-module'; name: string; venv: string }
+  | { when: 'missing-build'; name: string; script: string };
 
 /** What a run today with no passing test tells the fallbacks: whether it gave results, its exit code and its output. */
 export interface FailedToday {
   results: boolean;
   exitCode: number;
   output: string;
+  /** The checkout the run was in: a missing file must be inside it. */
+  dir?: string;
 }
 
 /** The module a Python run missed (its top-level package), if it says so. */
 export const missingModule = (output: string) => MISSING_MODULE.exec(output)?.[1].split('.')[0];
+
+const MISSING_FILE = /\[ERR_MODULE_NOT_FOUND\]: Cannot find module '([^']+)'/;
+
+/** The file of the repo (not of node_modules) a Node run could not import, if it says so: one its build makes. */
+export function missingRepoFile(output: string, dir?: string): string | undefined {
+  const file = MISSING_FILE.exec(output)?.[1];
+  if (!file || file.includes('/node_modules/')) return undefined;
+  return dir === undefined || file.startsWith(`${dir.replace(/\/$/, '')}/`) ? file : undefined;
+}
 
 const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday) => boolean> = {
   // Exit 0 with no passing test: the reporter did not see the tests the command ran, so trust the exit code.
@@ -42,6 +55,7 @@ const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday) => boolean
   'type-errors': (today) => TYPE_ERROR.test(today.output),
   'unrecognized-args': (today) => UNRECOGNIZED_ARGS.test(today.output),
   'missing-module': (today) => missingModule(today.output) !== undefined,
+  'missing-build': (today) => missingRepoFile(today.output, today.dir) !== undefined,
 };
 
 /** The first of the plan's fallbacks that fits how the run today failed, and the plan without it (and those before it). */
@@ -63,6 +77,8 @@ export interface SuitePlan {
   fallbacks?: Fallback[];
   /** The fallback this plan came from; absent for the detected plan. */
   step?: string;
+  /** The package script that makes files the suite imports: it runs once after each install of this plan. */
+  build?: string;
 }
 
 export type Detection = { plan: SuitePlan; reason?: undefined } | { plan: null; reason: string };
@@ -190,6 +206,19 @@ function nodeFallbacks(runner: string, test: string, script: string, deps: Recor
   return [...transpile, ...(script ? [EXIT_FALLBACK] : [])];
 }
 
+/** Scripts that make the files a package's own code imports (src/data.js, dist/...), in the order tried. */
+const BUILD_SCRIPTS = ['build', 'prepare', 'prepublishOnly'];
+
+/**
+ * The build to run once when the suite cannot import a file of the repo: the first build-like script, else a pretest
+ * that the test command skips (only "npm test" runs it).
+ */
+function buildFallback(scripts: Record<string, string>, test: string): Fallback[] {
+  const pretest = test.startsWith(NPM_TEST) ? [] : ['pretest'];
+  const script = [...BUILD_SCRIPTS, ...pretest].find((name) => scripts[name]);
+  return script ? [{ when: 'missing-build', name: `npm run ${script}`, script }] : [];
+}
+
 export function nodeInstall(dir: string): string {
   const corepack = 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack';
   if (existsSync(join(dir, 'pnpm-lock.yaml'))) return `${corepack} pnpm install --frozen-lockfile`;
@@ -221,12 +250,15 @@ export function nodeTest(pkg: PackageJson): NodeSuite | string {
   const script = pkg.scripts?.test && !NPM_PLACEHOLDER.test(pkg.scripts.test) ? pkg.scripts.test : '';
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const parsed = parsedNodeTest(script, deps);
+  const withFallbacks = (plan: NodeSuite, fallbacks: Fallback[]) => {
+    const all = [...buildFallback(pkg.scripts ?? {}, plan.test), ...fallbacks];
+    return all.length ? { ...plan, fallbacks: all } : plan;
+  };
   if (parsed) {
     const { runner, ...plan } = parsed;
-    const fallbacks = nodeFallbacks(runner, plan.test, script, deps);
-    return fallbacks.length ? { ...plan, fallbacks } : plan;
+    return withFallbacks(plan, nodeFallbacks(runner, plan.test, script, deps));
   }
-  return script ? { ...EXIT_PLAN } : 'package.json has no test script';
+  return script ? withFallbacks({ ...EXIT_PLAN }, []) : 'package.json has no test script';
 }
 
 function nodePlan(dir: string): Detection {
@@ -300,6 +332,9 @@ const npmFallbacks: Array<[pattern: RegExp, fallback: (command: string) => Insta
   [/\bEINTEGRITY\b|integrity checksum failed/i, (command) => ({ name: 'clean npm cache', command: `npm cache clean --force && ${command}` })],
   [/Cannot read properties of null/, () => ({ name: 'no package lock', command: 'rm -rf node_modules && npm install --no-package-lock' })],
 ];
+
+/** Whether a failed install's output is one an npm install fallback gets around (ERESOLVE, a null edgesOut, ...). */
+export const hasInstallFallback = (output: string) => npmFallbacks.some(([pattern]) => pattern.test(output));
 
 /** The fallback for this failed install, if one fits and has not been `tried` (names): npm's, else a fresh venv. */
 export function installFallback(command: string, output: string, venv: string, tried: string[] = []): InstallFallback | undefined {

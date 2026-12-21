@@ -1,6 +1,10 @@
 // Why a repo failed: "infrastructure" (the machine, the network, a registry or a cache let it down; worth a retry once
 // that is fixed) or "code" (its own install or suite; never retried).
+import { hasInstallFallback } from './detect.ts';
 import type { JobRecord } from './ledger.ts';
+
+/** Said after an install error when its fallbacks were tried too: another retry would only repeat them. */
+export const AFTER_FALLBACKS = 'after the install fallbacks';
 
 export type FailureClass = 'infrastructure' | 'code';
 
@@ -27,6 +31,15 @@ export function failureOf(job: JobRecord | undefined): FailureClass | undefined 
   const stored = job.detail?.failure;
   if (stored === 'infrastructure' || stored === 'code') return stored;
   return job.detail?.quarantined === true ? 'infrastructure' : classifyFailure(String(job.detail?.error ?? ''));
+}
+
+/**
+ * An install that failed before its fallback existed (src/detect.ts installFallback): stored as a code failure, but a
+ * retry now gets around it.
+ */
+export function fixableInstall(job: JobRecord | undefined): boolean {
+  const error = String(job?.detail?.error ?? '');
+  return job?.status === 'failed' && error.startsWith('install failed') && !error.includes(AFTER_FALLBACKS) && hasInstallFallback(error);
 }
 
 /** Why a failed job could not be set up tonight, in a few words, for the report. */

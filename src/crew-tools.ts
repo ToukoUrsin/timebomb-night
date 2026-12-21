@@ -9,6 +9,7 @@ import { TODAY, clockCommandLine, dismissal, fileOf, clockMode, failsUnderFaketi
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
 import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
+import { AFTER_FALLBACKS } from './failures.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
@@ -232,13 +233,23 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return (result.exitCode === 0 && result.stdout.trim()) || 'unknown';
   }
 
-  /** One install per folder and lockfile, again only when its node_modules or virtual environment is gone. */
+  /**
+   * One install per folder and lockfile, again only when its node_modules or virtual environment is gone; then the
+   * plan's build, when a missing file of the repo asked for one.
+   */
   async function install(job: RepoJob, dir: string, role: string): Promise<void> {
-    const command = plan(job).install;
+    const { install: command, build: script } = plan(job);
     if (!command) return;
     const unit: Unit = { role, repo: job.repo, kind: 'install', commit: installHash(dir, command), at: dir, label: 'the install' };
     const present = () => ['node_modules', '.venv'].some((name) => existsSync(join(dir, name))) || existsSync(venv(job));
     await once(unit, () => runInstall(job, dir, role, command), { describe: () => 'same lockfile, dependencies present', stillValid: present });
+    if (script) await build(job, dir, role, script);
+  }
+
+  /** The package's build script in `dir`, once per folder and commit (logged like an install, with the real clock). */
+  async function build(job: RepoJob, dir: string, role: string, script: string): Promise<void> {
+    const unit: Unit = { role, repo: job.repo, kind: 'build', commit: await commitOf(dir), at: dir, label: `the build (npm run ${script})` };
+    await once(unit, () => runInstall(job, dir, role, `npm run ${script}`), { describe: () => 'built' });
   }
 
   /**
@@ -252,6 +263,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const failure = await installOnce(note, dir, current);
       if (!failure) return true;
       const fallback = installFallback(current, failure.output, venv(job), tried);
+      if (!fallback && tried.length) throw new Error(`${failure.error.message} (${AFTER_FALLBACKS}: ${tried.join(', ')})`);
       if (!fallback) throw failure.error;
       tried.push(fallback.name);
       note(`install fallback: ${fallback.name}`, { event: 'install.fallback', fallback: fallback.name, error: failure.error.message.slice(-200) });
@@ -287,13 +299,14 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   /**
    * Switch the repo's plan (in the ledger) to the first fallback that fits how the run today failed; for a missing
-   * Python module, install pytest and it first. False when no fallback fits.
+   * Python module, install pytest and it first; for a file of the repo that its build makes, run the build first.
+   * False when no fallback fits.
    */
   async function fellBack(job: RepoJob, travel: Awaited<ReturnType<typeof timeTravel>>): Promise<boolean> {
     const current = plan(job);
     const today = travel.runs[0];
     const output = [today.output, ...(today.failures ?? [])].join('\n');
-    const next = nextFallback(current, { results: Boolean(today.results), exitCode: today.exitCode, output });
+    const next = nextFallback(current, { results: Boolean(today.results), exitCode: today.exitCode, output, dir: repoDir(job) });
     if (!next) return false;
     const { fallback, rest } = next;
     say('traveller', job)(`the suite does not run here (${travel.cannotRun}); trying again with ${fallback.name}`, { event: 'suite.fallback', fallback: fallback.name });
@@ -302,6 +315,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const module = missingModule(output) ?? '';
       await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', module]));
       changed = { step: `${fallback.name} ${module}` };
+    } else if (fallback.when === 'missing-build') {
+      await build(job, repoDir(job), 'traveller', fallback.script);
+      changed = { step: fallback.name, build: fallback.script };
     } else {
       const { test, format, resultFile } = fallback;
       changed = { test, format, resultFile, step: fallback.name };

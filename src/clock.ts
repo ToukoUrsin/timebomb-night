@@ -117,6 +117,29 @@ export function parseJestJson(text: string, root?: string): TestResults {
   return results;
 }
 
+const JEST_FILE = /^\s*(PASS|FAIL)\s+(\S+)/;
+const JEST_TEST = /^\s*(✓|✔|√|✕|✖|×|○)\s+(?:skipped\s+|todo\s+)?(.*?)(?:\s+\(\d+(?:\.\d+)?\s*m?s\))?\s*$/;
+const PRINTED_OUTCOME: Record<string, Outcome> = { '✓': 'pass', '✔': 'pass', '√': 'pass', '✕': 'fail', '✖': 'fail', '×': 'fail', '○': 'skip' };
+
+/**
+ * Jest's printed per-test lines ("PASS test/a.test.ts", then "✓ title (4 ms)" / "✕ title"), for a run whose JSON
+ * reporter file is missing (killed at the timeout, or a crash after the tests). Ids are "file::title"; a title that
+ * repeats in one file counts as failing when any of its lines failed.
+ */
+export function parseJestPrinted(text: string): TestResults {
+  const results: TestResults = {};
+  let file: string | undefined;
+  for (const line of text.replace(ANSI_COLOR, '').split(/\r?\n/)) {
+    const header = JEST_FILE.exec(line);
+    if (header) file = header[2];
+    const printed = header ? null : JEST_TEST.exec(line);
+    if (!printed) continue;
+    const id = testKey(file, printed[2]);
+    if (results[id] !== 'fail') results[id] = PRINTED_OUTCOME[printed[1]];
+  }
+  return results;
+}
+
 interface TapFrame {
   indent: number;
   name: string;
@@ -467,12 +490,21 @@ export function installTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   return secondsMs(env.INSTALL_TIMEOUT_S, DEFAULT_INSTALL_TIMEOUT_S);
 }
 
+const COVERAGE_THRESHOLD = /coverage threshold for \w+ \([\d.]+%\) not met/i;
+const FAILED_TESTS = /^Tests:.*\b\d+ failed\b/m;
+
+/** Jest exited non-zero only because a coverage threshold was not met: every test it ran passed. */
+export const onlyCoverageFailed = (output: string) => {
+  const text = output.replace(ANSI_COLOR, '');
+  return COVERAGE_THRESHOLD.test(text) && !FAILED_TESTS.test(text);
+};
+
 /**
  * An exit-code suite as one test named after its command: it passes when the command exits 0. A failing run keeps the
  * last EXIT_TAIL_LINES lines of its output as the failure.
  */
 export function exitResults(command: string, exitCode: number, output: string): Pick<SuiteRun, 'results' | 'failures' | 'details'> {
-  if (exitCode === 0) return { results: { [command]: 'pass' }, failures: [], details: {} };
+  if (exitCode === 0 || onlyCoverageFailed(output)) return { results: { [command]: 'pass' }, failures: [], details: {} };
   const tail = output.replace(ANSI_COLOR, '').trimEnd().split(/\r?\n/).slice(-EXIT_TAIL_LINES).join('\n');
   const failure = tail || `exit code ${exitCode}`;
   return { results: { [command]: 'fail' }, failures: [failure], details: { [command]: failure } };
@@ -505,8 +537,19 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
     const results = resultPath ? parseResults(spec.format, text, root) : parseStdout(spec.format, proc, root);
     return { ...run, results, ...suiteFailures(spec.format, text, root) };
   } catch (error) {
-    return { ...run, error: proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message };
+    const why = proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message;
+    return { ...run, ...printedResults(spec.format, proc, why) };
   }
+}
+
+/**
+ * A jest run without its reporter output: the tests it printed (the error kept as a note when it timed out, as those
+ * are only the tests it reached), else the error.
+ */
+function printedResults(format: ParsedFormat, proc: ProcessResult, error: string): Pick<SuiteRun, 'results' | 'error'> {
+  const results = format === 'jest' ? parseJestPrinted(`${proc.stdout}\n${proc.stderr}`) : {};
+  if (!Object.keys(results).length) return { error };
+  return proc.timedOut ? { results, error: `${error}; counted from the tests it printed` } : { results };
 }
 
 // ---------- time-bomb detection ----------

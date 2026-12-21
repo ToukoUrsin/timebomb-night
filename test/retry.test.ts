@@ -8,7 +8,7 @@ import { classifyFailure, failureOf, failureReason } from '../src/failures.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import { renderMarkdown, writeReport } from '../src/report.ts';
-import { MAX_RETRIES, retriesOf, retryFailed } from '../src/retry.ts';
+import { MAX_RETRIES, retriesDue, retriesOf, retryFailed } from '../src/retry.ts';
 import { JOB, fakeTools } from './fixtures/fake-crew.ts';
 
 const ENOSPC = "install failed (exit 1): [Errno 28] No space left on device: '/data/work/venvs'";
@@ -37,6 +37,21 @@ test('an older failed record without a class is classed from its error; a crash 
   assert.equal(failureOf({ repo: 'a/b', status: 'done', updatedAt: '', detail: {} }), undefined);
   assert.equal(failureReason(failed({ error: ENOSPC })), 'no disk space');
   assert.equal(failureReason(failed({ error: 'x', quarantined: true })), 'crashed the crew');
+});
+
+test('an install that failed before its npm fallback existed is retried like an infrastructure failure', () => {
+  const ledger = new Ledger({ dir: join(mkdtempSync(join(tmpdir(), 'tbn-retry-')), 'state') });
+  const errors: Record<string, string> = {
+    'salesforce/tough-cookie': 'install failed (exit 1): npm error ERESOLVE could not resolve ... retry this command with --force or --legacy-peer-deps',
+    'hustcc/timeago.js': "install failed (exit 1): npm error Cannot read properties of null (reading 'edgesOut')",
+    'acme/tried': 'install failed (exit 1): npm error code ERESOLVE (after the install fallbacks: legacy peer deps)',
+    'acme/suite': 'no test passes today: npm error ERESOLVE',
+  };
+  for (const [repo, error] of Object.entries(errors)) ledger.saveJob(repo, { status: 'failed', step: 1, detail: { error, failure: 'code' } });
+  const jobs = Object.keys(errors).map((repo) => ({ ...JOB, repo }));
+  assert.deepEqual(retriesDue(jobs, ledger).map((job) => job.repo), ['salesforce/tough-cookie', 'hustcc/timeago.js']);
+  ledger.mark('retries:hustcc/timeago.js', MAX_RETRIES);
+  assert.deepEqual(retriesDue(jobs, ledger).map((job) => job.repo), ['salesforce/tough-cookie'], 'the same durable limit');
 });
 
 function crew() {

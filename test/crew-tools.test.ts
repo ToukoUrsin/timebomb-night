@@ -114,7 +114,7 @@ test('a failed npm install tries each known way around it once: legacy peer deps
     return request.command.startsWith('npm cache clean --force') ? fail('npm error code ERESOLVE') : undefined;
   };
   const { tools } = detectingTools(seen, { 'package.json': '{"scripts":{"test":"node --test"}}', 'package-lock.json': '{}' }, npm);
-  await assert.rejects(tools.traveller({ repo: 'acme/cookie', dates: ['2027-01-01T00:00:05Z'], signals: [] }), /install failed \(exit 1\): npm error code ERESOLVE/);
+  await assert.rejects(tools.traveller({ repo: 'acme/cookie', dates: ['2027-01-01T00:00:05Z'], signals: [] }), /install failed \(exit 1\): npm error code ERESOLVE.*\(after the install fallbacks: legacy peer deps, clean npm cache\)$/);
   assert.deepEqual(seen.filter((r) => r.shell).map((r) => r.command), ['npm ci', 'npm ci --legacy-peer-deps', 'npm cache clean --force && npm ci --legacy-peer-deps']);
 });
 
@@ -135,6 +135,33 @@ test('npm\'s tree builder failing installs without the lock; a Python venv failu
   const installs = pip.filter((r) => r.shell).map((r) => r.command);
   assert.equal(installs.length, 2, 'one retry, then the failure stands');
   assert.match(installs[1], /^rm -rf '.*venvs\/acme_jwt' && /);
+});
+
+test('a suite missing a file of the repo that its build makes runs the build script once, then the same tests again', async () => {
+  const seen: ProcessRequest[] = [];
+  let checkout = '';
+  let built = false;
+  const mocha = (passes: number, failures: number) => JSON.stringify({ passes: Array.from({ length: passes }, (_, i) => ({ fullTitle: `t${i}` })), failures: Array.from({ length: failures }, () => ({ fullTitle: 'run' })) });
+  const answer = (request: ProcessRequest): ProcessResult | undefined => {
+    if (request.args?.[0] === 'clone') checkout = request.args.at(-1) ?? '';
+    if (request.command === 'npm run build') {
+      built = true;
+      return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    if (!request.shell || !request.command.includes('--reporter json')) return undefined;
+    if (built) return { exitCode: 0, stdout: mocha(2, 0), stderr: '', timedOut: false };
+    const stderr = `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${checkout}/src/data.js' imported from ${checkout}/src/Holidays.js`;
+    return { exitCode: 1, stdout: mocha(0, 1), stderr, timedOut: false };
+  };
+  const scripts = { test: 'mocha', build: 'run-s yaml build:only' };
+  const { ledger, tools } = detectingTools(seen, { 'package.json': JSON.stringify({ scripts }), 'package-lock.json': '{}' }, answer);
+  const travel = await tools.traveller({ repo: 'acme/holidays', dates: ['2027-01-01T00:00:05Z'], signals: [] });
+  assert.equal(travel.cannotRun, undefined);
+  const steps = seen.filter((r) => r.shell && r.command !== 'npm ci').map((r) => (r.command.includes('--reporter json') ? 'suite' : r.command));
+  assert.deepEqual(steps.slice(0, 3), ['suite', 'npm run build', 'suite']);
+  assert.equal(seen.filter((r) => r.command === 'npm run build').length, 1, 'the build runs once');
+  const plan = (ledger.get('detect:acme/holidays') as { plan: { step: string; build: string } }).plan;
+  assert.deepEqual([plan.step, plan.build], ['npm run build', 'build']);
 });
 
 test('a repo the crew cannot tell how to test is a suite that does not run here, with the reason', async () => {

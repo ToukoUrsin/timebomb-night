@@ -12,6 +12,7 @@ import {
   EXIT_TAIL_LINES,
   exitResults,
   installTimeoutMs,
+  parseJestPrinted,
   suiteFailures,
   DATE_OFFSET_SHIM,
   clockCommandLine,
@@ -191,6 +192,39 @@ test('exitResults: an exit-code suite is one test named after its command, faili
   assert.equal(lines[0], `line ${100 - EXIT_TAIL_LINES + 1}`);
   assert.equal(lines.at(-1), 'line 100');
   assert.deepEqual(exitResults('npm test', 2, '').failures, ['exit code 2']);
+});
+
+const JEST_PRINTED = [
+  ' PASS  test/en/en_weekday.test.ts (5.2 s)',
+  '  ✓ Test - Single Expression (4 ms)',
+  '  ✓ Test - Next/Last Week Expression (68 ms)',
+  ' FAIL  test/en/en_casual.test.ts',
+  '  ✕ Test - Casual (12 ms)',
+  '  ○ skipped Test - Later',
+  '  ✓ Test - Weekday variations',
+].join('\n');
+
+test('jest without its JSON report: the printed ✓/✕ lines are the results; a coverage-threshold exit passes', () => {
+  assert.deepEqual(parseJestPrinted(JEST_PRINTED), {
+    'test/en/en_weekday.test.ts::Test - Single Expression': 'pass',
+    'test/en/en_weekday.test.ts::Test - Next/Last Week Expression': 'pass',
+    'test/en/en_casual.test.ts::Test - Casual': 'fail',
+    'test/en/en_casual.test.ts::Test - Later': 'skip',
+    'test/en/en_casual.test.ts::Test - Weekday variations': 'pass',
+  });
+  const threshold = 'Tests:       120 passed, 120 total\nJest: "global" coverage threshold for lines (90%) not met: 85.2%';
+  assert.deepEqual(exitResults('npm test', 1, threshold).results, { 'npm test': 'pass' });
+  assert.deepEqual(exitResults('npm test', 1, `${threshold}\nTests:       1 failed, 119 passed, 120 total`).results, { 'npm test': 'fail' });
+});
+
+test('a jest run killed before its JSON report counts the tests it printed; other formats keep the error', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'tbn-printed-'));
+  const run = async (): Promise<ProcessResult> => ({ exitCode: 143, stdout: '', stderr: JEST_PRINTED, timedOut: true });
+  const jest = await runSuite({ command: 'jest', cwd, format: 'jest', resultFile: 'out.json' }, undefined, { run, env: { SUITE_TIMEOUT_S: '600' } });
+  assert.equal(Object.keys(jest.results ?? {}).length, 5);
+  assert.equal(jest.error, 'timed out after 600s; counted from the tests it printed');
+  const mocha = await runSuite({ command: 'mocha', cwd, format: 'mocha', resultFile: 'out.json' }, undefined, { run, env: {} });
+  assert.equal(mocha.results, undefined);
 });
 
 test('timeTravel on an exit-code suite: exit 0 today and non-zero at a date twice is one suite-level bomb', async () => {

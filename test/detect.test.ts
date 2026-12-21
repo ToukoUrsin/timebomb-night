@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NPM_TEST, RESULT_JSON, RESULT_XML, detectSuite, isNodeSuite, missingModule, nextFallback, nodeTest, pipInstall, pythonExtras, requirementFiles, shellQuote, tapScript, type SuitePlan } from '../src/detect.ts';
+import { NPM_TEST, RESULT_JSON, RESULT_XML, detectSuite, isNodeSuite, missingModule, missingRepoFile, nextFallback, nodeTest, pipInstall, pythonExtras, requirementFiles, shellQuote, tapScript, type SuitePlan } from '../src/detect.ts';
 
 const EXIT_FALLBACK = { when: 'no-results', name: 'exit code', test: NPM_TEST, format: 'exit' };
 
@@ -108,6 +108,19 @@ test('the fallback fitting how the run today failed is next; the ones before it 
   assert.equal(unseen?.fallback.name, 'exit code', 'exit 0 with no passing test parsed: judged by the exit code');
   assert.equal(missingModule("E   ModuleNotFoundError: No module named 'dateutil.tz'"), 'dateutil');
   assert.equal(missingModule('2 errors during collection'), undefined);
+});
+
+test('Node: a suite that cannot import a file of the repo runs the build-like script once, then again', () => {
+  const holidays = nodeTest({ scripts: { test: 'mocha', build: 'run-s yaml build:only', prepare: 'npm run build' } }) as SuitePlan;
+  assert.deepEqual(holidays.fallbacks?.[0], { when: 'missing-build', name: 'npm run build', script: 'build' });
+  assert.equal((nodeTest({ scripts: { test: 'tsc && mocha', pretest: 'node gen.js' } }) as SuitePlan).fallbacks?.[0].name, 'npm run pretest', 'a pretest the runner skips');
+  assert.equal((nodeTest({ scripts: { test: 'make check', pretest: 'node gen.js' } }) as SuitePlan).fallbacks, undefined, 'npm test runs its pretest itself');
+  const dir = '/data/work/commenthol_date-holidays';
+  const output = `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${dir}/src/data.js' imported from ${dir}/src/Holidays.js`;
+  const plan = { language: 'javascript', install: '', ...holidays };
+  assert.equal(nextFallback(plan, { results: true, exitCode: 1, output, dir })?.fallback.name, 'npm run build');
+  assert.equal(nextFallback(plan, { results: true, exitCode: 1, output, dir: '/elsewhere' }), undefined, 'outside the checkout');
+  assert.equal(missingRepoFile(output.replace('/src/data.js', '/node_modules/x/index.js')), undefined, 'a dependency is not built');
 });
 
 test('an exit-code suite moves the clock like a Node suite only in a JavaScript repo', () => {
