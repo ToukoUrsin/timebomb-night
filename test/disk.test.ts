@@ -125,7 +125,7 @@ test('the watchman does not count the first crash on a full disk: it frees space
   const why: string[] = [];
   const disk = { isFull: () => true, freeUp: (reason: string) => void why.push(reason) };
   const args = ['--no-warnings', join(import.meta.dirname, 'fixtures', 'watch-child.ts'), join(dir, 'starts'), 'crash'];
-  const options = { command: process.execPath, args, until: new Date(Date.now() + 4000), kills: 0, log, stateDir: join(dir, 'state'), stdio: 'ignore' as const, maxCrashes: 2, disk };
+  const options = { command: process.execPath, args, until: new Date(Date.now() + 4000), kills: 0, log, stateDir: join(dir, 'state'), quiet: true, maxCrashes: 2, disk };
   assert.deepEqual(await watch(options), { kills: 0, crashes: 3, exitCode: 3 });
   assert.equal(readFileSync(join(dir, 'starts'), 'utf8').length, 4, 'one more start than a disk with room');
   assert.deepEqual(why, ['the crew crashed while the disk was full']);

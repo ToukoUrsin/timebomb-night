@@ -27,7 +27,7 @@ import type { Disk } from './disk.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
 import type { PullRequest } from './github.ts';
 import { groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
-import { readJson, safeName, writeJsonAtomic, type Ledger } from './ledger.ts';
+import { isQuarantined, Ledger, readJson, safeName, writeJsonAtomic } from './ledger.ts';
 import type { RunLog } from './log.ts';
 import { NO_DIAGNOSIS } from './tirion.ts';
 
@@ -614,7 +614,7 @@ async function crewRunner(job: RepoJob, deps: CrewDeps, stateDir: string, saved?
 }
 
 /** "skipped": finished on an earlier run; "no-disk": stopped because the disk had no space left for it. */
-export type RepoResult = 'done' | 'failed' | 'skipped' | 'cannot-run' | 'no-disk';
+export type RepoResult = 'done' | 'failed' | 'skipped' | 'cannot-run' | 'no-disk' | 'quarantined';
 
 /**
  * How a repo's workflow error is recorded: "skipped" (no disk space) when it stopped on a full disk, "cannot-run" when
@@ -642,9 +642,14 @@ function recordError(job: RepoJob, step: number, error: unknown, deps: CrewDeps)
  * does not run here, is skipped.
  */
 export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult> {
+  const record = deps.ledger.job(job.repo);
+  if (isQuarantined(record)) {
+    deps.log.write('crew', `${job.repo}: skipped: ${String(record?.detail?.error)}`, { repo: job.repo, event: 'quarantine.skipped' });
+    return 'quarantined';
+  }
   const stateDir = deps.stateDir ?? deps.ledger.dir;
   let saved = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, job.repo), undefined);
-  const status = deps.ledger.job(job.repo)?.status;
+  const status = record?.status;
   if (job.commit && savedCommit(saved) !== job.commit) saved = startOver(job, deps, stateDir);
   else if (status === 'done' || status === 'cannot-run') return 'skipped';
   const step = saved ? stepNumber(saved) : 1;
@@ -772,7 +777,7 @@ export async function regate(deps: CrewDeps, repo?: string): Promise<RegateResul
   return { reopened: refused.length, decided };
 }
 
-/** The most recently saved unfinished checkpoint: where a restarted crew picks up again. */
+/** The most recently saved unfinished checkpoint of a repo still in the night: where a restarted crew picks up again. */
 export function resumePoint(stateDir: string): ResumePoint | undefined {
   let files: string[];
   try {
@@ -780,14 +785,14 @@ export function resumePoint(stateDir: string): ResumePoint | undefined {
   } catch {
     return undefined;
   }
+  const ledger = new Ledger({ dir: stateDir });
   const newest = files
     .map((file) => ({ file, mtime: statSync(join(stateDir, file)).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime);
   for (const { file } of newest) {
     const checkpoint = readJson<SavedCheckpoint | undefined>(join(stateDir, file), undefined);
-    if (checkpoint && checkpoint.phase !== 'finished') {
-      return { repo: checkpointRepo(checkpoint, file), step: stepNumber(checkpoint), of: CREW_STEPS.length };
-    }
+    const repo = checkpoint && checkpoint.phase !== 'finished' ? checkpointRepo(checkpoint, file) : undefined;
+    if (repo && !isQuarantined(ledger.job(repo))) return { repo, step: stepNumber(checkpoint as SavedCheckpoint), of: CREW_STEPS.length };
   }
   return undefined;
 }

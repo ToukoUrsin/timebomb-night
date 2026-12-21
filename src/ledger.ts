@@ -64,6 +64,11 @@ export function isJob(value: unknown): value is JobRecord {
   return typeof job?.repo === 'string' && typeof job.status === 'string';
 }
 
+/** A repo the watchman took out of the night after it crashed the crew twice (src/watchman.ts): never run again tonight. */
+export function isQuarantined(job: JobRecord | undefined): boolean {
+  return job?.status === 'failed' && job.detail?.quarantined === true;
+}
+
 export type JobUpdate = Pick<JobRecord, 'status' | 'step' | 'detail'>;
 
 export interface LedgerOptions {

@@ -88,7 +88,7 @@ if in_future "${NIGHT_UNTIL:-}"; then
     sleep_until "$NIGHT_FROM"
   fi
   # The watchman supervises the crew; a failed night still leaves the page up.
-  node "$APP_DIR/src/cli.ts" night --fleet "${FLEET_FILE:-$APP_DIR/fleet.json}" --until "$NIGHT_UNTIL" --chaos "${NIGHT_CHAOS:-0}" \
+  NODE_OPTIONS="--max-old-space-size=900" node "$APP_DIR/src/cli.ts" night --fleet "${FLEET_FILE:-$APP_DIR/fleet.json}" --until "$NIGHT_UNTIL" --chaos "${NIGHT_CHAOS:-0}" \
     || echo "start.sh: the night ended with exit code $?"
 else
   echo "start.sh: no night ahead (NIGHT_UNTIL=${NIGHT_UNTIL:-unset}); serving the page only"

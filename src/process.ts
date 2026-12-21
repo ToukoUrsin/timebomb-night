@@ -1,4 +1,8 @@
 import { spawn } from 'node:child_process';
+import type { Readable } from 'node:stream';
+
+/** Bytes of each child stream (stdout, stderr) kept: the last ones; a chatty suite never fills the crew's memory. */
+export const OUTPUT_LIMIT_BYTES = 256 * 1024;
 
 /**
  * The only variables of ours a child sees unless the request keeps the full environment: installs and test
@@ -43,12 +47,18 @@ export interface ProcessResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Bytes cut from the start of stdout, set only when it went past OUTPUT_LIMIT_BYTES. */
+  stdoutCut?: number;
 }
 
 export type ProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
 
+/**
+ * The child's environment. Our NODE_OPTIONS (the crew's heap limit from scripts/start.sh) is never passed on: a child
+ * that needs one sets its own in the request.
+ */
 export function childEnv(request: Pick<ProcessRequest, 'env' | 'keepSecrets' | 'runAs'>, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  if (request.keepSecrets) return { ...parent, ...request.env };
+  if (request.keepSecrets) return { ...Object.fromEntries(Object.entries(parent).filter(([name]) => name !== 'NODE_OPTIONS')), ...request.env };
   const passed = PASSED_ENV.filter((name) => parent[name] !== undefined).map((name) => [name, parent[name]]);
   const home = request.runAs ? { HOME: request.runAs.home } : {};
   return { ...Object.fromEntries(passed), ...home, CI: '1', ...request.env };
@@ -61,6 +71,19 @@ function killGroup(pid: number | undefined): void {
   } catch {
     // The group is already gone.
   }
+}
+
+/** Keeps the last `limit` bytes a stream gives; read() says what was kept and how many bytes before it were dropped. */
+export function streamTail(stream: Readable, limit = OUTPUT_LIMIT_BYTES): () => { text: string; dropped: number } {
+  let kept = Buffer.alloc(0);
+  let dropped = 0;
+  stream.on('data', (chunk: Buffer) => {
+    kept = Buffer.concat([kept, chunk]);
+    if (kept.length <= limit) return;
+    dropped += kept.length - limit;
+    kept = Buffer.from(kept.subarray(kept.length - limit));
+  });
+  return () => ({ text: kept.toString('utf8'), dropped });
 }
 
 export type Lane = <T>(work: () => Promise<T>) => Promise<T>;
@@ -81,7 +104,7 @@ export function oneAtATime(): Lane {
  */
 export const heavyLane = oneAtATime();
 
-/** The real runner: spawns the command in its own process group and collects its output. */
+/** The real runner: spawns the command in its own process group and keeps the last OUTPUT_LIMIT_BYTES of each stream. */
 export const runProcess: ProcessRunner = (request) =>
   new Promise((resolve) => {
     const child = spawn(request.command, request.args ?? [], {
@@ -92,11 +115,9 @@ export const runProcess: ProcessRunner = (request) =>
       ...(request.runAs ? { uid: request.runAs.uid, gid: request.runAs.gid } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    let stderr = '';
+    const stdout = streamTail(child.stdout);
+    const stderr = streamTail(child.stderr);
     let timedOut = false;
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
     const timer = request.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
@@ -105,7 +126,8 @@ export const runProcess: ProcessRunner = (request) =>
       : undefined;
     const finish = (exitCode: number, extra = '') => {
       clearTimeout(timer);
-      resolve({ exitCode, stdout, stderr: stderr + extra, timedOut });
+      const out = stdout();
+      resolve({ exitCode, stdout: out.text, stderr: stderr().text + extra, timedOut, ...(out.dropped ? { stdoutCut: out.dropped } : {}) });
     };
     child.on('error', (error) => finish(127, error.message));
     child.on('close', (code) => finish(code ?? 1));

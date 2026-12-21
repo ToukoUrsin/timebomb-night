@@ -1,10 +1,10 @@
 // The Time Traveller's tools: per-test result parsers, the suite runner (Node date offset or libfaketime) and time-bomb detection.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellQuote } from './detect.ts';
 import { duration } from './log.ts';
-import { runProcess, type ProcessRunner } from './process.ts';
+import { OUTPUT_LIMIT_BYTES, runProcess, type ProcessResult, type ProcessRunner } from './process.ts';
 
 export type Outcome = 'pass' | 'fail' | 'skip';
 export type TestResults = Record<string, Outcome>;
@@ -25,14 +25,18 @@ export const DEFAULT_FAKETIME_LIB = '/usr/lib/x86_64-linux-gnu/faketime/libfaket
 const DEFAULT_TIMEOUT_S = 600;
 const DEFAULT_INSTALL_TIMEOUT_S = 600;
 const OUTPUT_TAIL = 4000;
-/** Lines of output an exit-code suite keeps as its failure (for the Diagnoser and the Fixer). */
-export const EXIT_TAIL_LINES = 60;
 /** Failure messages kept per run, and lines kept of each in a log line or a reason. */
 const FAILURE_MESSAGES = 3;
 const ERROR_LINES = 3;
 /** Lines kept of one failing test's message and stack (for the Diagnoser and the Fixer), and tests kept per run. */
 export const DETAIL_LINES = 40;
+/** Characters kept of one failure message (a 40-line message of minified code can still be huge). */
+const DETAIL_CHARS = 4000;
 const MAX_DETAILS = 50;
+/** Lines of output an exit-code suite keeps as its failure (for the Diagnoser and the Fixer). */
+export const EXIT_TAIL_LINES = DETAIL_LINES;
+/** A reporter file larger than this is not read into memory: the run is left without results, saying why. */
+export const MAX_RESULT_FILE_BYTES = 50 * 1024 * 1024;
 
 // ---------- parsers ----------
 
@@ -296,7 +300,7 @@ const FAILURE_PARSERS: Record<ParsedFormat, (text: string, root?: string) => Fai
 export type FailureDetails = Record<string, string>;
 
 const ANSI_COLOR = new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, 'g');
-const clip = (text: string) => text.replace(ANSI_COLOR, '').split(/\r?\n/).slice(0, DETAIL_LINES).join('\n').trim();
+const clip = (text: string) => text.replace(ANSI_COLOR, '').split(/\r?\n/).slice(0, DETAIL_LINES).join('\n').trim().slice(0, DETAIL_CHARS);
 
 /**
  * What a reporter output says about its failing tests (nothing when it cannot be read): the first failure messages,
@@ -309,7 +313,7 @@ export function suiteFailures(format: ParsedFormat, text: string, root?: string)
   } catch {
     found = [];
   }
-  const failures = found.map((f) => f.message).filter(Boolean).slice(0, FAILURE_MESSAGES);
+  const failures = found.map((f) => f.message).filter(Boolean).slice(0, FAILURE_MESSAGES).map(clip);
   const details = Object.fromEntries(found.filter((f) => f.detail).slice(0, MAX_DETAILS).map((f) => [f.id, clip(f.detail)]));
   return { failures, details };
 }
@@ -332,6 +336,27 @@ export interface ClockOptions {
   run?: ProcessRunner;
   /** Source of FAKETIME_LIB, SUITE_TIMEOUT_S and TZ; defaults to process.env. */
   env?: NodeJS.ProcessEnv;
+  /** The largest reporter file that is parsed; MAX_RESULT_FILE_BYTES by default. */
+  maxResultBytes?: number;
+}
+
+const MB = 1024 * 1024;
+
+/** The reporter file's text; throws (the run's error, logged with it) when the file is over `maxBytes`. */
+function readResultFile(path: string, maxBytes: number): string {
+  const size = statSync(path).size;
+  if (size > maxBytes) throw new Error(`the reporter file is ${(size / MB).toFixed(1)} MB, over the ${(maxBytes / MB).toFixed(0)} MB cap: not parsed`);
+  return readFileSync(path, 'utf8');
+}
+
+/** The reporter output on stdout; a parse error says when its start was cut off. */
+function parseStdout(format: ParsedFormat, proc: ProcessResult, root: string): TestResults {
+  try {
+    return parseResults(format, proc.stdout, root);
+  } catch (error) {
+    if (!proc.stdoutCut) throw error;
+    throw new Error(`${(error as Error).message} (stdout was cut to its last ${OUTPUT_LIMIT_BYTES / 1024} KB)`);
+  }
 }
 
 /** How a run moves the clock: JavaScript's Date in a Node suite (fast), or libfaketime for the whole process. */
@@ -476,8 +501,9 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
   };
   if (spec.format === 'exit') return { ...run, ...exitResults(spec.command, proc.exitCode, `${proc.stdout}${proc.stderr}`) };
   try {
-    const text = resultPath ? readFileSync(resultPath, 'utf8') : proc.stdout;
-    return { ...run, results: parseResults(spec.format, text, root), ...suiteFailures(spec.format, text, root) };
+    const text = resultPath ? readResultFile(resultPath, options.maxResultBytes ?? MAX_RESULT_FILE_BYTES) : proc.stdout;
+    const results = resultPath ? parseResults(spec.format, text, root) : parseStdout(spec.format, proc, root);
+    return { ...run, results, ...suiteFailures(spec.format, text, root) };
   } catch (error) {
     return { ...run, error: proc.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : (error as Error).message };
   }

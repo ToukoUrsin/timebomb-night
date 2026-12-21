@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writeJsonAtomic } from '../src/ledger.ts';
+import { isQuarantined, Ledger, writeJsonAtomic } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
-import { killTimes, watch, type WatchmanOptions } from '../src/watchman.ts';
+import { killTimes, lastError, watch, type WatchmanOptions } from '../src/watchman.ts';
 
 const CHILD = join(import.meta.dirname, 'fixtures', 'watch-child.ts');
 
@@ -19,7 +19,7 @@ function setup(mode: string, kills: number, extra: Partial<WatchmanOptions> = {}
     kills,
     log,
     stateDir: join(dir, 'state'),
-    stdio: 'ignore',
+    quiet: true,
     ...extra,
   };
   return { dir, log, options, starts: () => readFileSync(join(dir, 'starts'), 'utf8').length };
@@ -63,6 +63,22 @@ test('a crash is restarted too, and the watchman gives up after too many crashes
   assert.deepEqual(await watch(always.options), { kills: 0, crashes: 3, exitCode: 3 });
   assert.equal(always.starts(), 3);
   assert.match(readFileSync(always.log.humanPath, 'utf8'), /system gave up after 3 crashes/);
+});
+
+test('a repo in progress at two crashes in a row is quarantined with the last error, and the night goes on', async () => {
+  const { dir, log, options } = setup('crash-repo', 0);
+  options.args.push(join(dir, 'state'));
+  assert.deepEqual(await watch(options), { kills: 0, crashes: 2, exitCode: 0 });
+  const job = new Ledger({ dir: join(dir, 'state') }).job('acme/pki.js');
+  assert.equal(isQuarantined(job), true);
+  assert.match(String(job?.detail?.error), /crashed the crew twice \(FATAL ERROR: Reached heap limit/);
+  assert.match(readFileSync(log.humanPath, 'utf8'), /acme\/pki\.js: failed: crashed the crew twice .*; skipped for the rest of the night/);
+});
+
+test('lastError prefers the fatal error line, then an error line, then the exit', () => {
+  assert.equal(lastError('Error: x\nFATAL ERROR: heap\nat y', { code: 134, signal: null }), 'FATAL ERROR: heap');
+  assert.equal(lastError('warn\nTypeError: z\nat y', { code: 1, signal: null }), 'TypeError: z');
+  assert.equal(lastError('', { code: null, signal: 'SIGSEGV' }), 'killed by SIGSEGV');
 });
 
 test('a crew that fails after the deadline is not restarted', async () => {
