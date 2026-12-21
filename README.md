@@ -4,7 +4,7 @@ A night shift of AI agents that moves the clock forward on real test suites, fin
 
 ## Why
 
-Some tests and code break on a date nobody wrote down: a test certificate that expires, a date written without a year, a week number 53. They sit quietly until New Year's Day or a leap day, and then CI turns red for everyone at once. This crew finds them while there is still time, and fixes them in plain code.
+On 1 January 2022, on-premises Microsoft Exchange servers stopped delivering email because a date value, 2201010001, no longer fit the variable that held it ([Microsoft Exchange Team blog, "Email Stuck in Exchange On-premises Transport Queues"](https://techcommunity.microsoft.com/blog/exchange/email-stuck-in-exchange-on-premises-transport-queues/3049447)). The same kind of bug sits in test suites and code today, for example a test certificate that expires or a date written without a year. It stays quiet and goes off on a date nobody wrote down. This crew moves the clock forward on real test suites to find these bugs before that date, and fixes them in plain code.
 
 ## Results
 
