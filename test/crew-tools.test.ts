@@ -196,6 +196,35 @@ test('after a stop no finished install, suite run, probe, fix or gate run is don
   assert.deepEqual(replayProblems(readEvents(log.eventsPath)), []);
 });
 
+test('regate clears the gate runs of the saved fix and gates that diff again, never running Tirion; not a repeat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-regate-'));
+  const seen: ProcessRequest[] = [];
+  const fake = fakeRunner(seen);
+  const run: ProcessRunner = async (request) => {
+    if (request.args?.[0] !== 'diff') return fake(request);
+    mkdirSync(request.cwd ?? '', { recursive: true });
+    return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+  };
+  let tirionRuns = 0;
+  const fixer = { run: async () => (tirionRuns++, { status: 'completed', exitCode: 0, stdout: '{}' }) } as unknown as FixerRunner;
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
+  const t = realTools({ ledger: new Ledger({ dir: join(dir, 'state') }), workDir: join(dir, 'work'), run, env: {}, log, fixer });
+  const job = { ...JOB, format: 'tap' as const };
+  const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
+  await t.fix(job, group, 'diagnosis', undefined, 1);
+  await t.gate(job, group, before, 1);
+  const night = { suite: seen.filter((r) => r.shell).length, tirion: tirionRuns };
+
+  assert.equal(await t.regate(job, group, before, 2), undefined, 'attempt 2 has no saved fix');
+  const verdict = await t.regate(job, group, before, 1);
+  assert.ok(verdict);
+  assert.equal(tirionRuns, night.tirion, 'Tirion is not run again');
+  assert.equal(seen.filter((r) => r.shell).length, 2 * night.suite, 'every gate run ran once more');
+  assert.match(readFileSync(log.humanPath, 'utf8'), /gatekeeper acme\/pki\.js: re-opened the gate of .*: \d+ gate run\(s\) cleared, Tirion's saved diff gated again/);
+  assert.deepEqual(replayProblems(readEvents(log.eventsPath)), []);
+});
+
 test('the bisect probes only the group\'s test file, day by day, in a few faked suite runs', async () => {
   const seen: ProcessRequest[] = [];
   const { job, log, tools: t } = tools(seen);

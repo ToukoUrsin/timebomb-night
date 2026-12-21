@@ -116,6 +116,8 @@ export interface GateVerdict {
   qualityGate?: string | null;
   /** The page of our fork's SonarQube Cloud project. */
   sonarProject?: string;
+  /** Failures at a date that were already there before the fix: listed, never blocking. */
+  alreadyFailing?: string[];
 }
 
 export interface BombOutcome {
@@ -136,6 +138,7 @@ export interface BombOutcome {
   sonarProject?: string;
   files?: FileChange[];
   gatePath?: string;
+  alreadyFailing?: string[];
 }
 
 /** The code behind the tool steps (src/crew-tools.ts for the real night, fakes in tests). */
@@ -147,6 +150,8 @@ export interface CrewTools {
   fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack: string | undefined, attempt: number): Promise<string>;
   /** The Gatekeeper for one group's current fix; merges when every rule holds. */
   gate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
+  /** The gate again on the saved fix of this attempt, its gate runs cleared, Tirion not run; undefined without a saved fix. */
+  regate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict | undefined>;
 }
 
 export interface CrewDeps {
@@ -390,19 +395,23 @@ async function gateGroup(job: RepoJob, group: DatedGroup, travel: TravelReport, 
   for (let attempt = 1; ; attempt++) {
     await fixOnce(job, group, diagnosis, attempt, handBack, deps);
     const verdict = await verdictFor(job, group, travel, attempt, deps);
-    if (verdict.action !== 'retry' || attempt >= MAX_ATTEMPTS) {
-      const { action, ...rest } = verdict;
-      const { id, testIds, firstFailingDate, daysOfWarning } = group;
-      const status = action === 'merge' ? 'fixed' : 'refused';
-      return { repo: job.repo, group: id, testIds, firstFailingDate, daysOfWarning, status, attempts: attempt, ...suiteLevelOf(group), ...rest };
-    }
+    if (verdict.action !== 'retry' || attempt >= MAX_ATTEMPTS) return outcomeOf(job, group, verdict, attempt);
     handBack = verdict.reason;
   }
 }
 
+/** A group's outcome from its last verdict; a retry with no hand-back left counts as refused. */
+function outcomeOf(job: RepoJob, group: DatedGroup, verdict: GateVerdict, attempts: number): BombOutcome {
+  const { action, ...rest } = verdict;
+  const { id, testIds, firstFailingDate, daysOfWarning } = group;
+  const status = action === 'merge' ? 'fixed' : 'refused';
+  return { repo: job.repo, group: id, testIds, firstFailingDate, daysOfWarning, status, attempts, ...suiteLevelOf(group), ...rest };
+}
+
 function describeOutcome(outcome: BombOutcome): string {
-  if (outcome.status === 'fixed') return `${outcome.group} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate}, ${outcome.gatePath ?? 'gate path not recorded'})`;
-  return `${outcome.group} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}`;
+  const already = outcome.alreadyFailing?.length ? `; not caused by the fix: ${outcome.alreadyFailing.join('; ')}` : '';
+  if (outcome.status === 'fixed') return `${outcome.group} fixed and merged (${outcome.pr?.url}, quality gate ${outcome.qualityGate}, ${outcome.gatePath ?? 'gate path not recorded'})${already}`;
+  return `${outcome.group} refused (${outcome.rule ?? 'gate'}): ${outcome.reason}${already}`;
 }
 
 /** Each group's outcome goes to the ledger as soon as it is decided, so a resume never decides it again. */
@@ -648,6 +657,82 @@ export interface ResumePoint {
 function checkpointRepo(checkpoint: SavedCheckpoint, file: string): string {
   const input = checkpoint.state.steps?.find((s) => s.nodeId === 'input')?.output as { repo?: unknown } | undefined;
   return typeof input?.repo === 'string' ? input.repo : file.replace(/\.checkpoint\.json$/, '');
+}
+
+// ---------- regate: the gate again on the refusals of rule a ----------
+
+/** The rule whose refusals regate re-opens: the suite check, which once blocked on failures that were already there. */
+export const REGATE_RULE = 'a suite';
+
+interface SavedNight {
+  job: RepoJob;
+  travel: TravelReport;
+  groups: DatedGroup[];
+}
+
+/** The input of the repo's last workflow and the outputs of its traveller and bisect steps, from its checkpoint. */
+function savedNight(stateDir: string, repo: string): SavedNight | undefined {
+  const checkpoint = readJson<SavedCheckpoint | undefined>(checkpointPath(stateDir, repo), undefined);
+  const output = (nodeId: string) => checkpoint?.state.steps?.find((s) => s.nodeId === nodeId)?.output;
+  const content = (nodeId: string) => (output(nodeId) as { content?: unknown } | undefined)?.content;
+  const job = output('input') as RepoJob | undefined;
+  const travel = content('traveller') as TravelReport | undefined;
+  const groups = (content('bisect') as { groups?: DatedGroup[] } | undefined)?.groups;
+  return job && travel && groups ? { job, travel, groups } : undefined;
+}
+
+/** The gate's new verdict on the saved fix, or undefined (logged) when it cannot be gated again. */
+async function regateVerdict(outcome: BombOutcome, deps: CrewDeps, stateDir: string): Promise<{ night: SavedNight; group: DatedGroup; verdict: GateVerdict } | undefined> {
+  const say = (text: string, event: string) => deps.log.write('gatekeeper', `${outcome.repo}: ${text}`, { repo: outcome.repo, event, groupId: outcome.group });
+  const night = savedNight(stateDir, outcome.repo);
+  const group = night?.groups.find((g) => g.id === outcome.group);
+  if (!night || !group) return void say(`${outcome.group} not re-opened: the checkpoint of its night is gone`, 'regate.skipped');
+  say(`re-opened ${outcome.group}, refused by rule ${REGATE_RULE} at attempt ${outcome.attempts}: ${outcome.reason}`, 'regate.reopened');
+  try {
+    const verdict = await deps.tools.regate(night.job, group, night.travel.before ?? {}, outcome.attempts);
+    if (verdict) return { night, group, verdict };
+    say(`${outcome.group} stays refused: no saved Tirion diff to gate again`, 'regate.skipped');
+  } catch (error) {
+    say(`${outcome.group} stays refused: the gate could not finish: ${message(error)}`, 'regate.skipped');
+  }
+  return undefined;
+}
+
+/** The new decision of one re-opened group, replacing its verdict and outcome in the ledger (logged as a regate). */
+async function regateGroup(outcome: BombOutcome, deps: CrewDeps, stateDir: string): Promise<BombOutcome | undefined> {
+  const found = await regateVerdict(outcome, deps, stateDir);
+  if (!found) return undefined;
+  const { night, group, verdict } = found;
+  deps.ledger.mark(`verdict:${outcome.repo}:${group.id}:${outcome.attempts}`, verdict);
+  const decided = outcomeOf(night.job, group, verdict, outcome.attempts);
+  deps.ledger.mark(outcomeKey(outcome.repo, group.id), decided);
+  deps.log.write('gatekeeper', `${outcome.repo}: ${describeOutcome(decided)}`, { repo: outcome.repo, group: group.id, status: decided.status, regate: true });
+  return decided;
+}
+
+export interface RegateResult {
+  /** The refusals of rule a that were re-opened (with `repo`: of that repo only). */
+  reopened: number;
+  /** Their new decisions; a group missing here keeps its refusal. */
+  decided: BombOutcome[];
+}
+
+/**
+ * Re-open the groups refused by rule a and gate their saved Tirion diff again (Tirion is never run): their gate runs
+ * and decision are replaced. Safe after the night: it reads the ledger and checkpoints and needs no deadline.
+ */
+export async function regate(deps: CrewDeps, repo?: string): Promise<RegateResult> {
+  const stateDir = deps.stateDir ?? deps.ledger.dir;
+  const refused = deps.ledger
+    .entries('outcome:')
+    .map(([, value]) => value as BombOutcome)
+    .filter((o) => o.status === 'refused' && o.rule === REGATE_RULE && (!repo || o.repo === repo));
+  const decided: BombOutcome[] = [];
+  for (const outcome of refused) {
+    const again = await regateGroup(outcome, deps, stateDir);
+    if (again) decided.push(again);
+  }
+  return { reopened: refused.length, decided };
 }
 
 /** The most recently saved unfinished checkpoint: where a restarted crew picks up again. */

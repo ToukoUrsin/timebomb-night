@@ -35,21 +35,46 @@ function steadyPasses(before: Record<string, TestResults>): TestResults {
   return Object.fromEntries(ids.map((id) => [id, 'pass' as const]));
 }
 
+/** The fixed group as the suite check sees it. */
+export interface FixedGroup {
+  /** The group's tests: they must pass at its own dates. */
+  tests: string[];
+  /** The group's own dates: today and the date(s) it first failed at. */
+  dates: string[];
+  /** An exit-code group: its one "test" is the whole suite, so a failure before the fix leaves a date unknown. */
+  suiteLevel?: boolean;
+}
+
+/** What the suite check found: the problems that block, and the failures that were already there before the fix. */
+export interface SuiteCheck {
+  problems: string[];
+  notes: string[];
+}
+
+function alreadyFailing(ids: string[], date: string, suiteLevel?: boolean): string {
+  if (suiteLevel) return `unknown at ${date}: the suite already failed there before the fix`;
+  return `${ids.length} test(s) already failing before the fix at ${date}: ${listTests(ids)}`;
+}
+
+function dateCheck(baseline: TestResults, fixed: TestResults | undefined, group: FixedGroup, date: string): SuiteCheck {
+  if (!fixed) return { problems: [`no suite run at ${date}`], notes: [] };
+  const own = group.dates.includes(date) ? group.tests : [];
+  const mustPass = [...new Set([...Object.keys(baseline).filter((id) => baseline[id] === 'pass'), ...own])];
+  const broken = mustPass.filter((id) => fixed[id] !== 'pass');
+  const old = Object.keys(baseline).filter((id) => baseline[id] === 'fail' && !mustPass.includes(id) && fixed[id] !== 'pass');
+  return { problems: broken.length > 0 ? [failing(broken, date)] : [], notes: old.length > 0 ? [alreadyFailing(old, date, group.suiteLevel)] : [] };
+}
+
 /**
- * Rule a: at each checked date, every test that passed there before the fix (at a date no run covered: every test
- * that never failed) and every test of the fixed group must pass with the fix; a missing test counts as failed.
- * Failures that existed before, such as other groups' time bombs, are tolerated.
+ * Rule a: at each checked date the suite with the fix is compared with the traveller's run at that date before it
+ * (at a date no run covered: with every test that never failed). Only new failures block: a test that passed there
+ * before and fails (or vanished) with the fix. The group's own tests must also pass at its own dates. A failure that
+ * was already there at that date, such as another group's time bomb, is noted as already failing and does not block.
  */
-export function suiteProblems(before: Record<string, TestResults>, after: Record<string, TestResults>, fix: string[], dates = Object.keys(before)): string[] {
+export function suiteCheck(before: Record<string, TestResults>, after: Record<string, TestResults>, group: FixedGroup, dates = Object.keys(before)): SuiteCheck {
   const steady = steadyPasses(before);
-  return dates.flatMap((date) => {
-    const fixed = after[date];
-    if (!fixed) return [`no suite run at ${date}`];
-    const baseline = before[date] ?? steady;
-    const mustPass = [...new Set([...Object.keys(baseline).filter((id) => baseline[id] === 'pass'), ...fix])];
-    const broken = mustPass.filter((id) => fixed[id] !== 'pass');
-    return broken.length > 0 ? [failing(broken, date)] : [];
-  });
+  const checks = dates.map((date) => dateCheck(before[date] ?? steady, after[date], group, date));
+  return { problems: checks.flatMap((c) => c.problems), notes: checks.flatMap((c) => c.notes) };
 }
 
 /** The cheap check: the group's own tests, run from their files only, must pass at its first failing date. */

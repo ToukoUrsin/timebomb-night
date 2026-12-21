@@ -19,7 +19,7 @@ Built for the WeMakeDevs Night Shift hackathon: written with Tirion, runs on Ome
 4. **Diagnoser** (LLM agent): reads the failing test, its output and the source it touches; writes a short diagnosis (cause, the file/line, what a real fix looks like) in plain words. Hands it to the Fixer.
 5. **Fixer = Tirion** (command-line worker, Omega CommandSubagentRunner as in cookbook 52): runs `tirion --prompt <task> --format result-json --timeout 900` in a git worktree on branch timebomb/<repo>/<test-slug>. The task gives the diagnosis, the failing command at the future date, the fix policy, and asks Tirion to check the repo's open SonarQube issues through its SonarQube tools before editing. Hands the diff to the Gatekeeper.
 6. **Gatekeeper** (code only, no LLM): accepts a fix only if ALL hold:
-   a) the whole suite passes at today's date and at all four future dates (same per-test comparison as above, no new failures);
+   a) the whole suite passes at today's date and at all four future dates (same per-test comparison as above, no new failures): at each date the suite after the fix is compared with the traveller's run at that date before it; only new failures block, and the group's own tests must pass at its own date and today. Failures already there at that date are listed in the decision as "already failing before the fix"; for a suite-level (exit-code) group a date where the suite already failed is recorded as "unknown at <date>: the suite already failed there before the fix";
    b) the **fix policy** passes (see below);
    c) the change is pushed to our fork, opened as a pull request there, analysed by SonarQube Cloud, and the pull request's quality gate status is OK.
    Then it merges the pull request (squash) in our fork. If a or b fails, it hands the reason back to the Fixer once; a second failure is a **refusal** with the reason recorded. If c fails, the SonarQube issues are handed back to the Fixer once, then refusal.
@@ -35,7 +35,7 @@ Refuse a diff that: (1) freezes or mocks the clock (libfaketime, sinon/jest/vite
 - **Night watchman** (chaos, optional flag --chaos N): the supervisor process starts the crew as a child process and kills it with SIGKILL N times at random moments during the night, then restarts it; the log shows each kill and each resume, and the report counts repeated steps (must be 0).
 
 ## Interfaces
-- src/cli.ts: commands `night`, `report`, `status`, `replay-check`.
+- src/cli.ts: commands `night`, `report`, `status`, `replay-check`, `regate [--repo owner/name]` (re-opens the refusals of rule "a suite" and gates their saved Tirion diff again, as one more logged run).
 - src/clock.ts (libfaketime runner + result parsers), src/bisect.ts, src/policy.ts, src/sonar.ts (SonarQube Cloud Web API: issues search, project create, quality gate status for a pull request; token from SONAR_TOKEN; sonar-scanner invocation), src/github.ts (fork, branch, pull request, merge via the gh CLI or REST, token from GITHUB_TOKEN), src/tirion.ts, src/crew.ts (Omega agents + workflow), src/ledger.ts (durable state, idempotency keys), src/log.ts, src/report.ts, src/watchman.ts.
 - LLM for the Omega agents: an OpenAI-compatible endpoint, OMEGA_BASE_URL + OMEGA_API_KEY + OMEGA_MODEL, through chatCompletionsModel from @future-agi/omega-core. Every LLM call has a fallback so the night never stops on a model error (e.g. the Diagnoser's diagnosis becomes "no diagnosis" and Tirion works from the failing output).
 - .env.example lists every variable. README.md explains what the agents do and how to run them.

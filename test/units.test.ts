@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import { readEvents, replayProblems } from '../src/report.ts';
-import { unitKey, unitsOnce, type Unit } from '../src/units.ts';
+import { clearUnit, unitKey, unitsOnce, type Unit } from '../src/units.ts';
 
 const UNIT: Unit = { role: 'traveller', repo: 'acme/pki.js', kind: 'suite', commit: 'abc', at: '2027-01-01T00:00:05.000Z', label: '2027-01-01' };
 
@@ -52,6 +52,18 @@ test('a unit whose result is gone runs again on purpose, which is not a repeat',
   await once(UNIT, work, { describe: String });
   await once(UNIT, work, { describe: String, stillValid: () => false });
   assert.equal(runs, 2);
+  assert.deepEqual(replayProblems(readEvents(log.eventsPath)), []);
+});
+
+test('a unit cleared on purpose runs again, which is not a repeat; one never finished is not cleared', async () => {
+  const { ledger, log, once } = setup();
+  let runs = 0;
+  const work = async () => ++runs;
+  assert.equal(clearUnit(ledger, UNIT, 'reopened by regate'), false);
+  await once(UNIT, work, { describe: String });
+  assert.equal(clearUnit(ledger, UNIT, 'reopened by regate'), true);
+  assert.equal(await once(UNIT, work, { describe: String }), 2);
+  assert.equal(await once(UNIT, work, { describe: String }), 2);
   assert.deepEqual(replayProblems(readEvents(log.eventsPath)), []);
 });
 

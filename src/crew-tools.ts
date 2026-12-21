@@ -7,7 +7,7 @@ import { firstFailingDay } from './bisect.ts';
 import { TODAY, clockCommandLine, fileOf, clockMode, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import type { CrewTools, DatedGroup, FileChange, GateVerdict, RepoJob, TravelReport } from './crew.ts';
 import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
-import { decide, groupProblems, policyProblems, speedProblems, suiteProblems } from './gatekeeper.ts';
+import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
@@ -17,7 +17,7 @@ import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
 import { DATE_RISK_RULES, SonarClient, scannerCommand, scannerFailure, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
 import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
-import { shortHash, unitsOnce, type Unit } from './units.ts';
+import { clearUnit, shortHash, unitKey, unitsOnce, type Unit } from './units.ts';
 
 /** The files an install depends on: the same ones (and command) in the same folder need no second install. */
 const INSTALL_INPUTS = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'pyproject.toml', 'poetry.lock', 'uv.lock', 'requirements.txt', 'setup.py', 'setup.cfg'];
@@ -30,6 +30,7 @@ function installHash(dir: string, command: string): string {
 const EXPLANATION_CHARS = 600;
 export const NO_TOKENS = 'pull request and SonarQube skipped: no tokens';
 export const NO_TIRION = 'Tirion not installed: no fix attempted';
+const REOPENED = 'reopened by regate';
 const failedCount = (results: TestResults | null) => (results ? `${Object.values(results).filter((o) => o === 'fail').length} failed` : 'no results');
 
 export interface RealToolsOptions {
@@ -100,6 +101,8 @@ interface Checked {
   /** The gate runs on the fix, in order, with their pass counts. */
   runs: GateRunCount[];
   speed?: SpeedCheck;
+  /** Failures that were already there at a date before the fix: listed, never blocking. */
+  alreadyFailing?: string[];
 }
 
 /** How many of a run's tests passed. */
@@ -129,6 +132,18 @@ export function gateRun(diff: string, group: DatedGroup, fix: string): GateRun {
   const why = group.suiteLevel ? 'the group is suite-level (only the exit code is known)' : changes;
   return { fix, mustPass: group.testIds, gatePath: `full suite: ${why}, so the whole suite runs at every date` };
 }
+
+/** The group as the suite check sees it: its tests must pass at today and at its own failing dates. */
+function fixedGroup(group: DatedGroup, run: GateRun): FixedGroup {
+  return { tests: run.mustPass, dates: [TODAY, group.failsAt, group.firstFailingDate], suiteLevel: group.suiteLevel };
+}
+
+/** Stage c's dates: every run date, and the first failing date for a group without files (stage b covers it otherwise). */
+function gateDates(group: DatedGroup, before: Record<string, TestResults>): string[] {
+  return [...new Set([...Object.keys(before), ...(group.file ? [] : [group.firstFailingDate])])];
+}
+
+const alreadyFailingOf = (checked: Checked) => (checked.alreadyFailing?.length ? { alreadyFailing: checked.alreadyFailing } : {});
 
 /** The baseline of only these files' tests (all of it when `files` is unset). */
 function onlyFiles(before: Record<string, TestResults>, files?: string[]): Record<string, TestResults> {
@@ -277,17 +292,31 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return once(unit, () => timedRun(job, unit, cwd), { describe: (t) => `${failedCount(t.results)} in ${duration(t.ms)}` });
   }
 
-  /** The gate's runs on the fix (keyed by the hash of its diff) at these dates; the first date with a problem ends them. */
-  async function datesChecked(job: RepoJob, cwd: string, run: GateRun, before: Record<string, TestResults>, dates: string[], runs: GateRunCount[]): Promise<string[]> {
+  /** Stage c's run of the fix (keyed by the hash of its diff) at one date: the whole suite or the changed test files. */
+  function gateUnit(job: RepoJob, run: GateRun, date: string): Unit {
     const what = run.files ? `the gate run of ${run.files.length} changed test file(s)` : 'the gate run';
-    for (const date of dates) {
-      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, label: `${what} at ${dayOf(date)}` };
-      const results = await resultsOnce(job, unit, cwd, failedCount);
+    return { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, label: `${what} at ${dayOf(date)}` };
+  }
+
+  /** Stage b's run of the group's own files on the fix at one date. */
+  function groupUnit(job: RepoJob, group: DatedGroup, fix: string, date: string): Unit {
+    return { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files: filesOf(group), label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
+  }
+
+  /**
+   * The gate's runs on the fix at these dates, each compared with the run before the fix at the same date; the first
+   * date with a new failure ends them. Failures that were already there are collected, not blocking.
+   */
+  async function datesChecked(job: RepoJob, cwd: string, group: DatedGroup, run: GateRun, before: Record<string, TestResults>, runs: GateRunCount[]): Promise<SuiteCheck> {
+    const notes: string[] = [];
+    for (const date of gateDates(group, before)) {
+      const results = await resultsOnce(job, gateUnit(job, run, date), cwd, failedCount);
       runs.push(counted(run.files ? `Changed test files (${run.files.length})` : 'Whole suite', date, results));
-      const problems = suiteProblems(onlyFiles(before, run.files), results ? { [date]: results } : {}, run.mustPass, [date]);
-      if (problems.length) return problems;
+      const check = suiteCheck(onlyFiles(before, run.files), results ? { [date]: results } : {}, fixedGroup(group, run), [date]);
+      notes.push(...check.notes);
+      if (check.problems.length) return { problems: check.problems, notes };
     }
-    return [];
+    return { problems: [], notes };
   }
 
   /**
@@ -299,8 +328,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     if (!files) return { problems: [] };
     const runs: Record<string, TimedResults> = {};
     for (const date of [group.firstFailingDate, TODAY]) {
-      const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files, label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
-      runs[date] = await timedOnce(job, unit, cwd);
+      runs[date] = await timedOnce(job, groupUnit(job, group, fix, date), cwd);
       counts.push(counted(`The group's file ${group.file}`, date, runs[date].results));
       const problems = groupProblems(runs[date].results, group.testIds, date);
       if (problems.length) return { problems };
@@ -330,13 +358,13 @@ export function realTools(options: RealToolsOptions): CrewTools {
     note(`gate path for ${groupLabel(group)}: ${run.gatePath}`, { event: 'gate.path', groupId: group.id, path: run.gatePath });
     const runs: GateRunCount[] = [];
     const grouped = await groupChecked(job, cwd, group, fix, runs);
-    // Stage b covers the first failing date only for a group with files of its own.
-    const dates = [...new Set([...Object.keys(before), ...(filesOf(group) ? [] : [group.firstFailingDate])])];
-    const suite = grouped.problems.length ? grouped.problems : await datesChecked(job, cwd, run, before, dates, runs);
-    if (suite.length) return { problems: suite, rule: refusalRule(suite, []), gatePath: run.gatePath, runs };
-    if (!grouped.today) return { problems: [], gatePath: run.gatePath, runs };
+    const { problems: suite, notes } = grouped.problems.length ? { problems: grouped.problems, notes: [] } : await datesChecked(job, cwd, group, run, before, runs);
+    if (notes.length) note(`not caused by the fix of ${groupLabel(group)}: ${notes.join('; ')}`, { event: 'gate.already-failing', groupId: group.id, notes });
+    const found = { gatePath: run.gatePath, runs, alreadyFailing: notes };
+    if (suite.length) return { problems: suite, rule: refusalRule(suite, []), ...found };
+    if (!grouped.today) return { problems: [], ...found };
     const { problems, speed } = await speedChecked(job, group, grouped.today);
-    return { problems, rule: problems.length ? 'slower-suite' : undefined, gatePath: run.gatePath, runs, speed };
+    return { problems, rule: problems.length ? 'slower-suite' : undefined, ...found, speed };
   }
 
   /** Stage everything, then the diff of the fix against the cloned upstream head. */
@@ -362,7 +390,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** Without GITHUB_TOKEN and SonarQube the gate ends after its local checks: no pull request, no quality gate. */
   function noTokens(job: RepoJob, checked: Checked, diff: string): GateVerdict {
     say('gatekeeper', job)(NO_TOKENS, { event: 'gate.no-tokens' });
-    return { action: 'refuse', rule: 'no-tokens', reason: `the local checks passed; ${NO_TOKENS}`, files: diffStat(diff), gatePath: checked.gatePath, qualityGate: null };
+    return { action: 'refuse', rule: 'no-tokens', reason: `the local checks passed; ${NO_TOKENS}`, files: diffStat(diff), gatePath: checked.gatePath, qualityGate: null, ...alreadyFailingOf(checked) };
   }
 
   const describeTask = (task: CeTask) => `analysis ${task.status}`;
@@ -426,7 +454,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return { fork, pr, qualityGate: gate.status, sonarProject: sonar.projectUrl(projectKey) };
   }
 
-  return {
+  const tools: CrewTools = {
     async traveller(job) {
       const dir = await checkout(job);
       if (typeof dir !== 'string') return cannotRun(dir.skipped);
@@ -471,9 +499,25 @@ export function realTools(options: RealToolsOptions): CrewTools {
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const rule = decision.action === 'merge' ? undefined : (checked.rule ?? refusalRule([], []));
       const { gatePath } = checked;
-      return { ...decision, rule, files: diffStat(diff), gatePath, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject: published?.sonarProject };
+      const sonarProject = published?.sonarProject;
+      return { ...decision, rule, files: diffStat(diff), gatePath, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject, ...alreadyFailingOf(checked) };
+    },
+
+    /** Clears the gate runs of the saved fix of this attempt, then gates that diff again; undefined when there is none. */
+    async regate(job, group, before, attempt) {
+      const saved = options.ledger.record<{ value?: SavedFix }>(unitKey(await fixUnit(job, group, attempt)))?.value;
+      if (!saved) return undefined;
+      const fix = shortHash(saved.diff);
+      const run = gateRun(saved.diff, group, fix);
+      const fileRuns = filesOf(group) ? [group.firstFailingDate, TODAY].map((date) => groupUnit(job, group, fix, date)) : [];
+      const units = [...fileRuns, ...gateDates(group, before).map((date) => gateUnit(job, run, date))];
+      const cleared = units.filter((unit) => clearUnit(options.ledger, unit, REOPENED)).length;
+      const message = `re-opened the gate of ${groupLabel(group)}: ${cleared} gate run(s) cleared, Tirion's saved diff gated again`;
+      say('gatekeeper', job)(message, { event: 'regate.cleared', groupId: group.id, cleared });
+      return tools.gate(job, group, before, attempt);
     },
   };
+  return tools;
 
   /** Tirion's run on one group in its worktree; returns a short summary and Tirion's own words about the fix. */
   async function tirion(job: RepoJob, group: DatedGroup, diagnosis: string, handBack?: string): Promise<TirionNote> {
@@ -505,8 +549,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
    * The fix of one group and attempt as a durable unit: its diff against the base and Tirion's summary, keyed by repo,
    * commit, group and attempt. Done before a stop, its diff is put back into a fresh worktree and Tirion is not run again.
    */
+  async function fixUnit(job: RepoJob, group: DatedGroup, attempt: number): Promise<Unit> {
+    return { role: 'fixer', repo: job.repo, kind: 'fix', commit: await commitOf(repoDir(job)), at: `${group.id}#${attempt}`, label: `the fix of ${group.id}` };
+  }
+
   async function fixOnce(job: RepoJob, group: DatedGroup, attempt: number, work: () => Promise<TirionNote>): Promise<SavedFix> {
-    const unit: Unit = { role: 'fixer', repo: job.repo, kind: 'fix', commit: await commitOf(repoDir(job)), at: `${group.id}#${attempt}`, label: `the fix of ${group.id}` };
+    const unit = await fixUnit(job, group, attempt);
     let ran = false;
     const made = async () => {
       ran = true;

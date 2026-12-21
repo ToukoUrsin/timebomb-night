@@ -1,11 +1,11 @@
-// Time Bomb Night's command line: night, report, status, replay-check and numbers.
+// Time Bomb Night's command line: night, report, status, replay-check, regate and numbers.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
-import { CREW_STEPS, crewModel, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
+import { CREW_STEPS, REGATE_RULE, crewModel, regate, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { GitHub } from './github.ts';
 import { Ledger } from './ledger.ts';
@@ -106,6 +106,7 @@ interface Values {
   until?: string;
   chaos?: string;
   dates?: string;
+  repo?: string;
 }
 
 export const USAGE = [
@@ -114,17 +115,19 @@ export const USAGE = [
   '  report         write runs/morning-report.md and runs/report.json now',
   '  status         where every repo stands',
   '  replay-check   fail when a finished step or a decision was repeated',
+  `  regate [--repo owner/name]  gate again the saved fixes refused by rule "${REGATE_RULE}" (Tirion is not run)`,
   '  numbers        write numbers.json from runs/ and rewrite the README results section',
 ].join('\n');
 
 const FLEET_FIELDS = ['cloneUrl', 'language', 'install', 'test', 'format', 'resultFile'] as const;
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
 
 export function readFleet(fleetPath: string): FleetEntry[] {
   const fleet: unknown = JSON.parse(readFileSync(fleetPath, 'utf8'));
   const path = shownPath(fleetPath);
   if (!Array.isArray(fleet)) throw new Error(`${path}: expected a JSON array of repos`);
   fleet.forEach((entry: Record<string, unknown> | null, i) => {
-    if (typeof entry?.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(entry.repo)) throw new Error(`${path}: repo ${i + 1} needs "repo": "owner/name"`);
+    if (typeof entry?.repo !== 'string' || !REPO_NAME.test(entry.repo)) throw new Error(`${path}: repo ${i + 1} needs "repo": "owner/name"`);
     const wrong = FLEET_FIELDS.filter((field) => entry[field] !== undefined && typeof entry[field] !== 'string');
     if (wrong.length) throw new Error(`${path}: repo ${i + 1} has a non-text ${wrong.join(', ')}`);
   });
@@ -256,6 +259,27 @@ async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
   return problems.length ? 1 : 0;
 }
 
+/**
+ * One more logged run after (or between) nights: the groups refused by rule a are gated again on their saved diff,
+ * then the report is rewritten.
+ */
+async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
+  if (values.repo !== undefined && !REPO_NAME.test(values.repo)) throw new Error(`--repo needs owner/name, not ${values.repo}`);
+  const ledger = new Ledger({ dir: stateDir(ctx) });
+  const echo = ctx.env.ECHO_LOG === '1' ? ctx.out : undefined;
+  const log = createRunLog({ dir: runsDir(ctx), now: ctx.now, echo });
+  const { tools, model } = crewSetup(ctx, ledger, log);
+  const scope = values.repo ?? 'every repo';
+  log.write('crew', `regate starts: refusals of rule ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
+  const result = await regate({ ledger, log, tools, model, now: ctx.now }, values.repo);
+  const fixed = result.decided.filter((o) => o.status === 'fixed').length;
+  const summary = `regate: ${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed`;
+  log.write('crew', summary, { event: 'regate.end', reopened: result.reopened, decided: result.decided.length, fixed });
+  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  ctx.out(`${summary}; report: ${shownPath(written.markdownPath)}`);
+  return 0;
+}
+
 async function numbers(_values: Values, ctx: CliContext): Promise<number> {
   const jsonPath = join(ctx.root, 'numbers.json');
   const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
@@ -269,6 +293,7 @@ const COMMANDS: Record<string, (values: Values, ctx: CliContext) => Promise<numb
   report,
   status,
   'replay-check': replayCheck,
+  regate: regateCommand,
   numbers,
 };
 
@@ -277,7 +302,7 @@ const defaultContext = (): CliContext => ({ root: process.env.DATA_DIR ?? proces
 /** Run one command; returns the exit code. */
 export async function main(argv: string[], ctx: CliContext = defaultContext()): Promise<number> {
   try {
-    const options = { fleet: { type: 'string' }, until: { type: 'string' }, chaos: { type: 'string' }, dates: { type: 'string' } } as const;
+    const options = { fleet: { type: 'string' }, until: { type: 'string' }, chaos: { type: 'string' }, dates: { type: 'string' }, repo: { type: 'string' } } as const;
     const { positionals, values } = parseArgs({ args: argv, options, allowPositionals: true });
     const command = Object.hasOwn(COMMANDS, positionals[0] ?? '') ? COMMANDS[positionals[0]] : undefined;
     if (!command) {

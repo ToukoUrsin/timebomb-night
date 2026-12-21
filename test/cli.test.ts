@@ -106,6 +106,24 @@ test('report, status and replay-check read the ledger and the events', async () 
   assert.deepEqual(lines, ['repeated: acme/clock.py step scout finished 2 times', 'replay check failed: 1 repeated']);
 });
 
+test('regate after the night re-opens the suite refusals of one repo, rewrites the report and is no repeat', async () => {
+  const { ctx, lines, callsFile, read } = setup((file) => fakeTools(file, { suiteRefusal: true }));
+  assert.equal(await main(['night', '--fleet', 'fleet.json', '--until', UNTIL], ctx), 0);
+  const night = calls(callsFile).length;
+  const morning = { ...ctx, now: () => new Date('2026-12-21T09:00:00Z') }; // the night is over
+  lines.length = 0;
+  assert.equal(await main(['regate', '--repo', 'acme/pki.js'], morning), 0);
+  assert.match(lines[0], /^regate: 1 re-opened, 1 decided again, 1 fixed; report: .*morning-report\.md$/);
+  assert.deepEqual(calls(callsFile).slice(night), ['regate test/b.js 2']);
+  const report = JSON.parse(read('runs/report.json'));
+  assert.deepEqual([report.fixed.length, report.refused.length], [3, 1]);
+  assert.match(read('runs/night-2026-12-21.log'), /gatekeeper acme\/pki\.js: re-opened test\/b\.js@2027-01-01, refused by rule a suite/);
+  lines.length = 0;
+  assert.equal(await main(['replay-check'], morning), 0);
+  assert.equal(await main(['regate', '--repo', 'https://x/a/b'], morning), 1);
+  assert.match(lines[1], /--repo needs owner\/name/);
+});
+
 test('bad commands and arguments are refused with a message', async () => {
   const { root, ctx, lines } = setup();
   assert.equal(await main([], ctx), 2);

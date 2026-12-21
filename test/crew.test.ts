@@ -8,6 +8,7 @@ import type { ModelProvider } from '@future-agi/omega-core';
 import {
   CREW_STEPS,
   checkpointPath,
+  regate,
   reporterOpening,
   resumePoint,
   runRepo,
@@ -19,8 +20,8 @@ import {
 } from '../src/crew.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
-import { collectReport, renderMarkdown } from '../src/report.ts';
-import { JOB, calls, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
+import { collectReport, renderMarkdown, repeats } from '../src/report.ts';
+import { ALREADY_FAILING, JOB, calls, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
 
 const CHILD = join(import.meta.dirname, 'fixtures', 'crew-child.ts');
 const request = { agent: { id: 'scout' }, messages: [], tools: [] } as never;
@@ -88,6 +89,27 @@ test('runRepo runs every crew step once, records each bomb outcome and skips a f
 
   assert.equal(await runRepo(JOB, deps), 'skipped');
   assert.equal(calls(deps.callsFile).length, 10);
+});
+
+test('regate re-opens only the refusals of rule a, gates the saved fix again without Tirion and logs it', async () => {
+  const deps = { ...setup(), stateDir: undefined };
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  assert.equal(await runRepo(JOB, deps), 'done');
+  const night = calls(deps.callsFile).length;
+  assert.deepEqual(await regate(deps, 'other/repo'), { reopened: 0, decided: [] });
+
+  const result = await regate(deps);
+  assert.equal(result.reopened, 1);
+  assert.deepEqual(result.decided.map((o) => [o.group, o.status, o.attempts, o.alreadyFailing]), [['test/b.js@2027-01-01', 'fixed', 2, [ALREADY_FAILING]]]);
+  assert.deepEqual(calls(deps.callsFile).slice(night), ['regate test/b.js 2']); // no fix: Tirion is not run again
+  const outcome = deps.ledger.get(`outcome:${JOB.repo}:test/b.js@2027-01-01`) as { status: string };
+  assert.equal(outcome.status, 'fixed');
+  const reopened = events(deps.dir).filter((e) => e.data?.event === 'regate.reopened');
+  assert.equal(reopened.length, 1);
+  assert.match(reopened[0].message, /re-opened test\/b\.js@2027-01-01, refused by rule a suite at attempt 2/);
+  // The new decision is not a repeat: a second regate finds nothing left to re-open.
+  assert.deepEqual(await regate(deps), { reopened: 0, decided: [] });
+  assert.deepEqual(repeats(events(deps.dir)), []);
 });
 
 test('a crew killed mid-workflow resumes from its checkpoint and never re-runs a finished step', () => {

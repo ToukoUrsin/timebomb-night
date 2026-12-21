@@ -117,12 +117,12 @@ function counted(events: LogEvent[], keyOf: (event: LogEvent) => string | undefi
   return [...counts].filter(([, times]) => times > 1);
 }
 
-/** Things done more than once: a finished crew step of a repo, or a bomb's gate decision. */
+/** Things done more than once: a finished crew step of a repo, or a bomb's gate decision (a regate decides again on purpose). */
 export function repeats(events: LogEvent[]): Repeats {
   return counted(events, (event) => {
     const data = event.data ?? {};
     if (eventKind(event) === 'step.finished') return `${data.repo} step ${data.step} finished`;
-    if (event.role === 'gatekeeper' && data.group) return `${data.repo} ${data.group} decided`;
+    if (event.role === 'gatekeeper' && data.group && !data.regate) return `${data.repo} ${data.group} decided`;
     return undefined;
   });
 }

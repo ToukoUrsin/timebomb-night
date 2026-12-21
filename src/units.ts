@@ -26,6 +26,8 @@ export interface Unit {
 
 interface UnitRecord<T> {
   value: T;
+  /** Set when the unit was cleared on purpose (e.g. "reopened by regate"): it runs again, logged as a redo. */
+  cleared?: string;
   process: string;
   finishedAt: string;
   /** Set once the reuse after a stop was logged, so it is logged once. */
@@ -67,13 +69,22 @@ export function unitsOnce(ledger: Ledger, log?: RunLog, now: () => Date = () => 
     const key = unitKey(unit);
     const saved = ledger.record<UnitRecord<Awaited<ReturnType<typeof work>>>>(key);
     const valid = options.stillValid?.() ?? true;
-    if (saved && valid) {
+    if (saved && !saved.cleared && valid) {
       logReuse(unit, key, saved, options, { ledger, log });
       return saved.value;
     }
     const value = await work();
     ledger.saveRecord(key, { value, process: THIS_PROCESS, finishedAt: now().toISOString() });
-    log?.record(unit.role, `${unit.repo}: ${unit.label} recorded`, { repo: unit.repo, event: 'unit.done', unit: key, ...(saved ? { redo: 'its result was gone' } : {}) });
+    const redo = saved ? { redo: saved.cleared ?? 'its result was gone' } : {};
+    log?.record(unit.role, `${unit.repo}: ${unit.label} recorded`, { repo: unit.repo, event: 'unit.done', unit: key, ...redo });
     return value;
   };
+}
+
+/** Clear a finished unit on purpose, saying why: its next run is a logged redo, not a repeat. False when it never finished. */
+export function clearUnit(ledger: Ledger, unit: Unit, why: string): boolean {
+  const key = unitKey(unit);
+  if (!ledger.record(key)) return false;
+  ledger.saveRecord(key, { cleared: why });
+  return true;
 }

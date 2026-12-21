@@ -22,7 +22,11 @@ export interface FakeOptions {
   crashInGate?: boolean;
   /** Kill this process (SIGKILL) inside the traveller, after Omega wrote its "started" journal record. */
   crashInTraveller?: boolean;
+  /** test/b.js is refused by rule "a suite" (on a failure the regate then finds was already there). */
+  suiteRefusal?: boolean;
 }
+
+export const ALREADY_FAILING = '1 test(s) already failing before the fix at 2038-01-19T03:14:10.000Z: test/a.js::t1';
 
 /**
  * Three bomb groups, one per file: test/a.js (t1) is fixed at the first attempt, test/b.js (t2) is handed back once
@@ -59,7 +63,12 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
       if (group.file === 'test/a.js') return { action: 'merge', pr: { number: 7, url: 'https://github.com/us/pki.js/pull/7' }, qualityGate: 'OK', sonarProject: SONAR_PROJECT, files: FIX_FILES, gatePath: GATE_PATH };
       if (attempt === 1) return { action: 'retry', reason: 'policy date-bump at test/a.js:3' };
       if (options.crashInGate) process.kill(process.pid, 'SIGKILL');
+      if (options.suiteRefusal) return { action: 'refuse', rule: 'a suite', reason: '1 test(s) fail at 2038-01-19T03:14:10.000Z: test/a.js::t1' };
       return { action: 'refuse', rule: 'b policy date-bump', reason: 'policy date-bump at test/a.js:4' };
+    },
+    async regate(_job, group, _before, attempt) {
+      note(`regate ${group.file} ${attempt}`);
+      return { action: 'merge', pr: { number: 8, url: 'https://github.com/us/pki.js/pull/8' }, qualityGate: 'OK', files: FIX_FILES, gatePath: GATE_PATH, alreadyFailing: [ALREADY_FAILING] };
     },
   };
 }

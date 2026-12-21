@@ -23,7 +23,7 @@ Each repo is one Omega workflow (`defineWorkflow` from @future-agi/omega-core), 
 | Bisector | Finds the first day each bomb fails, by binary search between today and the failing date. | tool step (code) | Diagnoser |
 | Diagnoser | Reads the failing test, its output and the source it touches, and writes a short diagnosis: cause, file and line, what a real fix looks like. | agent step (LLM) | Fixer |
 | Fixer (Tirion) | Fixes the bomb in a git worktree on branch `timebomb/<repo>/<test>`. | tool step running Tirion through `CommandSubagentRunner` | Gatekeeper |
-| Gatekeeper | Accepts a fix only if the whole suite passes on every date, the fix policy passes and the pull request's SonarQube quality gate is OK; then squash-merges it in our fork. Otherwise it sends the reason back to the Fixer once, then refuses. | tool step (code, no LLM) | Reporter |
+| Gatekeeper | Accepts a fix only if the suite has no new failures on any date (failures already there before the fix are listed, not blocking), the fix policy passes and the pull request's SonarQube quality gate is OK; then squash-merges it in our fork. Otherwise it sends the reason back to the Fixer once, then refuses. | tool step (code, no LLM) | Reporter |
 | Reporter | At the deadline writes `runs/morning-report.md` and `runs/report.json`: found, fixed, refused and why, what broke during the night. It may not claim a number the ledger does not hold. | LLM call + code, after the workflows | the morning |
 
 ## Tirion and SonarQube
@@ -66,6 +66,7 @@ node src/cli.ts night --fleet fleet.json --until 2026-12-22T07:24:00Z [--chaos N
 node src/cli.ts status        # where every repo stands
 node src/cli.ts report        # write the morning report now
 node src/cli.ts replay-check  # fail if a finished step was repeated
+node src/cli.ts regate [--repo owner/name]  # gate again the saved fixes refused by rule "a suite" (Tirion is not run)
 npm run numbers               # fill the results section of this README
 ```
 
