@@ -9,7 +9,18 @@
   },
   "found": [
     { "repo": "acme/pki.js", "group": "cert > is valid", "firstFailingDate": "2027-03-01T13:40:00.000Z", "daysOfWarning": 68 },
-    { "repo": "acme/clock.py", "group": "test_week53", "firstFailingDate": "2026-12-28T13:40:00.000Z", "daysOfWarning": 6 }
+    { "repo": "acme/clock.py", "group": "test_week53", "firstFailingDate": "2026-12-28T13:40:00.000Z", "daysOfWarning": 6, "confirmedBy": "libfaketime", "reproduce": "FAKETIME='@2026-12-28 13:40:00' pytest tests/test_week.py" }
+  ],
+  "dismissed": [
+    {
+      "repo": "acme/pki.js",
+      "file": "test/token.test.js",
+      "date": "2027-01-05T13:40:00.000Z",
+      "testIds": ["token > expires"],
+      "nodeCommand": "node --import ./offset.mjs --test test/token.test.js",
+      "faketimeCommand": "FAKETIME='@2027-01-05 13:40:00' node --test test/token.test.js",
+      "reason": "passed under libfaketime"
+    }
   ],
   "fixed": [
     { "repo": "acme/pki.js", "group": "cert > is valid", "attempts": 1, "pr": { "number": 4, "url": "https://github.com/us/pki.js/pull/4" }, "qualityGate": "OK" }

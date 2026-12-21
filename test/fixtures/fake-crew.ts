@@ -1,7 +1,7 @@
 // Fake crew tools and a fake model that append every call to a file, so tests can count repeats across processes.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import type { ModelProvider } from '@future-agi/omega-core';
-import type { CrewTools, GateVerdict, RepoJob } from '../../src/crew.ts';
+import type { Confirmation, CrewTools, GateVerdict, RepoJob } from '../../src/crew.ts';
 
 export const JOB: RepoJob = {
   repo: 'acme/pki.js',
@@ -24,6 +24,8 @@ export interface FakeOptions {
   crashInTraveller?: boolean;
   /** test/b.js is refused by rule "a suite" (on a failure the regate then finds was already there). */
   suiteRefusal?: boolean;
+  /** What the libfaketime check says about an earlier run's group, by test file; without it, groups are not Node-offset ones. */
+  confirmations?: Record<string, Confirmation>;
 }
 
 export const ALREADY_FAILING = '1 test(s) already failing before the fix at 2038-01-19T03:14:10.000Z: test/a.js::t1';
@@ -69,6 +71,11 @@ export function fakeTools(callsFile: string, options: FakeOptions = {}): CrewToo
     async regate(_job, group, _before, attempt) {
       note(`regate ${group.file} ${attempt}`);
       return { action: 'merge', pr: { number: 8, url: 'https://github.com/us/pki.js/pull/8' }, qualityGate: 'OK', files: FIX_FILES, gatePath: GATE_PATH, alreadyFailing: [ALREADY_FAILING] };
+    },
+    async confirm(_job, group) {
+      if (!options.confirmations) return undefined;
+      note(`confirm ${group.file}`);
+      return options.confirmations[group.file];
     },
   };
 }

@@ -137,6 +137,13 @@ export class Ledger {
     writeJsonAtomic(this.#keysPath(), this.#keys);
   }
 
+  /** Drop a key (a dismissed group's refusal and verdicts); nothing happens when it is not there. */
+  unmark(key: string): void {
+    if (!this.has(key)) return;
+    delete this.#keys[key];
+    writeJsonAtomic(this.#keysPath(), this.#keys);
+  }
+
   /** The record of one durable unit of work (src/units.ts), or undefined when it never finished. */
   record<T>(key: string): T | undefined {
     return readJson<T | undefined>(this.#recordPath(key), undefined);

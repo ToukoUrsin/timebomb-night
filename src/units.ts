@@ -20,6 +20,8 @@ export interface Unit {
   at: string;
   /** The test files of a run narrowed to them (a confirmation run, a probe or a group's gate run). */
   files?: string[];
+  /** Set when a run uses another clock than the suite's own (libfaketime for a group confirmed there). */
+  clock?: 'faketime';
   /** How the log names it: "2027-01-01", "the install", ... */
   label: string;
 }
@@ -49,7 +51,7 @@ export const shortHash = (text: string) => createHash('sha256').update(text).dig
 
 export function unitKey(unit: Unit): string {
   const files = unit.files ? [shortHash(unit.files.join('\n'))] : [];
-  return ['unit', unit.repo, unit.commit, unit.kind, unit.at, ...files].join(':');
+  return ['unit', unit.repo, unit.commit, unit.kind, unit.at, ...files, ...(unit.clock ? [unit.clock] : [])].join(':');
 }
 
 function logReuse<T>(unit: Unit, key: string, record: UnitRecord<T>, options: OnceOptions<T>, deps: { ledger: Ledger; log?: RunLog }): void {

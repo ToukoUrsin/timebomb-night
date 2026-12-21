@@ -19,7 +19,20 @@ export interface BombGroup {
   output: string;
   /** Set for the one group of an exit-code suite: its only "test" is the whole test command (e.g. "npm test"). */
   suiteLevel?: boolean;
+  /** Set when the group's failures were confirmed under libfaketime: the Fixer and the gate use libfaketime too. */
+  confirmedBy?: 'libfaketime';
+  /** The libfaketime command line that reproduces the group's failure. */
+  reproduce?: string;
+  /** Why a group found under the Node offset was not checked under libfaketime. */
+  unconfirmed?: string;
 }
+
+/** The confirmation fields of a bomb or group, only those that are set. */
+export const confirmationOf = (item: Pick<BombGroup, 'confirmedBy' | 'reproduce' | 'unconfirmed'>) => ({
+  ...(item.confirmedBy && { confirmedBy: item.confirmedBy }),
+  ...(item.reproduce && { reproduce: item.reproduce }),
+  ...(item.unconfirmed && { unconfirmed: item.unconfirmed }),
+});
 
 /** MAX_FIXES_PER_REPO: how many groups of a repo get a fix tonight. */
 export function maxFixesPerRepo(env: NodeJS.ProcessEnv = process.env): number {
@@ -44,7 +57,7 @@ export function groupBombs(bombs: Bomb[], before: Record<string, TestResults>): 
     const file = fileOf(bomb.testId);
     const id = `${bomb.suiteLevel ? bomb.testId : file || 'suite'}@${day(failsAt)}`;
     const kind = bomb.suiteLevel ? { suiteLevel: true } : {};
-    const group = groups.get(id) ?? { id, file, testIds: [], failsAt, passesAt: TODAY, output: bomb.output, ...kind };
+    const group = groups.get(id) ?? { id, file, testIds: [], failsAt, passesAt: TODAY, output: bomb.output, ...kind, ...confirmationOf(bomb) };
     group.testIds.push(bomb.testId);
     groups.set(id, group);
   }

@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { firstFailingDay } from './bisect.ts';
-import { TODAY, clockCommandLine, fileOf, clockMode, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, clockCommandLine, dismissal, fileOf, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
 import { detectSuite, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
@@ -146,6 +146,14 @@ function gateDates(group: DatedGroup, before: Record<string, TestResults>): stri
   return [...new Set([...Object.keys(before), ...(group.file ? [] : [group.firstFailingDate])])];
 }
 
+/** A group confirmed under libfaketime runs there in the Fixer, the probes and the gate. */
+const clockOf = (group: Pick<BombGroup, 'confirmedBy'>) => (group.confirmedBy ? { clock: 'faketime' as const } : {});
+
+/** The results before any fix, with the libfaketime runs' results over the Node-offset ones at their dates. */
+function withFaketime(before: Record<string, TestResults>, faketime: Record<string, TestResults> = {}): Record<string, TestResults> {
+  return Object.fromEntries(Object.entries(before).map(([at, results]) => [at, { ...results, ...faketime[at] }]));
+}
+
 const alreadyFailingOf = (checked: Checked) => (checked.alreadyFailing?.length ? { alreadyFailing: checked.alreadyFailing } : {});
 
 /** The baseline of only these files' tests (all of it when `files` is unset). */
@@ -197,9 +205,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** The whole suite, or only `files` (appended to the test command, as the confirmation run does). */
-  const suite = (job: RepoJob, cwd: string, files?: string[]): SuiteSpec => {
+  const suite = (job: RepoJob, cwd: string, files?: string[], clock?: 'faketime'): SuiteSpec => {
     const { test, format, resultFile, language } = plan(job);
-    const spec = { command: test, cwd, format, resultFile, clock: clockMode(isNodeSuite({ format, language }), env) };
+    const spec = { command: test, cwd, format, resultFile, clock: clock ?? clockMode(isNodeSuite({ format, language }), env) };
     return files ? narrowSuite(spec, files) : spec;
   };
 
@@ -240,10 +248,15 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   /** The Time Traveller's runs with the repo's current plan; a plan that came from a fallback keys its runs apart. */
   function travelOnce(job: RepoJob, dir: string, commit: string) {
+    return timeTravel(suite(job, dir), { ...travelOptions(job, commit), dates: job.dates });
+  }
+
+  /** The traveller's suite runs as units keyed by the repo, its commit and its plan's fallback step. */
+  function travelOptions(job: RepoJob, commit: string) {
     const step = plan(job).step;
     const key = step ? `${commit}~${step}` : commit;
     const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit: key }, work, { describe });
-    return timeTravel(suite(job, dir), { ...clock, dates: job.dates, progress: say('traveller', job), once: suiteOnce });
+    return { ...clock, progress: say('traveller', job), once: suiteOnce };
   }
 
   /**
@@ -313,7 +326,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** The suite's results at one date (only the unit's files when it has some) and how long the run took. */
   async function timedRun(job: RepoJob, unit: Unit, cwd: string): Promise<TimedResults> {
     const started = Date.now();
-    const run = await runSuite(suite(job, cwd, unit.files), unit.at === TODAY ? undefined : new Date(unit.at), clock);
+    const run = await runSuite(suite(job, cwd, unit.files, unit.clock), unit.at === TODAY ? undefined : new Date(unit.at), clock);
     if (run.clock) say(unit.role, job)(`${unit.label}: clock: ${run.clock}`, { event: 'suite.clock', at: run.at, clock: run.clock });
     return { results: run.results ?? null, ms: Date.now() - started };
   }
@@ -329,14 +342,14 @@ export function realTools(options: RealToolsOptions): CrewTools {
   }
 
   /** Stage c's run of the fix (keyed by the hash of its diff) at one date: the whole suite or the changed test files. */
-  function gateUnit(job: RepoJob, run: GateRun, date: string): Unit {
+  function gateUnit(job: RepoJob, group: DatedGroup, run: GateRun, date: string): Unit {
     const what = run.files ? `the gate run of ${run.files.length} changed test file(s)` : 'the gate run';
-    return { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, label: `${what} at ${dayOf(date)}` };
+    return { role: 'gatekeeper', repo: job.repo, kind: 'gate', commit: run.fix, at: date, files: run.files, ...clockOf(group), label: `${what} at ${dayOf(date)}` };
   }
 
   /** Stage b's run of the group's own files on the fix at one date. */
   function groupUnit(job: RepoJob, group: DatedGroup, fix: string, date: string): Unit {
-    return { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files: filesOf(group), label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
+    return { role: 'gatekeeper', repo: job.repo, kind: 'gate-files', commit: fix, at: date, files: filesOf(group), ...clockOf(group), label: `the gate run of ${groupLabel(group)} at ${dayOf(date)}` };
   }
 
   /**
@@ -346,7 +359,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function datesChecked(job: RepoJob, cwd: string, group: DatedGroup, run: GateRun, before: Record<string, TestResults>, runs: GateRunCount[]): Promise<SuiteCheck> {
     const notes: string[] = [];
     for (const date of gateDates(group, before)) {
-      const results = await resultsOnce(job, gateUnit(job, run, date), cwd, failedCount);
+      const results = await resultsOnce(job, gateUnit(job, group, run, date), cwd, failedCount);
       runs.push(counted(run.files ? `Changed test files (${run.files.length})` : 'Whole suite', date, results));
       const check = suiteCheck(onlyFiles(before, run.files), results ? { [date]: results } : {}, fixedGroup(group, run), [date]);
       notes.push(...check.notes);
@@ -375,7 +388,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. */
   async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults): Promise<{ problems: string[]; speed: SpeedCheck }> {
     const files = filesOf(group);
-    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, label: `the run of ${groupLabel(group)} at today before the fix` };
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, ...clockOf(group), label: `the run of ${groupLabel(group)} at today before the fix` };
     const speed = { beforeMs: (await timedOnce(job, unit, repoDir(job))).ms, afterMs: withFix.ms };
     return { problems: speedProblems(speed.beforeMs, speed.afterMs), speed };
   }
@@ -499,10 +512,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
       let travel = await travelOnce(job, dir, commit);
       while (travel.cannotRun && (await fellBack(job, travel))) travel = await travelOnce(job, dir, commit);
       if (travel.cannotRun) return cannotRun(travel.cannotRun);
-      const before: Record<string, TestResults> = {};
-      for (const r of travel.runs) if (r.results && !before[r.at]) before[r.at] = r.results;
+      const first: Record<string, TestResults> = {};
+      for (const r of travel.runs) if (r.results && !first[r.at]) first[r.at] = r.results;
+      const before = withFaketime(first, travel.faketime);
       const summary = travelSummary(groupBombs(travel.bombs, before));
-      return { bombs: travel.bombs, flaky: travel.flaky, brokenDates: travel.brokenDates, before, summary };
+      const dismissed = travel.dismissed ?? [];
+      return { bombs: travel.bombs, flaky: travel.flaky, brokenDates: travel.brokenDates, before, summary, ...(dismissed.length && { dismissed }) };
     },
 
     /** Day-precise binary search between the group's last passing run date and its first failing one, on its files only. */
@@ -513,12 +528,16 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const files = filesOf(group);
       const failsIn = (results: TestResults | null) => group.testIds.filter((id) => results?.[id] !== 'pass');
       const describe = (results: TestResults | null) => `${failsIn(results).length} of ${group.testIds.length} test(s) of ${groupLabel(group)} fail`;
-      const fails = async (at: Date) => {
+      const fails = async (at: Date, faketime?: 'faketime') => {
         const day = dayOf(at.toISOString());
-        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), files, label: `the probe of ${groupLabel(group)} at ${day}` };
+        const how = faketime ? ' under libfaketime' : '';
+        const unit: Unit = { role: 'bisector', repo: job.repo, kind: 'probe', commit, at: at.toISOString(), files, ...(faketime && { clock: faketime }), label: `the probe of ${groupLabel(group)} at ${day}${how}` };
         return failsIn(await resultsOnce(job, unit, repoDir(job), describe)).length > 0;
       };
-      return (await firstFailingDay(start, new Date(group.failsAt), fails)).toISOString();
+      const first = await firstFailingDay(start, new Date(group.failsAt), (at) => fails(at));
+      // The Node offset finds the day fast; a confirmed group's first day must also fail under libfaketime.
+      if (!group.confirmedBy || first.getTime() === Date.parse(group.failsAt) || (await fails(first, 'faketime'))) return first.toISOString();
+      return group.failsAt;
     },
 
     async fix(job, group, diagnosis, handBack, attempt) {
@@ -551,11 +570,34 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const fix = shortHash(saved.diff);
       const run = gateRun(saved.diff, group, fix);
       const fileRuns = filesOf(group) ? [group.firstFailingDate, TODAY].map((date) => groupUnit(job, group, fix, date)) : [];
-      const units = [...fileRuns, ...gateDates(group, before).map((date) => gateUnit(job, run, date))];
+      const units = [...fileRuns, ...gateDates(group, before).map((date) => gateUnit(job, group, run, date))];
       const cleared = units.filter((unit) => clearUnit(options.ledger, unit, REOPENED)).length;
       const message = `re-opened the gate of ${groupLabel(group)}: ${cleared} gate run(s) cleared, Tirion's saved diff gated again`;
       say('gatekeeper', job)(message, { event: 'regate.cleared', groupId: group.id, cleared });
       return tools.gate(job, group, before, attempt);
+    },
+
+    /**
+     * A group found under the Node offset by an earlier run: its tests at its first failing date under libfaketime, then
+     * at each later run date until one fails there (confirmed from that date); none fails: dismissed.
+     */
+    async confirm(job, group) {
+      if (suite(job, repoDir(job)).clock !== 'node') return undefined;
+      const unconfirmed = faketimeMissing(env);
+      if (unconfirmed) return { unconfirmed };
+      await restoredClone(job, 'traveller');
+      const dir = repoDir(job);
+      const options = travelOptions(job, await commitOf(dir));
+      const later = job.dates.filter((d) => Date.parse(d) > Date.parse(group.firstFailingDate));
+      let first: FaketimeCheck | undefined;
+      for (const date of [group.firstFailingDate, ...later]) {
+        const check = await faketimeCheck(suite(job, dir), date, group.testIds, options);
+        first ??= check;
+        if (group.testIds.some((id) => failsUnderFaketime(check, id))) {
+          return { confirmedBy: 'libfaketime' as const, reproduce: check.faketimeCommand, firstFailingDate: date };
+        }
+      }
+      return { dismissed: dismissal(first as FaketimeCheck, group.file, group.firstFailingDate, group.testIds) };
     },
   };
   return tools;
@@ -569,7 +611,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
         return { summary: NO_TIRION, explanation: NO_TIRION };
       }
       await install(job, dir, 'fixer');
-      const failing = suite(job, dir, filesOf(group));
+      const failing = suite(job, dir, filesOf(group), clockOf(group).clock);
       const task = fixerTask({
         repo: job.repo,
         testIds: group.testIds,

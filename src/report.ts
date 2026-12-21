@@ -20,6 +20,23 @@ export interface FoundBomb {
   tonight: boolean;
   /** Set for an exit-code suite's group: the whole test command is its one test. */
   suiteLevel?: boolean;
+  /** Set when the group's failures also failed under libfaketime. */
+  confirmedBy?: 'libfaketime';
+  /** The libfaketime command line that reproduces it. */
+  reproduce?: string;
+  /** Why a group found under the Node offset was not checked under libfaketime. */
+  unconfirmed?: string;
+}
+
+/** Node-offset failures that passed under libfaketime: checked and dismissed as clock-shim artifacts. */
+export interface DismissedBomb {
+  repo: string;
+  file: string;
+  date: string;
+  testIds: string[];
+  nodeCommand: string;
+  faketimeCommand: string;
+  reason: string;
 }
 
 export interface FixedBomb {
@@ -67,6 +84,8 @@ export interface ReportData {
   undecided: FoundBomb[];
   /** Found, not fixed tonight: past MAX_FIXES_PER_REPO, nearest first per repo. */
   notTonight: FoundBomb[];
+  /** Failures dismissed as clock-shim artifacts (they passed under libfaketime): never bombs. */
+  dismissed: DismissedBomb[];
   broke: {
     stops: number;
     resumes: number;
@@ -196,7 +215,23 @@ function readFound(item: unknown, repo: unknown = (item as Partial<FoundBomb> | 
   if (!isObject(item) || !isText(repo)) return undefined;
   const { group, testIds, firstFailingDate, daysOfWarning } = item;
   if (!isText(group) || !isText(firstFailingDate) || typeof daysOfWarning !== 'number') return undefined;
-  return { repo, group, testIds: texts(testIds), firstFailingDate, daysOfWarning, tonight: item.tonight !== false, ...suiteLevel(item) };
+  return { repo, group, testIds: texts(testIds), firstFailingDate, daysOfWarning, tonight: item.tonight !== false, ...suiteLevel(item), ...confirmation(item) };
+}
+
+/** The libfaketime confirmation fields a found record carries, only those that are set. */
+function confirmation(item: Record<string, unknown>): Pick<FoundBomb, 'confirmedBy' | 'reproduce' | 'unconfirmed'> {
+  return {
+    ...(item.confirmedBy === 'libfaketime' && { confirmedBy: 'libfaketime' as const }),
+    ...(isText(item.reproduce) && { reproduce: item.reproduce }),
+    ...(isText(item.unconfirmed) && { unconfirmed: item.unconfirmed }),
+  };
+}
+
+function readDismissed(item: unknown, repo: unknown = (item as Partial<DismissedBomb> | null)?.repo): DismissedBomb | undefined {
+  if (!isObject(item) || !isText(repo)) return undefined;
+  const { file, date, nodeCommand, faketimeCommand, reason } = item;
+  if (!isText(file) || !isText(date) || !isText(nodeCommand) || !isText(faketimeCommand) || !isText(reason)) return undefined;
+  return { repo, file, date, testIds: texts(item.testIds), nodeCommand, faketimeCommand, reason };
 }
 
 /** `{ suiteLevel: true }` for a record of an exit-code suite's group, else nothing. */
@@ -297,6 +332,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     refused: decisions.filter((o) => o.status === 'refused').map(toRefused),
     undecided: found.filter((b) => b.tonight && !decided.has(`${b.repo}\n${b.group}`)),
     notTonight: found.filter((b) => !b.tonight),
+    dismissed: perRepo(ledger, 'dismissed:').flatMap(([repo, items]) => skipped.keep(items, (item) => readDismissed(item, repo))),
     broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
     watch: watchSection(events),
@@ -322,6 +358,7 @@ export function readReportJson(value: unknown): ReportData {
     refused: skipped.keep(json.refused, decidedAs('refused')).map(toRefused),
     undecided: skipped.keep(json.undecided, (item) => readFound(item)),
     notTonight: skipped.keep(json.notTonight, (item) => readFound(item)),
+    dismissed: Array.isArray(json.dismissed) ? skipped.keep(json.dismissed, (item) => readDismissed(item)) : [],
     broke: { ...brokeFrom(broke), flaky: skipped.keep(broke.flaky, readFlaky) },
     cost: { modelCalls: amount(cost.modelCalls), inputTokens: amount(cost.inputTokens), outputTokens: amount(cost.outputTokens), costUsd: amount(cost.costUsd) },
     watch: { rounds: amount(watch.rounds), reran: skipped.keep(watch.reran, readRerun), reopened: amount(watch.reopened), regated: skipped.keep(watch.regated, readRegated) },
@@ -348,6 +385,7 @@ export function reportFacts(data: ReportData): string {
     `found, not fixed tonight: ${data.notTonight.length}`,
     `fixed and merged: ${data.fixed.length}`,
     `refused: ${data.refused.length}`,
+    `checked and dismissed as clock-shim artifacts: ${data.dismissed.length}`,
     `process stops: ${data.broke.stops}`,
     `repeated steps: ${data.broke.repeatedSteps}`,
     `units of work reused after a stop: ${data.broke.reusedUnits}`,
@@ -434,6 +472,11 @@ const groupCell = (b: { group: string; suiteLevel?: boolean }) => (b.suiteLevel 
 
 const foundRow = (b: FoundBomb) => [b.repo, groupCell(b), b.suiteLevel ? 'suite-level' : b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
 
+/** How the group was confirmed: libfaketime and its command, unconfirmed and why, or found under libfaketime itself. */
+const confirmedCell = (b: FoundBomb) => (b.confirmedBy ? `libfaketime: \`${b.reproduce ?? ''}\`` : b.unconfirmed ? `unconfirmed (${b.unconfirmed})` : 'libfaketime run');
+
+const dismissedRow = (d: DismissedBomb) => [d.repo, d.file || 'the suite', d.date.slice(0, 10), d.testIds.length, `\`${d.nodeCommand}\``, `\`${d.faketimeCommand}\``];
+
 export function renderMarkdown(data: ReportData, opening: string): string {
   const { cost } = data;
   return [
@@ -443,7 +486,9 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     '',
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
-    ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'], data.found.map(foundRow), 'No time bombs found.'),
+    ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning', 'Confirmed'], data.found.map((b) => [...foundRow(b), confirmedCell(b)]), 'No time bombs found.'),
+    ...table('Dismissed: failed only under the Node Date offset, passed under libfaketime', ['Repo', 'Test file', 'Date', 'Tests', 'Node offset command', 'libfaketime command'],
+      data.dismissed.map(dismissedRow), 'No failure was dismissed as a clock-shim artifact.'),
     ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project', 'Files changed', 'Gate path'],
       data.fixed.map((b) => [b.repo, groupCell(b), b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
     ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project', 'Gate path'],

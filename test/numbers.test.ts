@@ -30,10 +30,17 @@ test('numbers come from the report and the events: night span, bombs, merges, re
 
   const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
   assert.deepEqual(numbers.night, { start: '2026-12-21T13:13:00.000Z', end: '2026-12-22T07:24:00.000Z', hoursUnattended: 18.2 });
-  assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1 });
+  assert.deepEqual(numbers.repos, { checked: 3, cannotRun: 1, withBombs: 2 });
+  assert.equal(numbers.unconfirmed, 0);
   assert.deepEqual(numbers.timeBombs, [
-    { repo: 'acme/pki.js', group: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68 },
-    { repo: 'acme/clock.py', group: 'test_week53', firstFailingDate: '2026-12-28T13:40:00.000Z', foundAt: '2026-12-21T13:20:00.000Z', daysOfWarning: 7 },
+    { repo: 'acme/pki.js', group: 'cert > is valid', firstFailingDate: '2027-03-01T13:40:00.000Z', foundAt: null, daysOfWarning: 68, reproduce: null },
+    {
+      repo: 'acme/clock.py', group: 'test_week53', firstFailingDate: '2026-12-28T13:40:00.000Z', foundAt: '2026-12-21T13:20:00.000Z', daysOfWarning: 7,
+      reproduce: "FAKETIME='@2026-12-28 13:40:00' pytest tests/test_week.py",
+    },
+  ]);
+  assert.deepEqual(numbers.dismissed, [
+    { repo: 'acme/pki.js', file: 'test/token.test.js', date: '2027-01-05T13:40:00.000Z', faketimeCommand: "FAKETIME='@2027-01-05 13:40:00' node --test test/token.test.js" },
   ]);
   assert.deepEqual(numbers.merged, [{ repo: 'acme/pki.js', group: 'cert > is valid', pullRequest: 'https://github.com/us/pki.js/pull/4' }]);
   assert.deepEqual(numbers.refused, [{ repo: 'acme/clock.py', group: 'test_week53', rule: 'b policy date-bump', reason: 'policy date-bump at tests/test_week.py:9' }]);
@@ -43,7 +50,12 @@ test('numbers come from the report and the events: night span, bombs, merges, re
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
   assert.ok(readme.startsWith(`# Title\n\n## Results\n\n${START_MARKER}\n- The night ran from 2026-12-21T13:13 to 2026-12-22T07:24 UTC: 18.2 hours unattended.`));
   assert.ok(readme.endsWith(`cost $0.12.\n${END_MARKER}\n\n## The crew\n`));
-  assert.ok(readme.includes('| acme/clock.py | test_week53 | 2026-12-28 | 7 |'));
+  assert.ok(readme.includes("| acme/clock.py | test_week53 | 2026-12-28 | 7 | `FAKETIME='@2026-12-28 13:40:00' pytest tests/test_week.py` |"));
+  assert.ok(readme.includes('| acme/pki.js | cert > is valid | 2027-03-01 | 68 | found under libfaketime |'));
+  assert.ok(readme.includes('- Time bombs found: 2, in 2 repos (confirmed under libfaketime or found under it).'));
+  assert.ok(readme.includes('- Checked and dismissed as clock-shim artifacts: 1 (failed under the Node Date offset, passed under libfaketime).'));
+  assert.ok(!readme.includes('not confirmed'));
+  assert.ok(readme.includes("| acme/pki.js | test/token.test.js | 2027-01-05 | `FAKETIME='@2027-01-05 13:40:00' node --test test/token.test.js` |"));
   assert.ok(readme.includes('| acme/pki.js | cert > is valid | https://github.com/us/pki.js/pull/4 |'));
   assert.ok(readme.includes('- Process stops: 3 (2 by the watchman, 1 crash). Resumes from a checkpoint: 3.'));
   assert.ok(!readme.includes('placeholder'));
@@ -65,6 +77,17 @@ test('a repeated step or unit is a problem; a fix merged without gate OK is not 
   assert.doesNotMatch(renderNumbers({ ...numbers, merged: [], refused: [] }), /\| Rule \|/);
 });
 
+test('a Node-offset group left unconfirmed (libfaketime missing) is not a counted time bomb; the README says so', () => {
+  const report = fixtureReport();
+  report.dismissed = [];
+  report.found.push({ repo: 'a/c', group: 'x.test.js@2027-01-01', testIds: ['x'], firstFailingDate: '2027-01-01T00:00:00.000Z', daysOfWarning: 9, tonight: true, unconfirmed: 'libfaketime missing' });
+  const numbers = collectNumbers(report, []);
+  assert.deepEqual([numbers.timeBombs.length, numbers.repos.withBombs, numbers.unconfirmed], [2, 2, 1]);
+  const text = renderNumbers(numbers);
+  assert.match(text, /- Found under the Node Date offset but not confirmed \(libfaketime missing\), not counted as time bombs: 1\./);
+  assert.match(text, /- Checked and dismissed as clock-shim artifacts: 0 /);
+});
+
 test('a report.json from an older version or a minimal one still gives numbers, with what it could not read counted', async () => {
   const root = setup();
   const old = {
@@ -76,7 +99,8 @@ test('a report.json from an older version or a minimal one still gives numbers, 
   const ctx = { root, env: {}, out: () => undefined };
   assert.equal(await main(['numbers'], ctx), 0);
   const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
-  assert.deepEqual([numbers.repos, numbers.timeBombs.length, numbers.merged.length, numbers.unreadableRecords], [{ checked: 2, cannotRun: 0 }, 1, 1, 2]);
+  assert.deepEqual([numbers.repos, numbers.timeBombs.length, numbers.merged.length, numbers.unreadableRecords], [{ checked: 2, cannotRun: 0, withBombs: 1 }, 1, 1, 2]);
+  assert.deepEqual(numbers.dismissed, []);
   assert.ok(readFileSync(join(root, 'README.md'), 'utf8').includes('- Records the report could not read (skipped): 2.'));
 
   writeFileSync(join(root, 'runs', 'report.json'), JSON.stringify({ generatedAt: '2026-12-22T07:24:00.000Z', opening: 'x', error: 'boom' }));

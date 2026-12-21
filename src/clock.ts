@@ -519,7 +519,26 @@ export interface Bomb {
   output: string;
   /** Set when the "test" is the whole suite of an exit-code run (format 'exit'). */
   suiteLevel?: boolean;
+  /** Set when a Node-offset failure also failed under libfaketime (the ground truth) at every date in `dates`. */
+  confirmedBy?: 'libfaketime';
+  /** The libfaketime command line that reproduces it at its first confirmed date. */
+  reproduce?: string;
+  /** Why a Node-offset failure could not be checked under libfaketime (FAKETIME_LIB is missing). */
+  unconfirmed?: string;
 }
+
+/** A Node-offset failure that passed under libfaketime: not a time bomb, never sent to the Fixer. */
+export interface Dismissal {
+  file: string;
+  /** The run date (ISO). */
+  date: string;
+  testIds: string[];
+  nodeCommand: string;
+  faketimeCommand: string;
+  reason: string;
+}
+
+export const DISMISS_REASON = 'failed only under the Node Date offset; passed under libfaketime';
 
 export interface Detection {
   bombs: Bomb[];
@@ -529,6 +548,10 @@ export interface Detection {
   brokenDates: string[];
   /** Set when the suite does not run here (no test passes today, or the runner crashed): no date was compared. */
   cannotRun?: string;
+  /** Node-offset failures that passed under libfaketime. */
+  dismissed?: Dismissal[];
+  /** The libfaketime runs' results by date (only the files they were narrowed to). */
+  faketime?: Record<string, TestResults>;
 }
 
 export interface TravelOptions extends ClockOptions {
@@ -540,7 +563,7 @@ export interface TravelOptions extends ClockOptions {
 }
 
 export interface SuiteUnit {
-  kind: 'suite' | 'confirm';
+  kind: 'suite' | 'confirm' | 'libfaketime';
   /** TODAY or the ISO date. */
   at: string;
   /** The test files a confirmation run narrows to; absent for the whole suite. */
@@ -714,5 +737,75 @@ export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): 
   }
   const found = detectBombs(runs);
   const bombs = spec.format === 'exit' ? found.bombs.map((bomb) => ({ ...bomb, suiteLevel: true })) : found.bombs;
-  return { runs, ...found, bombs };
+  if (spec.clock !== 'node' || !bombs.length) return { runs, ...found, bombs };
+  return { runs, ...found, ...(await confirmBombs(spec, bombs, options)) };
+}
+
+// ---------- confirmation under libfaketime ----------
+
+/** Why Node-offset failures cannot be checked under libfaketime (its library FAKETIME_LIB is missing); else undefined. */
+export function faketimeMissing(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const lib = env.FAKETIME_LIB || DEFAULT_FAKETIME_LIB;
+  return existsSync(lib) ? undefined : `not checked under libfaketime: ${lib} does not exist`;
+}
+
+export interface FaketimeCheck {
+  run: SuiteRun;
+  /** The test files the run was narrowed to; undefined for the whole suite. */
+  files?: string[];
+  /** The same command (narrowed the same way) under the Node offset and under libfaketime. */
+  nodeCommand: string;
+  faketimeCommand: string;
+}
+
+/**
+ * The tests' files (the whole suite when an id names no file) at `at` under libfaketime: one durable unit per date and
+ * file set (kind "libfaketime"), so a resume never runs a confirmation again.
+ */
+export async function faketimeCheck(spec: SuiteSpec, at: string, testIds: string[], options: TravelOptions = {}): Promise<FaketimeCheck> {
+  const files = testFiles(testIds, spec.cwd);
+  const narrowed = files ? narrowSuite({ ...spec, clock: 'faketime' }, files) : { ...spec, clock: 'faketime' as const };
+  const day = at.slice(0, 10);
+  const unit: SuiteUnit = { kind: 'libfaketime', at, ...(files && { files }), label: `the libfaketime check at ${day}` };
+  const label = `the ${testIds.length} Node-offset failure(s) at ${day} under libfaketime`;
+  const run = await unitRun(unit, label, undefined, () => runSuite(narrowed, new Date(at), options), options);
+  const env = options.env ?? process.env;
+  const date = new Date(at);
+  return { run, files, nodeCommand: clockCommandLine(narrowed.command, date, 'node', env), faketimeCommand: clockCommandLine(narrowed.command, date, 'faketime', env) };
+}
+
+/** True when the test also fails under libfaketime (a run without results cannot clear it). */
+export const failsUnderFaketime = (check: FaketimeCheck, testId: string) => outcomeIn(check.run, testId) === 'fail';
+
+export const dismissal = (check: FaketimeCheck, file: string, date: string, testIds: string[]): Dismissal =>
+  ({ file, date, testIds, nodeCommand: check.nodeCommand, faketimeCommand: check.faketimeCommand, reason: DISMISS_REASON });
+
+/**
+ * Re-run the Node-offset bombs at each of their dates under libfaketime: a date where a test also fails there stays
+ * (confirmed), one where it passes is dismissed; a bomb with no date left is not a bomb. Without libfaketime every bomb
+ * is kept, marked unconfirmed.
+ */
+export async function confirmBombs(spec: SuiteSpec, bombs: Bomb[], options: TravelOptions = {}): Promise<Pick<Detection, 'bombs' | 'dismissed' | 'faketime'>> {
+  const unconfirmed = faketimeMissing(options.env ?? process.env);
+  if (unconfirmed) {
+    return { bombs: bombs.map((bomb) => ({ ...bomb, unconfirmed })), dismissed: [], faketime: {} };
+  }
+  const checks = new Map<string, FaketimeCheck>();
+  for (const date of [...new Set(bombs.flatMap((b) => b.dates))].sort((a, b) => a.localeCompare(b))) {
+    checks.set(date, await faketimeCheck(spec, date, bombs.filter((b) => b.dates.includes(date)).map((b) => b.testId), options));
+  }
+  const dismissed = new Map<string, Dismissal>();
+  const confirmed = bombs.flatMap((bomb) => {
+    const dates = bomb.dates.filter((date) => failsUnderFaketime(checks.get(date) as FaketimeCheck, bomb.testId));
+    for (const date of bomb.dates.filter((d) => !dates.includes(d))) {
+      const file = fileOf(bomb.testId);
+      const entry = dismissed.get(`${file}@${date}`) ?? dismissal(checks.get(date) as FaketimeCheck, file, date, []);
+      entry.testIds.push(bomb.testId);
+      dismissed.set(`${file}@${date}`, entry);
+    }
+    if (!dates.length) return [];
+    return [{ ...bomb, dates, confirmedBy: 'libfaketime' as const, reproduce: (checks.get(dates[0]) as FaketimeCheck).faketimeCommand }];
+  });
+  const faketime = Object.fromEntries([...checks].flatMap(([date, check]) => (check.run.results ? [[date, check.run.results]] : [])));
+  return { bombs: confirmed, dismissed: [...dismissed.values()], faketime };
 }

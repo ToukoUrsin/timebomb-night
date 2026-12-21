@@ -18,6 +18,7 @@ import {
   withFallback,
   type CrewDeps,
 } from '../src/crew.ts';
+import { DISMISS_REASON } from '../src/clock.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import { collectReport, renderMarkdown, repeats } from '../src/report.ts';
@@ -110,6 +111,54 @@ test('regate re-opens only the refusals of rule a, gates the saved fix again wit
   // The new decision is not a repeat: a second regate finds nothing left to re-open.
   assert.deepEqual(await regate(deps), { reopened: 0, decided: [] });
   assert.deepEqual(repeats(events(deps.dir)), []);
+});
+
+test('regate first checks earlier Node-offset groups under libfaketime: a dismissed refusal drops out, a confirmed group moves to its libfaketime date', async () => {
+  const deps = { ...setup(), stateDir: undefined };
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  assert.equal(await runRepo(JOB, deps), 'done');
+  type Found = { group: string; firstFailingDate: string; daysOfWarning: number; confirmedBy?: string; reproduce?: string; unconfirmed?: string };
+  const [a, , c] = deps.ledger.get(`found:${JOB.repo}`) as Found[];
+  const reproduce = "FAKETIME='@2027-01-02 00:00:05' npx mocha 'test/a.js'";
+  const dismissed = { file: 'test/b.js', date: '2027-01-01T00:00:05.000Z', testIds: ['test/b.js::t2'], nodeCommand: 'node offset cmd', faketimeCommand: 'faketime cmd', reason: DISMISS_REASON };
+  deps.tools = fakeTools(deps.callsFile, {
+    suiteRefusal: true,
+    confirmations: {
+      'test/a.js': { confirmedBy: 'libfaketime', reproduce, firstFailingDate: '2027-01-02T00:00:05.000Z' },
+      'test/b.js': { dismissed },
+      'test/c.js': { unconfirmed: 'not checked under libfaketime: /x.so does not exist' },
+    },
+  });
+  const night = calls(deps.callsFile).length;
+  assert.deepEqual(await regate(deps), { reopened: 0, decided: [] });
+  assert.deepEqual(calls(deps.callsFile).slice(night), ['confirm test/a.js', 'confirm test/b.js', 'confirm test/c.js']);
+
+  const found = deps.ledger.get(`found:${JOB.repo}`) as Found[];
+  // test/a.js passed under libfaketime on its Node-offset first failing day: it moves to the first day that fails there.
+  const moved = Math.round((Date.parse('2027-01-02T00:00:05.000Z') - Date.parse(a.firstFailingDate)) / 86_400_000);
+  assert.ok(moved > 0);
+  assert.deepEqual(found.map((g) => [g.group, g.firstFailingDate, g.daysOfWarning, g.confirmedBy, g.reproduce]), [
+    ['test/a.js@2027-01-01', '2027-01-02T00:00:05.000Z', a.daysOfWarning + moved, 'libfaketime', reproduce],
+    ['test/c.js@2038-01-19', c.firstFailingDate, c.daysOfWarning, undefined, undefined],
+  ]);
+  assert.match(found[1].unconfirmed ?? '', /does not exist/);
+  assert.equal(deps.ledger.get(`outcome:${JOB.repo}:test/b.js@2027-01-01`), undefined, 'the dismissed refusal is gone');
+  assert.equal(deps.ledger.get(`verdict:${JOB.repo}:test/b.js@2027-01-01:1`), undefined);
+  assert.deepEqual(deps.ledger.get(`dismissed:${JOB.repo}`), [{ repo: JOB.repo, ...dismissed }]);
+
+  const report = collectReport(deps.ledger, events(deps.dir));
+  assert.deepEqual(report.refused, []);
+  assert.deepEqual(report.dismissed, [{ repo: JOB.repo, ...dismissed }]);
+  const markdown = renderMarkdown(report, 'opening');
+  assert.match(markdown, /## Dismissed: failed only under the Node Date offset, passed under libfaketime \(1\)/);
+  assert.match(markdown, /\| acme\/pki\.js \| test\/b\.js \| 2027-01-01 \| 1 \| `node offset cmd` \| `faketime cmd` \|/);
+  assert.ok(markdown.includes(`| libfaketime: \`${reproduce}\` |`));
+  assert.match(markdown, /unconfirmed \(not checked under libfaketime: \/x\.so does not exist\)/);
+
+  // Every group is checked now: a second regate checks nothing again.
+  const after = calls(deps.callsFile).length;
+  await regate(deps);
+  assert.equal(calls(deps.callsFile).length, after);
 });
 
 test('a crew killed mid-workflow resumes from its checkpoint and never re-runs a finished step', () => {

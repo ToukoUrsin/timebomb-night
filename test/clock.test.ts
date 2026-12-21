@@ -25,6 +25,7 @@ import {
   parseTap,
   runSuite,
   suiteTimeoutMs,
+  DISMISS_REASON,
   timeTravel,
   wallClock,
   type SuiteRun,
@@ -458,4 +459,52 @@ test('timeTravel re-runs just the files of new failures and drops a test that pa
   assert.deepEqual(result.flaky, ['b.js::b']);
   const finished = events.filter((e) => e.event === 'suite.finish').map((e) => [e.passed, e.failed, e.newFailures]);
   assert.deepEqual(finished, [[3, 0, 0], [1, 2, 2], [2, 1, 1]]);
+});
+
+/** A mocha suite in a temp dir whose outcome depends on how the clock was moved: today, the Node offset, or libfaketime. */
+function clockAwareSuite(failing: { node: string[]; faketime: string[] }) {
+  const cwd = mkdtempSync(join(tmpdir(), 'tbn-confirm-'));
+  for (const file of ['a.js', 'b.js']) writeFileSync(join(cwd, file), '');
+  const lib = join(cwd, 'libfaketime.so.1');
+  writeFileSync(lib, '');
+  const calls: ProcessRequest[] = [];
+  const run = async (request: ProcessRequest): Promise<ProcessResult> => {
+    calls.push(request);
+    const fails = request.env?.FAKETIME ? failing.faketime : request.env?.TIMEBOMB_OFFSET_MS ? failing.node : [];
+    const tests = ['a', 'b'].map((t) => ({ fullTitle: t, file: `${t}.js` }));
+    const stdout = JSON.stringify({ passes: tests.filter((t) => !fails.includes(t.fullTitle)), failures: tests.filter((t) => fails.includes(t.fullTitle)) });
+    return { exitCode: 0, stdout, stderr: '', timedOut: false };
+  };
+  return { calls, run, cwd, lib, spec: { command: 'npx mocha', cwd, format: 'mocha' as const, clock: 'node' as const } };
+}
+
+test('timeTravel confirms Node-offset bombs under libfaketime and dismisses failures that pass there', async () => {
+  const suite = clockAwareSuite({ node: ['a', 'b'], faketime: ['a'] });
+  const result = await timeTravel(suite.spec, { run: suite.run, env: { FAKETIME_LIB: suite.lib }, dates: [D1] });
+  const faketimeCalls = suite.calls.filter((c) => c.env?.FAKETIME);
+  assert.equal(faketimeCalls.length, 1, 'one libfaketime run per date');
+  assert.equal(faketimeCalls[0].command, "npx mocha 'a.js' 'b.js'", 'the same command, narrowed to the same files');
+  assert.equal(faketimeCalls[0].env?.LD_PRELOAD, suite.lib);
+
+  assert.deepEqual(result.bombs.map((b) => [b.testId, b.dates, b.confirmedBy]), [['a.js::a', [D1], 'libfaketime']]);
+  assert.match(result.bombs[0].reproduce ?? '', /FAKETIME=.*2027-01-01 00:00:05.*npx mocha 'a\.js' 'b\.js'/);
+  assert.equal(result.dismissed?.length, 1);
+  const [dismissed] = result.dismissed ?? [];
+  assert.deepEqual([dismissed.file, dismissed.date, dismissed.testIds, dismissed.reason], ['b.js', D1, ['b.js::b'], DISMISS_REASON]);
+  assert.match(dismissed.nodeCommand, /TIMEBOMB_OFFSET_MS=.*npx mocha 'a\.js' 'b\.js'/);
+  assert.match(dismissed.faketimeCommand, /FAKETIME=.*npx mocha 'a\.js' 'b\.js'/);
+});
+
+test('timeTravel keeps Node-offset bombs unconfirmed when libfaketime is missing, and libfaketime suites need no confirmation', async () => {
+  const suite = clockAwareSuite({ node: ['a'], faketime: ['a'] });
+  const missing = join(suite.cwd, 'no-such-lib.so');
+  const result = await timeTravel(suite.spec, { run: suite.run, env: { FAKETIME_LIB: missing }, dates: [D1] });
+  assert.ok(suite.calls.every((c) => !c.env?.FAKETIME), 'no libfaketime run without the library');
+  assert.deepEqual(result.bombs.map((b) => [b.testId, b.confirmedBy, b.unconfirmed]), [['a.js::a', undefined, `not checked under libfaketime: ${missing} does not exist`]]);
+  assert.deepEqual(result.dismissed, []);
+
+  const faketimeSuite = clockAwareSuite({ node: [], faketime: ['a'] });
+  const found = await timeTravel({ ...faketimeSuite.spec, clock: 'faketime' }, { run: faketimeSuite.run, env: { FAKETIME_LIB: faketimeSuite.lib }, dates: [D1] });
+  assert.deepEqual(found.bombs.map((b) => [b.testId, b.confirmedBy, b.unconfirmed]), [['a.js::a', undefined, undefined]]);
+  assert.equal(found.dismissed, undefined);
 });

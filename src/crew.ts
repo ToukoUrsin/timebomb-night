@@ -22,11 +22,11 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from '@future-agi/omega-core';
-import type { Bomb, ReportFormat, TestResults } from './clock.ts';
+import type { Bomb, Dismissal, ReportFormat, TestResults } from './clock.ts';
 import type { Disk } from './disk.ts';
 import { MAX_ATTEMPTS } from './gatekeeper.ts';
 import type { PullRequest } from './github.ts';
-import { groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
+import { confirmationOf, groupBombs, groupLabel, maxFixesPerRepo, type BombGroup } from './groups.ts';
 import { isQuarantined, Ledger, readJson, safeName, writeJsonAtomic } from './ledger.ts';
 import type { RunLog } from './log.ts';
 import { NO_DIAGNOSIS } from './tirion.ts';
@@ -84,6 +84,19 @@ export interface TravelReport {
   summary: string;
   /** Set when the suite does not run here (no test passes today, the runner crashed, no known suite): the reason. */
   cannotRun?: string;
+  /** Node-offset failures that passed under libfaketime: not bombs. */
+  dismissed?: Dismissal[];
+}
+
+/** What a libfaketime re-check says about a group found under the Node offset. */
+export type Confirmation =
+  | { confirmedBy: 'libfaketime'; reproduce: string; firstFailingDate: string }
+  | { unconfirmed: string }
+  | { dismissed: Dismissal };
+
+/** A dismissed group as the ledger ("dismissed:<repo>") and the report keep it. */
+export interface DismissedGroup extends Dismissal {
+  repo: string;
 }
 
 /** A bomb group after the Bisector: its first failing day and whether it gets a fix tonight. */
@@ -155,6 +168,8 @@ export interface CrewTools {
   gate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
   /** The gate again on the saved fix of this attempt, its gate runs cleared, Tirion not run; undefined without a saved fix. */
   regate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict | undefined>;
+  /** A group found under the Node offset by an earlier run, checked under libfaketime; undefined when its suite does not use the Node offset. */
+  confirm(job: RepoJob, group: Pick<FoundGroup, 'file' | 'testIds' | 'firstFailingDate'>): Promise<Confirmation | undefined>;
 }
 
 export interface CrewDeps {
@@ -334,13 +349,95 @@ async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport
     throw new Error(`the suite does not run here: ${travel.cannotRun}`);
   }
   deps.ledger.mark(`flaky:${job.repo}`, travel.flaky);
+  recordDismissed(job.repo, travel.dismissed ?? [], deps);
   return travel;
 }
 
 const suiteLevelOf = (group: Pick<BombGroup, 'suiteLevel'>) => (group.suiteLevel ? { suiteLevel: true } : {});
 
 const foundGroup = ({ id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...rest }: DatedGroup): FoundGroup =>
-  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...suiteLevelOf(rest) });
+  ({ group: id, file, testIds, firstFailingDate, daysOfWarning, tonight, ...suiteLevelOf(rest), ...confirmationOf(rest) });
+
+// ---------- libfaketime confirmation of groups found under the Node offset ----------
+
+const foundKey = (repo: string) => `found:${repo}`;
+export const dismissedKey = (repo: string) => `dismissed:${repo}`;
+
+/** Add dismissals to the repo's list in the ledger, one per test file and date. */
+function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps): void {
+  if (!items.length) return;
+  const old = (deps.ledger.get(dismissedKey(repo)) as DismissedGroup[] | undefined) ?? [];
+  const all = [...old, ...items.map((item) => ({ repo, ...item }))];
+  deps.ledger.mark(dismissedKey(repo), [...new Map(all.map((d) => [`${d.file}@${d.date}`, d])).values()]);
+  for (const item of items) {
+    const what = `${item.file || 'the suite'} at ${item.date.slice(0, 10)} dismissed: ${item.reason}`;
+    deps.log.write('traveller', `${repo}: ${what}`, { repo, event: 'confirm.dismissed', file: item.file, date: item.date });
+  }
+}
+
+/** A dismissed group is not a bomb: its fixes, verdicts and outcome (a refusal or a pending fix) go. */
+function dropDecisions(repo: string, group: string, deps: CrewDeps): void {
+  deps.ledger.unmark(outcomeKey(repo, group));
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    deps.ledger.unmark(`verdict:${repo}:${group}:${attempt}`);
+    deps.ledger.unmark(`fixer:${repo}:${group}:${attempt}`);
+  }
+}
+
+/** A confirmed group whose first failing date moved: its bisect record moves too, so a later bisect step keeps it. */
+function redate(repo: string, group: FoundGroup, firstFailingDate: string, deps: CrewDeps): FoundGroup {
+  if (firstFailingDate === group.firstFailingDate) return group;
+  const daysOfWarning = group.daysOfWarning + Math.round((Date.parse(firstFailingDate) - Date.parse(group.firstFailingDate)) / DAY_MS);
+  const key = `bisect:${repo}:${group.group}`;
+  const bisected = deps.ledger.get(key);
+  if (bisected) deps.ledger.mark(key, { ...(bisected as object), firstFailingDate, daysOfWarning });
+  return { ...group, firstFailingDate, daysOfWarning };
+}
+
+async function confirmation(job: RepoJob, group: FoundGroup, deps: CrewDeps): Promise<Confirmation | undefined> {
+  try {
+    return await deps.tools.confirm(job, group);
+  } catch (error) {
+    const text = `${job.repo}: ${group.group} not checked under libfaketime: ${message(error)}`;
+    deps.log.write('traveller', text, { repo: job.repo, event: 'confirm.failed', group: group.group });
+    return undefined;
+  }
+}
+
+/**
+ * Groups in the ledger from earlier runs, found under the Node offset and never checked under libfaketime, are checked
+ * now: confirmed ones keep their place (moved to their first libfaketime failing date), dismissed ones leave "found" and
+ * lose their fixes and decisions.
+ */
+export async function confirmFound(job: RepoJob, deps: CrewDeps): Promise<void> {
+  const found = (deps.ledger.get(foundKey(job.repo)) as FoundGroup[] | undefined) ?? [];
+  if (!found.some((g) => !g.confirmedBy && !g.unconfirmed)) return;
+  const kept: FoundGroup[] = [];
+  const dismissed: Dismissal[] = [];
+  for (const group of found) {
+    const result = group.confirmedBy || group.unconfirmed ? undefined : await confirmation(job, group, deps);
+    if (!result) kept.push(group);
+    else if ('dismissed' in result) {
+      dismissed.push(result.dismissed);
+      dropDecisions(job.repo, group.group, deps);
+    } else if ('unconfirmed' in result) kept.push({ ...group, unconfirmed: result.unconfirmed });
+    else kept.push({ ...redate(job.repo, group, result.firstFailingDate, deps), confirmedBy: result.confirmedBy, reproduce: result.reproduce });
+  }
+  deps.ledger.mark(foundKey(job.repo), kept);
+  recordDismissed(job.repo, dismissed, deps);
+}
+
+/** The groups of a saved night as the ledger now knows them: dismissed ones dropped, confirmations and dates applied. */
+export function ledgerGroups(repo: string, groups: DatedGroup[], deps: Pick<CrewDeps, 'ledger'>): DatedGroup[] {
+  const found = deps.ledger.get(foundKey(repo)) as FoundGroup[] | undefined;
+  if (!found) return groups;
+  const byId = new Map(found.map((g) => [g.group, g]));
+  return groups.flatMap((group) => {
+    const known = byId.get(group.id);
+    if (!known) return [];
+    return [{ ...group, firstFailingDate: known.firstFailingDate, daysOfWarning: known.daysOfWarning, ...confirmationOf(known) }];
+  });
+}
 
 /**
  * Bisect every bomb group, then order them by first failing day (nearest first): the first MAX_FIXES_PER_REPO get a
@@ -362,7 +459,7 @@ async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
   const groups: DatedGroup[] = dated
     .sort((a, b) => Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate))
     .map((group, i) => ({ ...group, tonight: i < limit }));
-  deps.ledger.mark(`found:${job.repo}`, groups.map(foundGroup));
+  deps.ledger.mark(foundKey(job.repo), groups.map(foundGroup));
   const later = groups.length - Math.min(groups.length, limit);
   const first = groups.map((g) => `${groupLabel(g)} from ${g.firstFailingDate.slice(0, 10)}`).join(', ');
   const summary = groups.length ? `${groups.length} bomb group(s), nearest first: ${first}${later ? `; ${later} not fixed tonight` : ''}` : 'no time bombs';
@@ -489,7 +586,7 @@ function withStepTimeout<T>(work: Promise<T>, limitMs: number): Promise<T> {
 function crewTools(deps: CrewDeps): ToolRegistry {
   const job = (args: Args) => args.job as RepoJob;
   const travel = (args: Args) => args.travel as TravelReport;
-  const groups = (args: Args) => (args.bisect as { groups?: DatedGroup[] }).groups ?? [];
+  const groups = (args: Args) => ledgerGroups(job(args).repo, (args.bisect as { groups?: DatedGroup[] }).groups ?? [], deps);
   const diagnosis = (args: Args) => String(args.diagnosis ?? DIAGNOSER_FALLBACK);
   const registry = new ToolRegistry();
   registry.register(crewTool('traveller', deps, (a) => travellerStep(job(a), deps)));
@@ -660,6 +757,7 @@ export async function runRepo(job: RepoJob, deps: CrewDeps): Promise<RepoResult>
     deps.log.write('crew', `resuming ${job.repo} from step ${step} of ${CREW_STEPS.length}`, data);
   }
   try {
+    await confirmFound(job, deps);
     const runner = await crewRunner(job, deps, stateDir, saved);
     const input = { input: job as unknown as Record<string, never> };
     const result = saved
@@ -725,7 +823,7 @@ function savedNight(stateDir: string, repo: string): SavedNight | undefined {
 async function regateVerdict(outcome: BombOutcome, deps: CrewDeps, stateDir: string): Promise<{ night: SavedNight; group: DatedGroup; verdict: GateVerdict } | undefined> {
   const say = (text: string, event: string) => deps.log.write('gatekeeper', `${outcome.repo}: ${text}`, { repo: outcome.repo, event, groupId: outcome.group });
   const night = savedNight(stateDir, outcome.repo);
-  const group = night?.groups.find((g) => g.id === outcome.group);
+  const group = night && ledgerGroups(outcome.repo, night.groups, deps).find((g) => g.id === outcome.group);
   if (!night || !group) return void say(`${outcome.group} not re-opened: the checkpoint of its night is gone`, 'regate.skipped');
   say(`re-opened ${outcome.group}, refused by rule ${REGATE_RULE} at attempt ${outcome.attempts}: ${outcome.reason}`, 'regate.reopened');
   try {
@@ -750,6 +848,21 @@ async function regateGroup(outcome: BombOutcome, deps: CrewDeps, stateDir: strin
   return decided;
 }
 
+/** Before regate gates anything: the found groups of every repo with a refusal of rule a are confirmed (src/clock.ts). */
+async function confirmRefused(deps: CrewDeps, stateDir: string, repo?: string): Promise<void> {
+  for (const name of new Set(refusedByRuleA(deps, repo).map((o) => o.repo))) {
+    const night = savedNight(stateDir, name);
+    if (night) await confirmFound(night.job, deps);
+  }
+}
+
+/** The outcomes refused by rule a (of `repo` only, when given). */
+const refusedByRuleA = (deps: CrewDeps, repo?: string) =>
+  deps.ledger
+    .entries('outcome:')
+    .map(([, value]) => value as BombOutcome)
+    .filter((o) => o.status === 'refused' && o.rule === REGATE_RULE && (!repo || o.repo === repo));
+
 export interface RegateResult {
   /** The refusals of rule a that were re-opened (with `repo`: of that repo only). */
   reopened: number;
@@ -763,10 +876,8 @@ export interface RegateResult {
  */
 export async function regate(deps: CrewDeps, repo?: string): Promise<RegateResult> {
   const stateDir = deps.stateDir ?? deps.ledger.dir;
-  const refused = deps.ledger
-    .entries('outcome:')
-    .map(([, value]) => value as BombOutcome)
-    .filter((o) => o.status === 'refused' && o.rule === REGATE_RULE && (!repo || o.repo === repo));
+  await confirmRefused(deps, stateDir, repo);
+  const refused = refusedByRuleA(deps, repo);
   const decided: BombOutcome[] = [];
   for (const outcome of refused) {
     const again = await regateGroup(outcome, deps, stateDir);
