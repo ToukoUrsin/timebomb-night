@@ -1,6 +1,11 @@
+import type { Dismissal } from './clock.ts';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A first failing date this close to now is probed once more before it is accepted. */
+/** A first failing date this close to now is probed once more; failing again, the group is clock-sensitive. */
 export const NEAR_MS = 2 * DAY_MS;
+
+/** Why a group failing at its near first failing date and again on the re-probe is dismissed. */
+export const CLOCK_SENSITIVE = 'clock-sensitive: fails at any date after today, not a dated bomb';
 
 /** Thrown by a probe that got no results even from the whole suite: the bisect stops, its date is not narrowed. */
 export class NoProbeResults extends Error {}
@@ -9,6 +14,8 @@ export class NoProbeResults extends Error {}
 export interface Bisected {
   firstFailingDate: string;
   notNarrowed?: string;
+  /** Set when the group fails at any date after today: dismissed, never fixed nor gated. */
+  clockSensitive?: Dismissal;
 }
 
 /** The traveller's date kept, the reason said: "first failing date not narrowed (reason)". */

@@ -4,10 +4,11 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
-import { NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
-import { TODAY, clockCommandLine, dismissal, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { CLOCK_SENSITIVE, NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
+import { TODAY, clockCommandLine, dismissal, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
+import { lastCommit } from './watch-mode.ts';
 import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { AFTER_FALLBACKS } from './failures.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
@@ -351,12 +352,13 @@ export function realTools(options: RealToolsOptions): CrewTools {
 
   /**
    * A finished repo's work folder is removed (src/disk.ts); a later step on it (a resume, a regate) clones it again at
-   * the commit its suite was tested on, with origin's default branch there too, and installs. Nothing to do while the
-   * clone is present or before the traveller ran.
+   * the commit recorded for it (src/watch-mode.ts lastCommit), with origin's default branch there too, and installs.
+   * A repo only watch mode saw (no suite run recorded) is cloned at the head it saw first. Nothing to do while the
+   * clone is present or before any commit was recorded.
    */
   async function restoredClone(job: RepoJob, role: string): Promise<void> {
     const dir = repoDir(job);
-    const commit = options.ledger.get(testedKey(job.repo));
+    const commit = lastCommit(options.ledger, job.repo);
     if (existsSync(dir) || typeof commit !== 'string') return;
     await clone(job, dir);
     if ((await commitOf(dir)) !== commit) {
@@ -696,9 +698,14 @@ export function realTools(options: RealToolsOptions): CrewTools {
       return narrowed.some((files) => saved(files) === null) && !saved(undefined);
     },
 
-    async fix(job, group, diagnosis, handBack, attempt) {
+    /** `fresh`: Tirion starts from a fresh worktree on the base, not on an earlier attempt's changes. */
+    async fix(job, group, diagnosis, handBack, attempt, fresh) {
       await restoredClone(job, 'fixer');
-      return (await fixOnce(job, group, attempt, () => tirion(job, group, diagnosis, handBack))).summary;
+      const work = async () => {
+        if (fresh) await reapply(job, group, '');
+        return tirion(job, group, diagnosis, handBack);
+      };
+      return (await fixOnce(job, group, attempt, work)).summary;
     },
 
     /** Stages a to d on the fix (put back first if it was made before a stop), then (e) the pull request and its quality gate. */
@@ -792,13 +799,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const day = dayOf(first.toISOString());
     if (first.getTime() - now.getTime() <= NEAR_MS) {
       const again = await fails(first, 'probe-again');
-      const what = again ? 'it failed again, accepted' : 'it passed this time';
+      const what = again ? `it failed again: ${CLOCK_SENSITIVE}` : 'it passed this time';
       say('bisector', job)(`${groupLabel(group)}: first failing date ${day} is within 2 days of now; probed it once more: ${what}`, { event: 'bisect.near', groupId: group.id, again });
       if (!again) return notNarrowed(group.failsAt, `the probe at ${day} failed, then passed when run again`);
+      return { firstFailingDate: first.toISOString(), clockSensitive: clockSensitive(job, group, first) };
     }
     // The Node offset finds the day fast; a confirmed group's first day must also fail under libfaketime.
     if (!group.confirmedBy || (await fails(first, 'faketime'))) return { firstFailingDate: first.toISOString() };
     return { firstFailingDate: group.failsAt };
+  }
+
+  /** The dismissal of a group that fails at any date after today, with its probe's commands at its first failing day. */
+  function clockSensitive(job: RepoJob, group: BombGroup, first: Date): Dismissal {
+    const { command } = suite(job, repoDir(job), filesOf(job, group));
+    const [nodeCommand, faketimeCommand] = (['node', 'faketime'] as const).map((mode) => clockCommandLine(command, first, mode, env));
+    return { file: group.file, date: first.toISOString(), testIds: group.testIds, nodeCommand, faketimeCommand, reason: CLOCK_SENSITIVE };
   }
 
   /** Tirion's run on one group in its worktree; returns a short summary and Tirion's own words about the fix. */

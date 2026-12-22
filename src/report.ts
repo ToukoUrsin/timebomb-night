@@ -32,7 +32,7 @@ export interface FoundBomb {
   unconfirmed?: string;
 }
 
-/** Node-offset failures that passed under libfaketime: checked and dismissed as clock-shim artifacts. */
+/** Failures checked and dismissed: clock-shim artifacts (passed under libfaketime) or clock-sensitive tests. */
 export interface DismissedBomb {
   repo: string;
   file: string;
@@ -101,7 +101,7 @@ export interface ReportData {
   undecided: FoundBomb[];
   /** Found, not fixed tonight: past MAX_FIXES_PER_REPO, nearest first per repo. */
   notTonight: FoundBomb[];
-  /** Failures dismissed as clock-shim artifacts (they passed under libfaketime): never bombs. */
+  /** Failures dismissed as clock-shim artifacts or clock-sensitive tests (`reason` says which): never bombs. */
   dismissed: DismissedBomb[];
   /** SonarQube issues Tirion fixed during the night, in the solve rounds of the gate (src/solve.ts). */
   sonarFixed: SonarFixedIssue[];
@@ -534,8 +534,8 @@ const confirmedCell = (b: FoundBomb) => (b.confirmedBy ? `libfaketime: \`${b.rep
  */
 function dismissedSection(data: ReportData): string[] {
   const files = dismissedFiles(data.dismissed);
-  const rows = files.map((d) => [d.repo, d.file || 'the suite', d.dates.map((date) => date.slice(0, 10)).join(', '), d.testIds.length]);
-  const lines = table('Dismissed: failed only under the Node Date offset, passed under libfaketime', ['Repo', 'Test file', 'Dates checked', 'Tests'],
+  const rows = files.map((d) => [d.repo, d.file || 'the suite', d.dates.map((date) => date.slice(0, 10)).join(', '), d.testIds.length, d.reason]);
+  const lines = table('Dismissed: not dated time bombs', ['Repo', 'Test file', 'Dates checked', 'Tests', 'Why'],
     rows, 'No failure was dismissed as a clock-shim artifact.');
   if (!files.length) return lines;
   const commands = files.flatMap((d) => [

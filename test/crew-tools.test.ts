@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CLOCK_SENSITIVE } from '../src/bisect.ts';
 import { TODAY, type Bomb, type TestResults } from '../src/clock.ts';
 import type { DatedGroup } from '../src/crew.ts';
 import { realTools, refusalRule } from '../src/crew-tools.ts';
@@ -297,13 +298,36 @@ test('the bisect probes only the group\'s test file, day by day, in a few faked 
   const bombs = [{ testId: 'test/cert.test.js::cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }];
   const first = await t.bisect(job, groupBombs(bombs, {})[0]);
   // Every faked run fails in this fake; a day this near is probed once more.
-  assert.deepEqual(first, { firstFailingDate: '2026-12-21T00:00:00.000Z' });
+  assert.equal(first.firstFailingDate, '2026-12-21T00:00:00.000Z');
+  const { nodeCommand, faketimeCommand, ...dismissal } = first.clockSensitive ?? { nodeCommand: '', faketimeCommand: '' };
+  assert.deepEqual(dismissal, { file: 'test/cert.test.js', date: '2026-12-21T00:00:00.000Z', testIds: ['test/cert.test.js::cert valid'], reason: CLOCK_SENSITIVE });
+  assert.ok(nodeCommand.includes('test/cert.test.js') && faketimeCommand.includes('test/cert.test.js'), `${nodeCommand}\n${faketimeCommand}`);
   const probes = seen.filter((r) => r.shell);
   assert.ok(probes.length > 0 && probes.length <= 10, `${probes.length} probes`);
   const clockLines = readFileSync(log.humanPath, 'utf8').split('\n').filter((line) => line.includes('clock: node date offset'));
   assert.equal(clockLines.length, probes.length, 'every probe logs how it moved the clock');
   assert.ok(probes.every((r) => r.command.endsWith(" 'test/cert.test.js'") && r.env?.TIMEBOMB_OFFSET_MS), probes.map((r) => r.command).join('\n'));
-  assert.match(readFileSync(log.humanPath, 'utf8'), /first failing date 2026-12-21 is within 2 days of now; probed it once more: it failed again, accepted/);
+  assert.match(readFileSync(log.humanPath, 'utf8'), /first failing date 2026-12-21 is within 2 days of now; probed it once more: it failed again: clock-sensitive: fails at any date after today, not a dated bomb/);
+});
+
+test('a removed work folder of a repo only watch mode recorded is cloned again at that commit and installed before any other git step', async () => {
+  const seen: ProcessRequest[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-reclone-'));
+  const ledger = new Ledger({ dir: join(dir, 'state') });
+  const commit = 'abc1234def5678';
+  ledger.mark(`watch:base:${JOB.repo}`, commit);
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-20' });
+  const t = realTools({ ledger, workDir: join(dir, 'work'), run: fakeRunner(seen), env: {}, log });
+  const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
+  const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  assert.equal(await t.regate(job, dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before), before, 1), undefined);
+  const steps = seen.map((r) => (r.shell ? r.command : [r.command, ...(r.args ?? [])].join(' ')));
+  assert.match(steps[0], /^git clone --depth 1 /);
+  const reset = steps.indexOf(`git reset --hard ${commit}`);
+  const install = steps.findIndex((s) => s.includes('npm ci'));
+  assert.ok(reset > 0 && install > reset, steps.join('\n'));
+  assert.ok(!steps.slice(0, install).some((s) => s.includes('worktree')), 'no worktree step before the clone is back');
+  assert.match(readFileSync(log.humanPath, 'utf8'), /cloned again at abc1234: its work folder had been removed/);
 });
 
 const NO_OUTPUT: ProcessResult = { exitCode: 1, stdout: '', stderr: 'collected 0 items', timedOut: false };

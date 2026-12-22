@@ -44,9 +44,16 @@ export function withRerunCommit(job: RepoJob, ledger: Ledger): RepoJob {
   return typeof commit === 'string' ? { ...job, commit } : job;
 }
 
-/** The commit a repo last ran at: its latest re-run, else the one its suite ran on, else the head seen first. */
+/** The commit recorded for a repo: its latest re-run, else the one its suite ran on, else the head watch mode saw first. */
+export function lastCommit(ledger: Ledger, repo: string): unknown {
+  const key = [rerunKey(repo), testedKey(repo), baseKey(repo)].find((k) => ledger.has(k));
+  return key === undefined ? undefined : ledger.get(key);
+}
+
+/** The commit a repo last ran at: its recorded commit, else the head seen now (kept as the one seen first). */
 function lastRunAt(ledger: Ledger, repo: string, head: string): unknown {
-  for (const key of [rerunKey(repo), testedKey(repo), baseKey(repo)]) if (ledger.has(key)) return ledger.get(key);
+  const known = lastCommit(ledger, repo);
+  if (known !== undefined) return known;
   ledger.mark(baseKey(repo), head);
   return head;
 }

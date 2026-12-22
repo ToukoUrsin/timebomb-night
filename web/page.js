@@ -164,7 +164,7 @@ function dismissedRow(d, opened) {
   var file = d.file || 'the suite';
   var commands = 'Node offset: ' + d.nodeCommand + '\nlibfaketime: ' + d.faketimeCommand;
   return '<li><div class="clip line" title="' + esc(d.repo + ' ' + file) + '"><b>' + esc(d.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
-    '<div class="muted small">checked at ' + esc(d.dates.map(day).join(', ')) + ' · ' + esc(plural(d.testIds.length, 'test')) + '</div>' +
+    '<div class="muted small">checked at ' + esc(d.dates.map(day).join(', ')) + ' · ' + esc(plural(d.testIds.length, 'test')) + (d.reason ? ' · ' + esc(d.reason) : '') + '</div>' +
     fullError(commands, opened, 'commands (' + day(d.dates[0]) + ')') + '</li>';
 }
 

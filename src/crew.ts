@@ -179,7 +179,7 @@ export interface CrewTools {
   /** True when the group's stored first failing date came from probes that gave no results: regate bisects it again. */
   probedWithoutResults?(job: RepoJob, group: DatedGroup): Promise<boolean>;
   /** One Fixer run (Tirion) for one group and attempt; returns a short summary. */
-  fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack: string | undefined, attempt: number): Promise<string>;
+  fix(job: RepoJob, group: DatedGroup, diagnosis: string, handBack: string | undefined, attempt: number, fresh?: boolean): Promise<string>;
   /** The Gatekeeper for one group's current fix; merges when every rule holds. */
   gate(job: RepoJob, group: DatedGroup, before: Record<string, TestResults>, attempt: number): Promise<GateVerdict>;
   /** The gate again on the saved fix of this attempt, its gate runs cleared, Tirion not run; undefined without a saved fix. */
@@ -386,14 +386,14 @@ const foundKey = (repo: string) => `found:${repo}`;
 export const dismissedKey = (repo: string) => `dismissed:${repo}`;
 
 /** Add dismissals to the repo's list in the ledger, one per test file and date. */
-function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps): void {
+function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps, role = 'traveller'): void {
   if (!items.length) return;
   const old = (deps.ledger.get(dismissedKey(repo)) as DismissedGroup[] | undefined) ?? [];
   const all = [...old, ...items.map((item) => ({ repo, ...item }))];
   deps.ledger.mark(dismissedKey(repo), [...new Map(all.map((d) => [`${d.file}@${d.date}`, d])).values()]);
   for (const item of items) {
     const what = `${item.file || 'the suite'} at ${item.date.slice(0, 10)} dismissed: ${item.reason}`;
-    deps.log.write('traveller', `${repo}: ${what}`, { repo, event: 'confirm.dismissed', file: item.file, date: item.date });
+    deps.log.write(role, `${repo}: ${what}`, { repo, event: 'confirm.dismissed', file: item.file, date: item.date });
   }
 }
 
@@ -401,10 +401,8 @@ function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps): void
 function dropDecisions(repo: string, group: string, deps: CrewDeps): void {
   deps.ledger.unmark(outcomeKey(repo, group));
   deps.ledger.unmark(reopenedKey(repo, group));
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    deps.ledger.unmark(`verdict:${repo}:${group}:${attempt}`);
-    deps.ledger.unmark(`fixer:${repo}:${group}:${attempt}`);
-  }
+  // A regate may have added an attempt past MAX_ATTEMPTS: every recorded one goes.
+  for (const kind of ['verdict', 'fixer']) for (const [key] of deps.ledger.entries(`${kind}:${repo}:${group}:`)) deps.ledger.unmark(key);
 }
 
 /** A confirmed group whose first failing date moved: its bisect record moves too, so a later bisect step keeps it. */
@@ -470,14 +468,20 @@ async function bisectStep(job: RepoJob, travel: TravelReport, deps: CrewDeps) {
   const now = (deps.now ?? (() => new Date()))().getTime();
   const foundOn = new Date(now).toISOString().slice(0, 10);
   const dated: Array<Omit<DatedGroup, 'tonight'>> = [];
+  const clockSensitive: Dismissal[] = [];
   for (const group of groupBombs(travel.bombs ?? [], travel.before ?? {})) {
-    const day = await once(deps.ledger, `bisect:${job.repo}:${group.id}`, async () => {
-      const { firstFailingDate, notNarrowed } = await deps.tools.bisect(job, group);
-      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn, ...notNarrowedOf({ notNarrowed }) };
+    const { clockSensitive: dismissed, ...day } = await once(deps.ledger, `bisect:${job.repo}:${group.id}`, async () => {
+      const { firstFailingDate, notNarrowed, clockSensitive } = await deps.tools.bisect(job, group);
+      return { firstFailingDate, daysOfWarning: Math.floor((Date.parse(firstFailingDate) - now) / DAY_MS), foundOn, ...notNarrowedOf({ notNarrowed }), ...(clockSensitive && { clockSensitive }) };
     });
+    if (dismissed) {
+      clockSensitive.push(dismissed);
+      dropDecisions(job.repo, group.id, deps);
+    }
     // A bisect recorded by an older version has no foundOn: it was dated tonight.
-    dated.push({ ...group, ...day, foundOn: day.foundOn ?? foundOn });
+    else dated.push({ ...group, ...day, foundOn: day.foundOn ?? foundOn });
   }
+  recordDismissed(job.repo, clockSensitive, deps, 'bisector');
   const limit = maxFixesPerRepo();
   const groups: DatedGroup[] = dated
     .sort((a, b) => Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate))
@@ -904,25 +908,40 @@ export function baselineOf(travel: Pick<TravelReport, 'before' | 'flaky'>): Reco
   return Object.fromEntries(Object.entries(travel.before ?? {}).map(([at, results]) => [at, steady(results)]));
 }
 
-/** The saved Tirion diff gated again; without one, Tirion runs again with the refusal handed back and that fix is gated. */
-async function newVerdict(night: SavedNight, group: DatedGroup, outcome: BombOutcome, deps: CrewDeps): Promise<GateVerdict> {
+/**
+ * The saved Tirion diff gated again. Without one, Tirion runs again with the refusal handed back; when it fails the gate
+ * (it was written for an older first failing date), Tirion gets one new attempt in a fresh worktree with the group's
+ * current date and the saved diff's failure handed back. That fix is gated; its attempt number is returned with it.
+ */
+async function newVerdict(night: SavedNight, group: DatedGroup, outcome: BombOutcome, deps: CrewDeps): Promise<{ verdict: GateVerdict; attempts: number }> {
   const before = baselineOf(night.travel);
-  const verdict = await deps.tools.regate(night.job, group, before, outcome.attempts);
-  if (verdict) return verdict;
-  deps.log.write('gatekeeper', `${outcome.repo}: ${outcome.group} has no saved Tirion diff: Tirion runs again`, { repo: outcome.repo, event: 'regate.refix', groupId: group.id });
-  const summary = await deps.tools.fix(night.job, group, DIAGNOSER_FALLBACK, outcome.reason, outcome.attempts);
-  deps.ledger.mark(`fixer:${outcome.repo}:${group.id}:${outcome.attempts}`, summary);
-  return deps.tools.gate(night.job, group, before, outcome.attempts);
+  const saved = await deps.tools.regate(night.job, group, before, outcome.attempts);
+  if (saved?.action === 'merge') return { verdict: saved, attempts: outcome.attempts };
+  const attempts = saved ? outcome.attempts + 1 : outcome.attempts;
+  const why = saved ? `its saved Tirion diff failed the gate again (${saved.reason ?? 'no reason given'}): Tirion makes attempt ${attempts}` : 'has no saved Tirion diff: Tirion runs again';
+  deps.log.write('gatekeeper', `${outcome.repo}: ${outcome.group} ${why}`, { repo: outcome.repo, event: 'regate.refix', groupId: group.id, attempt: attempts });
+  const summary = await deps.tools.fix(night.job, group, DIAGNOSER_FALLBACK, saved ? saved.reason : outcome.reason, attempts, Boolean(saved));
+  deps.ledger.mark(`fixer:${outcome.repo}:${group.id}:${attempts}`, summary);
+  return { verdict: await deps.tools.gate(night.job, group, before, attempts), attempts };
 }
 
 /**
  * A group whose stored first failing date came from probes without results (counted as failing by an older bisect) is
- * bisected again before it is gated: its bisect and found records move to the new date.
+ * bisected again before it is gated: its bisect and found records move to the new date. A group that turns out to fail
+ * at any date after today is dismissed instead: its dismissal is returned, its found record and decisions go.
  */
-async function rebisected(job: RepoJob, group: DatedGroup, deps: CrewDeps): Promise<DatedGroup> {
+async function rebisected(job: RepoJob, group: DatedGroup, deps: CrewDeps): Promise<DatedGroup | Dismissal> {
   if (!(await deps.tools.probedWithoutResults?.(job, group))) return group;
-  const { firstFailingDate, notNarrowed } = await deps.tools.bisect(job, group);
+  const { firstFailingDate, notNarrowed, clockSensitive } = await deps.tools.bisect(job, group);
   const found = (deps.ledger.get(foundKey(job.repo)) as FoundGroup[] | undefined) ?? [];
+  if (clockSensitive) {
+    const bisectKey = `bisect:${job.repo}:${group.id}`;
+    deps.ledger.mark(bisectKey, { ...(deps.ledger.get(bisectKey) as object | undefined), firstFailingDate, clockSensitive });
+    deps.ledger.mark(foundKey(job.repo), found.filter((g) => g.group !== group.id));
+    recordDismissed(job.repo, [clockSensitive], deps, 'bisector');
+    dropDecisions(job.repo, group.id, deps);
+    return clockSensitive;
+  }
   // An undefined notNarrowed is dropped when the ledger writes JSON: the old mark goes.
   const moved = (g: FoundGroup): FoundGroup => ({ ...redate(job.repo, g, firstFailingDate, deps), notNarrowed });
   deps.ledger.mark(foundKey(job.repo), found.map((g) => (g.group === group.id ? moved(g) : g)));
@@ -940,8 +959,15 @@ export interface Undecided {
   reason: string;
 }
 
+/** A re-opened group dismissed by the regate (not a dated bomb), and why. */
+export interface RegateDismissed {
+  repo: string;
+  group: string;
+  dismissed: string;
+}
+
 /** The new decision of one re-opened group, replacing its verdict and outcome in the ledger (logged as a regate). */
-async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewDeps, stateDir: string): Promise<BombOutcome | Undecided> {
+async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewDeps, stateDir: string): Promise<BombOutcome | Undecided | RegateDismissed> {
   const { repo, group: id } = outcome;
   deps.ledger.mark(reopenedKey(repo, id), outcome);
   const opened = `re-opened ${id}, refused by rule ${outcome.rule ?? REGATE_RULE} at attempt ${outcome.attempts}: ${outcome.reason}`;
@@ -951,9 +977,10 @@ async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewD
     const known = groupOf(repo, night, id, deps);
     if (!known) throw new Error("the group is no longer among its repo's time bombs");
     const group = await rebisected(night.job, known, deps);
-    const verdict = await newVerdict(night, group, outcome, deps);
-    deps.ledger.mark(`verdict:${repo}:${id}:${outcome.attempts}`, verdict);
-    const decided: BombOutcome = { ...outcomeOf(night.job, group, verdict, outcome.attempts), regated: true };
+    if ('reason' in group) return { repo, group: id, dismissed: group.reason };
+    const { verdict, attempts } = await newVerdict(night, group, outcome, deps);
+    deps.ledger.mark(`verdict:${repo}:${id}:${attempts}`, verdict);
+    const decided: BombOutcome = { ...outcomeOf(night.job, group, verdict, attempts), regated: true };
     deps.ledger.mark(outcomeKey(repo, id), decided);
     deps.ledger.unmark(reopenedKey(repo, id));
     const data = { repo, group: id, status: decided.status, rule: decided.rule, reason: decided.reason, regate: true, event: 'regate.decided' };
@@ -984,6 +1011,8 @@ export interface RegateResult {
   decided: BombOutcome[];
   /** The re-opened groups that could not be decided, with the reason. */
   undecided: Undecided[];
+  /** The re-opened groups dismissed as not dated bombs (clock-sensitive), with the reason. */
+  dismissed: RegateDismissed[];
 }
 
 /**
@@ -995,10 +1024,11 @@ export async function regate(deps: CrewDeps, scope: RegateScope = {}): Promise<R
   const stateDir = stateDirOf(deps);
   for (const repo of new Set(toRegate(deps, scope.repo).map((o) => o.repo))) await confirmFound(jobOf(repo, scope, stateDir), deps);
   const open = toRegate(deps, scope.repo);
-  const result: RegateResult = { reopened: open.length, decided: [], undecided: [] };
+  const result: RegateResult = { reopened: open.length, decided: [], undecided: [], dismissed: [] };
   for (const outcome of open) {
     const again = await regateGroup(outcome, scope, deps, stateDir);
     if ('status' in again) result.decided.push(again);
+    else if ('dismissed' in again) result.dismissed.push(again);
     else result.undecided.push(again);
   }
   // A regate may have cloned a repo again; its night is still over.
@@ -1006,19 +1036,33 @@ export async function regate(deps: CrewDeps, scope: RegateScope = {}): Promise<R
   return result;
 }
 
-/** "2 re-opened, 2 decided again, 1 fixed, 1 refused (group: reason), 0 undecided": every refusal and undecided group with its reason. */
+/** A reason cut to its first line and at most this many characters, so every group fits on the summary line. */
+const SHORT_REASON = 120;
+const shortReason = (reason = 'no reason given') => {
+  const line = reason.split('\n')[0].trim();
+  return line.length > SHORT_REASON ? `${line.slice(0, SHORT_REASON - 1)}…` : line;
+};
+
+/** One group's outcome on the summary line: "owner/repo group: refused (reason)". */
+function groupOutcome(item: BombOutcome | Undecided | RegateDismissed): string {
+  const [what, reason] = 'status' in item ? [item.status, item.status === 'fixed' ? undefined : item.reason] : 'dismissed' in item ? ['dismissed', item.dismissed] : ['undecided', item.reason];
+  return `${item.repo} ${item.group}: ${what}${'status' in item && !reason ? '' : ` (${shortReason(reason)})`}`;
+}
+
+/** "3 re-opened, 1 decided again, 1 fixed, 0 refused, 1 dismissed, 1 undecided: a/b g1: fixed; ...": the counts, then every group. */
 export function regateSummary(result: RegateResult): string {
-  const refused = result.decided.filter((o) => o.status === 'refused');
-  const why = (items: Array<{ group: string; reason?: string }>) => (items.length ? ` (${items.map((i) => `${i.group}: ${i.reason ?? 'no reason given'}`).join('; ')})` : '');
-  const fixed = result.decided.length - refused.length;
-  return `${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed, ${refused.length} refused${why(refused)}, ${result.undecided.length} undecided${why(result.undecided)}`;
+  const refused = result.decided.filter((o) => o.status === 'refused').length;
+  const fixed = result.decided.length - refused;
+  const counts = `${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed, ${refused} refused, ${result.dismissed.length} dismissed, ${result.undecided.length} undecided`;
+  const groups = [...result.decided, ...result.dismissed, ...result.undecided].map(groupOutcome);
+  return groups.length ? `${counts}: ${groups.join('; ')}` : counts;
 }
 
 /** One regate, logged as one line that starts with `label`. */
 export async function regatePass(deps: CrewDeps, scope: RegateScope, label: string): Promise<RegateResult> {
   const result = await regate(deps, scope);
   const fixed = result.decided.filter((o) => o.status === 'fixed').length;
-  const counts = { reopened: result.reopened, decided: result.decided.length, fixed, refused: result.decided.length - fixed, undecided: result.undecided.length };
+  const counts = { reopened: result.reopened, decided: result.decided.length, fixed, refused: result.decided.length - fixed, dismissed: result.dismissed.length, undecided: result.undecided.length };
   deps.log.write('crew', `${label}: ${regateSummary(result)}`, { event: 'regate.end', ...counts });
   return result;
 }
