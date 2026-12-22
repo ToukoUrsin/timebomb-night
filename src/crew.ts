@@ -285,7 +285,7 @@ export const SCOUT = agentSpec(
 export const DIAGNOSER = agentSpec(
   'diagnoser',
   'Diagnoser',
-  'You diagnose time bombs: tests that pass today and fail at a future date. For each test, write a short plain diagnosis: the likely cause, the file/line if the output shows it, and what a real fix looks like (never freezing the clock or moving a date further out).',
+  'You diagnose time bombs: tests that pass today and fail at a future date. For each test, write a short plain diagnosis: the likely cause, the file/line if the output shows it, and what a real fix looks like (never freezing the clock or moving a date further out). Say whether the test bakes in an assumption about "now" (a hard-coded year or date, an expiring certificate or token, a fixture with a fixed validity window) or the code is wrong for every date (overflow, leap years, DST). When the library\'s date-dependent behaviour is intended or documented (two-digit-year windows, "relative to today" defaults, expiry checks), the fix belongs in the test: compute the expectation from the same rule or pass the API an explicit reference date.',
 );
 export const REPORTER = agentSpec(
   'reporter',

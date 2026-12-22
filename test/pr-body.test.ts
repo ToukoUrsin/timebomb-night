@@ -48,6 +48,17 @@ test('before the analysis the quality gate is pending; without a speed check or 
   assert.doesNotMatch(body, /SonarQube rounds/);
 });
 
+test('the kind-of-fix line opens "What changed", even when Tirion wrote it after other text', () => {
+  const kind = 'Kind of fix: test assumption - dateutil resolves two-digit years within 50 years of today by design.';
+  const lines = prBody({ ...INPUT, explanation: `${kind}\nThe test now computes the expected year from the same rule.` }).split('\n');
+  const at = lines.indexOf('## What changed');
+  assert.deepEqual(lines.slice(at + 2, at + 5), [kind, '', 'The test now computes the expected year from the same rule.']);
+  const late = prBody({ ...INPUT, explanation: `Done.\n${kind}` }).split('\n');
+  assert.deepEqual(late.slice(at + 2, at + 5), [kind, '', 'Done.']);
+  const none = prBody(INPUT).split('\n');
+  assert.equal(none[at + 2], 'Kind of fix: not stated by Tirion');
+});
+
 test('the SonarQube rounds are listed with the issues each round handed to Tirion', () => {
   const issue = { rule: 'javascript:S1481', severity: 'MINOR', file: 'test/fixtures/cert.js', line: 3, message: 'Remove the unused local variable' };
   const round = { round: 1, found: { gate: 'ERROR', conditions: [], issues: [issue] }, commit: 'abcdef1234', after: { gate: 'OK', conditions: [], issues: [] } };

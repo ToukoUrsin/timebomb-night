@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SubagentRunInput, SubagentRunResult } from '@future-agi/omega-core';
+import { DIAGNOSER } from '../src/crew.ts';
 import { runProcess } from '../src/process.ts';
 import { fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug, tirionInstalled } from '../src/tirion.ts';
 
@@ -34,6 +35,25 @@ test('fixerTask carries the group\'s tests and file, first failing day, diagnosi
   assert.ok(plain.includes('Diagnosis: Cert valid 1 year.'));
   assert.ok(plain.includes('Test file(s): not known'));
   assert.ok(plain.includes('SonarQube is not available for this repository'));
+});
+
+test('fixerTask steers toward the right kind of fix and asks for the kind-of-fix line first', () => {
+  const task = fixerTask({ repo: 'dateutil/dateutil', testIds: ['t'], files: [], firstFailingDate: '2027-01-01', failingCommand: 'c' });
+  for (const part of [
+    'the test bakes in an assumption about "now"',
+    'a certificate or token that expires',
+    'intended or documented (two-digit-year windows',
+    'fix the test: compute the expectation from the same rule, or pin the reference date explicitly in that test',
+    'freezing the global clock is not allowed',
+    'Change source code only when it is wrong for every date (overflow, wrong leap-year logic, wrong DST handling), and say why',
+    'The first line of your reply names the kind of fix',
+    '"Kind of fix: test assumption - <reason>"',
+    '"Kind of fix: code bug - <reason>"',
+  ]) {
+    assert.ok(task.includes(part), part);
+  }
+  assert.ok(task.indexOf('Decide the kind of fix') < task.indexOf('The fix is refused if it'));
+  assert.ok(DIAGNOSER.instructions.includes('the fix belongs in the test'));
 });
 
 test('tirionInstalled finds an executable tirion on PATH or at TIRION_BIN, and nothing else', () => {

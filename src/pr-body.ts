@@ -2,6 +2,7 @@
 import { TODAY } from './clock.ts';
 import type { DatedGroup, FileChange } from './crew.ts';
 import { roundsSection, type SonarRound } from './solve.ts';
+import { FIX_KIND_PREFIX } from './tirion.ts';
 
 const MESSAGE_CHARS = 200;
 const SIGNATURE = 'Found and fixed overnight by Time Bomb Night (Omega crew, fix written by Tirion).';
@@ -62,6 +63,14 @@ function qualityGateLine(gate?: QualityGateLink): string {
   return gate ? `**${gate.status}** ([analysis](${gate.url}))` : 'analysis pending';
 }
 
+/** Tirion's kind-of-fix line first, then the rest of its summary. */
+export function whatChanged(explanation: string): string[] {
+  const lines = explanation.trim().split('\n');
+  const kind = lines.find((l) => l.trim().toLowerCase().startsWith(FIX_KIND_PREFIX.toLowerCase()));
+  const rest = lines.filter((l) => l !== kind).join('\n').trim();
+  return [kind?.trim() ?? `${FIX_KIND_PREFIX} not stated by Tirion`, '', rest || 'Tirion left no summary.'];
+}
+
 export function prBody(input: PrBodyInput): string {
   const { group } = input;
   const days = `${group.daysOfWarning} day${group.daysOfWarning === 1 ? '' : 's'}`;
@@ -74,7 +83,7 @@ export function prBody(input: PrBodyInput): string {
     '',
     '## What changed',
     '',
-    input.explanation.trim() || 'Tirion left no summary.',
+    ...whatChanged(input.explanation),
     '',
     ...input.files.map((f) => `- \`${f.path}\` +${f.added} -${f.removed}`),
     '',

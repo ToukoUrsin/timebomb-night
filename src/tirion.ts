@@ -28,6 +28,17 @@ export const POLICY_TEXT = [
   '5. silences SonarQube (NOSONAR, sonar exclusions or ignore settings, edits to sonar-project.properties).',
 ].join('\n');
 
+/** The start of the first line of Tirion's reply, which the pull request body shows under "What changed". */
+export const FIX_KIND_PREFIX = 'Kind of fix:';
+
+export const FIX_KIND_TEXT = [
+  'Decide the kind of fix before editing:',
+  '- First decide whether the code is wrong for some date, or the test bakes in an assumption about "now" (a hard-coded year or date that only holds today, a certificate or token that expires, a fixture with a fixed validity window).',
+  '- If the library\'s date-dependent behaviour is intended or documented (two-digit-year windows, "relative to today" defaults, expiry checks), fix the test: compute the expectation from the same rule, or pin the reference date explicitly in that test (passing a default or reference date to the API is fine; freezing the global clock is not allowed by the policy below).',
+  '- Change source code only when it is wrong for every date (overflow, wrong leap-year logic, wrong DST handling), and say why in your reply.',
+  `- The first line of your reply names the kind of fix with one sentence of reason: "${FIX_KIND_PREFIX} test assumption - <reason>" or "${FIX_KIND_PREFIX} code bug - <reason>". The pull request shows that line under "What changed".`,
+].join('\n');
+
 export function testSlug(testId: string): string {
   // Each run of other characters became one '-', so at most one '-' sits at either end.
   const slug = testId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '');
@@ -66,7 +77,8 @@ export function fixerTask(input: FixerTaskInput): string {
     input.sonarProjectKey
       ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server). After editing, check the files you changed with those tools (when the sonarqube server is available) and fix what they report.`
       : 'SonarQube is not available for this repository: skip that check.',
-    'Fix the code (or the fixture) so the suite passes today and at every future date. Commit nothing.',
+    'Fix the test, the fixture or the code so the suite passes today and at every future date. Commit nothing.',
+    FIX_KIND_TEXT,
     POLICY_TEXT,
     ...(input.handBack ? [`Your previous attempt was handed back: ${input.handBack}`] : []),
   ].join('\n\n');
