@@ -43,6 +43,10 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
 
   const md = readFileSync(written.markdownPath, 'utf8');
   assert.match(md, /^# Morning report, 2026-12-21/);
+  assert.match(md, /## At a glance\n\n- \*\*3 time bombs confirmed in 1 repo\*\*\n- \*\*1 fix merged\*\*\n  - \[acme\/pki\.js test\/a\.js@2027-01-01\]\(https:\/\/github\.com\/us\/pki\.js\/pull\/7\)\n/);
+  assert.match(md, /- \*\*1 fix refused\*\*\n  - acme\/pki\.js test\/b\.js@2027-01-01: policy date-bump at test\/a\.js:4\n/);
+  assert.match(md, /## Time bombs \(3\)[\s\S]*\| Merged \| acme\/pki\.js \| test\/a\.js@2027-01-01 \| 2026-12-31 \| 10 \| https:\/\/github\.com\/us\/pki\.js\/pull\/7 \| OK \| changed src\/cert\.js \+2 -1 \|\n\| Refused \| acme\/pki\.js \| test\/b\.js@2027-01-01 [\s\S]*\n\| Found \| acme\/pki\.js \| test\/c\.js@2038-01-19 /);
+  assert.match(md, /## What went wrong\n\nNothing interrupted the night\./);
   assert.match(md, /The clocks went forward on 1 repo and 3 time bomb groups went off\./);
   assert.ok(md.includes(`| acme/pki.js | test/a.js@2027-01-01 | https://github.com/us/pki.js/pull/7 | OK | ${SONAR_PROJECT} | src/cert.js +2 -1 | ${GATE_PATH} |`));
   assert.ok(md.includes('| acme/pki.js | test/b.js@2027-01-01 | b policy date-bump | policy date-bump at test/a.js:4 | none | none | not recorded |'));
@@ -204,7 +208,7 @@ test('the Dismissed table has one row per repo and test file, with its dates and
   assert.ok(md.includes('| Repo | Test file | Dates checked | Tests | Why |'));
   assert.ok(md.includes('| expressjs/session | test/session.js | 2027-01-01, 2028-02-29, 2030-01-01, 2038-01-19 | 3 | passed under libfaketime |'));
   assert.ok(md.includes('| a/a | the suite | 2027-01-01 | 2 | passed under libfaketime |'));
-  assert.equal(md.match(/test\/session\.js/g)?.length, 4, 'the row, the list entry and its two commands');
+  assert.equal(md.match(/test\/session\.js/g)?.length, 5, 'the time bombs row, the row, the list entry and its two commands');
   assert.ok(md.includes([
     '- expressjs/session test/session.js, 2027-01-01',
     '  - Node offset: `TBN_NOW=2027-01-01 node --test test/session.js`',

@@ -4,10 +4,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { dismissedFiles } from '../web/dismissed.js';
+import { bombList, fixLine, glanceLines } from '../web/summary.js';
 import { brief, withDetail } from './brief.ts';
 import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
 import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
+import { groupInterruptions, type WrongGroup } from './interruptions.ts';
 import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
 import type { SonarFinding } from './solve.ts';
@@ -119,6 +121,8 @@ export interface ReportData {
   cost: { modelCalls: number; inputTokens: number; outputTokens: number; costUsd: number };
   /** Watch mode, after every repo had its turn. */
   watch: WatchSection;
+  /** The night's interruptions grouped by cause (src/interruptions.ts): one line per crash run, the kills, the redeploys. */
+  wrong: WrongGroup[];
   /** Records the report could not read (written by another version, or cut short): skipped, never trusted. */
   unreadableRecords: number;
 }
@@ -341,6 +345,12 @@ function brokeCounts(events: LogEvent[], fallbacks: number): Omit<ReportData['br
   };
 }
 
+const WRONG_CAUSES = new Set<unknown>(['disk-full', 'out-of-memory', 'crash', 'watchman', 'redeploy']);
+const readWrong = (item: unknown): WrongGroup | undefined =>
+  isObject(item) && WRONG_CAUSES.has(item.cause) && isText(item.text)
+    ? { cause: item.cause as WrongGroup['cause'], count: amount(item.count), times: texts(item.times), text: item.text }
+    : undefined;
+
 const readRerun = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.commit) ? { repo: item.repo, commit: item.commit, result: String(item.result ?? '') } : undefined);
 const readRegated = (item: unknown) =>
   isObject(item) && isText(item.repo) && isText(item.group) && isText(item.status)
@@ -382,6 +392,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
     watch: watchSection(events),
+    wrong: groupInterruptions(events),
     unreadableRecords: skipped.count,
   };
 }
@@ -410,6 +421,7 @@ export function readReportJson(value: unknown): ReportData {
     broke: { ...brokeFrom(broke), flaky: skipped.keep(broke.flaky, readFlaky) },
     cost: { modelCalls: amount(cost.modelCalls), inputTokens: amount(cost.inputTokens), outputTokens: amount(cost.outputTokens), costUsd: amount(cost.costUsd) },
     watch: { rounds: amount(watch.rounds), reran: skipped.keep(watch.reran, readRerun), reopened: amount(watch.reopened), regated: skipped.keep(watch.regated, readRegated) },
+    wrong: skipped.keep(json.wrong, readWrong),
     unreadableRecords: 0,
   };
   return { ...data, unreadableRecords: amount(json.unreadableRecords) + skipped.count };
@@ -546,6 +558,31 @@ function dismissedSection(data: ReportData): string[] {
   return [...lines, 'Commands at the earliest date checked:', '', ...commands, ''];
 }
 
+/** The top section, the same lines as the page's: each count with its pull request links or reasons under it. */
+function glanceSection(data: ReportData): string[] {
+  const lines = glanceLines(data).flatMap((line) => [
+    `- **${line.head}**`,
+    ...line.items.map((item) => `  - ${item.url ? `[${item.text}](${item.url})` : item.text}`),
+  ]);
+  return ['## At a glance', '', ...lines, ''];
+}
+
+const STATUS: Record<string, string> = { merged: 'Merged', fixed: 'Fixed, gate not passed', refused: 'Refused', found: 'Found', dismissed: 'Dismissed' };
+
+/** One row of the time bombs: merged with its pull request and gate, refused with its reason, dismissed with why. */
+function bombRow(item: ReturnType<typeof bombList>[number]): unknown[] {
+  const d = item.decision ?? {};
+  const what = item.kind === 'dismissed' ? item.dismissed.reason : item.kind === 'refused' ? d.reason ?? d.rule ?? '' : fixLine(d);
+  return [STATUS[item.kind], item.repo, item.group, item.firstFailingDate.slice(0, 10), item.daysOfWarning, d.pr?.url ?? '', d.qualityGate ?? '', what];
+}
+
+/** The night's interruptions grouped by cause; every stop's time under a collapsed toggle. */
+function wrongSection({ wrong }: ReportData): string[] {
+  if (!wrong.length) return ['## What went wrong', '', 'Nothing interrupted the night.', ''];
+  const times = wrong.map((g) => `- ${g.cause}: ${g.times.join(', ')}`);
+  return ['## What went wrong', '', ...wrong.map((g) => `- ${g.text}`), '', '<details><summary>Every stop</summary>', '', ...times, '', '</details>', ''];
+}
+
 export function renderMarkdown(data: ReportData, opening: string): string {
   const { cost } = data;
   return [
@@ -553,6 +590,10 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     '',
     opening,
     '',
+    ...glanceSection(data),
+    ...table('Time bombs', ['Status', 'Repo', 'Group', 'First failing date', 'Days of warning', 'Pull request', 'SonarQube gate', 'Kind of fix or reason'],
+      bombList(data).map(bombRow), 'No time bombs found.'),
+    ...wrongSection(data),
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
     ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning', 'Confirmed'], data.found.map((b) => [...foundRow(b), confirmedCell(b)]), 'No time bombs found.'),

@@ -15,8 +15,11 @@ import { collectReport, readEvents, readReportJson } from './report.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const LOG_LINES = 50;
-/** The page's scripts: what it shows (page.js), and what it shares with the server: the short form of an error (brief.js) and the dismissed failures per file (dismissed.js). */
-const WEB_MODULES = new Set(['/page.js', '/brief.js', '/dismissed.js']);
+/**
+ * The page's scripts: what it shows (page.js), and what it shares with the server: the short form of an error (brief.js),
+ * the dismissed failures per file (dismissed.js), and the top section and the order of the time bombs (summary.js).
+ */
+const WEB_MODULES = new Set(['/page.js', '/brief.js', '/dismissed.js', '/summary.js']);
 /** Sonar's hosted SonarQube MCP Server (JSON-RPC over HTTP); SONAR_MCP_URL overrides it. */
 export const SONAR_MCP_URL = 'https://api.sonarcloud.io/mcp';
 /** The MCP request headers passed on; the session and protocol headers keep one MCP session across requests. */

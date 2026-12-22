@@ -49,6 +49,8 @@
   .bomb .when, .bomb .links { font-size: 14px; }
   .bomb .status { font-size: 14px; font-weight: 600; }
   .bomb .links a { margin-right: 14px; }
+  .bomb.dismissed { color: var(--grey); }
+  .glance li { padding: 8px 0; }
   .more { margin-top: 12px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; cursor: pointer; }
   .wrong li { padding: 8px 0; overflow-wrap: anywhere; }
 
@@ -80,6 +82,11 @@
   <p class="headline" id="headline"><span class="sk w80"></span><span class="sk w60"></span></p>
   <p class="countdown small muted" id="countdown" hidden></p>
 
+  <section>
+    <h2>At a glance</h2>
+    <ul class="rows glance" id="glance"><li><span class="sk w60"></span></li></ul>
+  </section>
+
   <div class="night" id="night" aria-label="The night from sunset to sunrise"><div class="sky"></div></div>
   <p class="legend small muted">
     <span><i style="background:var(--red)"></i>bomb found</span>
@@ -91,12 +98,6 @@
     <h2>Time bombs</h2>
     <ul class="rows" id="bombs"><li><span class="sk w60"></span><span class="sk w40"></span></li><li><span class="sk w60"></span><span class="sk w40"></span></li></ul>
     <button class="more" id="more" type="button" hidden></button>
-  </section>
-
-  <section>
-    <h2>Dismissed as clock-shim artifacts</h2>
-    <p class="small muted">Failed only under the Node Date offset, passed under libfaketime.</p>
-    <ul class="rows" id="dismissed"><li><span class="sk w60"></span></li></ul>
   </section>
 
   <section>
@@ -129,7 +130,7 @@
 </main>
 <script type="module">
   // What to show comes from web/page.js; this script only puts it on the page and refreshes it.
-  import { SUNSET, beforeNight, bombsHtml, dismissedHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
+  import { SUNSET, beforeNight, bombsHtml, glanceHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
 
   var LOG_LINES = 30;
   var expanded = false;
@@ -159,7 +160,6 @@
     $('more').textContent = 'and ' + rows.hidden + ' more';
   }
 
-  function drawDismissed(r) { $('dismissed').innerHTML = dismissedHtml(r, openedIn('dismissed')); }
 
   function drawWrong(r) { $('wrong').innerHTML = wrongHtml(r, openedIn('wrong')); }
 
@@ -169,9 +169,9 @@
     latest = r;
     $('headline').textContent = sentence(r);
     drawCountdown(r);
+    $('glance').innerHTML = glanceHtml(r);
     drawNight(r.ticks);
     drawBombs(r);
-    drawDismissed(r);
     drawWrong(r);
     $('n-repos').textContent = (r.repos || {}).checked || 0;
     $('n-bombs').textContent = (r.found || []).length;

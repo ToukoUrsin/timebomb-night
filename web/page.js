@@ -1,6 +1,6 @@
 // What web/index.html shows, as HTML strings from a report (GET /api/report); no DOM here, so tests can render it.
 import { withDetail } from './brief.js';
-import { dismissedFiles } from './dismissed.js';
+import { bombList, fixLine, glanceLines, mergedFixes } from './summary.js';
 
 // Helsinki is UTC+2 in December: sunset 15:13 is 13:13 UTC, sunrise 09:24 is 07:24 UTC.
 export const SUNSET = Date.parse('2026-12-21T13:13:00Z');
@@ -49,10 +49,7 @@ function share(time) {
 
 // ---------- the data, read defensively ----------
 
-function same(a, b) { return a.repo === b.repo && a.group === b.group; }
-function fixedOf(r, bomb) { return (r.fixed || []).filter(function (f) { return same(f, bomb); })[0]; }
-function refusedOf(r, bomb) { return (r.refused || []).filter(function (f) { return same(f, bomb); })[0]; }
-export function merged(r) { return (r.fixed || []).filter(function (f) { return f.qualityGate === 'OK'; }); }
+export var merged = mergedFixes;
 function bombs(r) {
   return (r.found || []).slice().sort(function (a, b) { return Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate); });
 }
@@ -114,65 +111,63 @@ export function nightHtml(ticks) {
   return html;
 }
 
+// ---------- at a glance ----------
+
+// The top section: one line per count from the report, its items (pull request links, reasons) after it.
+export function glanceHtml(r) {
+  return glanceLines(r).map(function (line) {
+    var items = line.items.map(function (item) { return item.url ? '<a href="' + esc(item.url) + '">' + esc(item.text) + '</a>' : clip(item.text); });
+    return '<li><b>' + esc(line.head) + '</b>' + (items.length ? '<div class="muted small">' + items.join('<br>') + '</div>' : '') + '</li>';
+  }).join('');
+}
+
 // ---------- time bombs ----------
-
-function status(r, bomb, opened) {
-  var fixed = fixedOf(r, bomb);
-  if (fixed) return fixed.qualityGate === 'OK' ? '<span class="green">Fixed · gate passed</span>' : 'Fixed · gate ' + esc(fixed.qualityGate || 'not known');
-  var refused = refusedOf(r, bomb);
-  if (refused) {
-    var why = refused.reason ? shortened(refused.reason, refused.detail) : { detail: refused.detail };
-    return '<span class="red">Refused: ' + esc(refused.rule || 'quality gate') + '</span>' +
-      (why.reason ? '<div class="muted">' + esc(why.reason) + '</div>' : '') + fullError(why.detail, opened);
-  }
-  var waiting = !r.final && bomb.tonight !== false;
-  return '<span class="muted">' + (waiting ? 'Found, fix in progress' : 'Found, not fixed tonight') + '</span>';
-}
-
-function links(r, bomb) {
-  var decided = fixedOf(r, bomb) || refusedOf(r, bomb) || {};
-  var html = '';
-  if (decided.pr && decided.pr.url) html += '<a href="' + esc(decided.pr.url) + '">pull request</a>';
-  if (decided.sonarProject) html += '<a href="' + esc(decided.sonarProject) + '">SonarQube</a>';
-  var files = (decided.files || []).map(function (f) { return f.path + ' +' + Number(f.added) + ' -' + Number(f.removed); }).join(', ');
-  var detail = (files ? '<div class="muted">' + clip('changed ' + files, true) + '</div>' : '') + (decided.gatePath ? '<div class="muted">' + clip(decided.gatePath, true) + '</div>' : '');
-  return (html ? '<div class="links">' + html + '</div>' : '') + detail;
-}
-
-function bombRow(r, bomb, opened) {
-  var file = String(bomb.group).split('@')[0];
-  return '<li class="bomb"><div class="what clip line" title="' + esc(bomb.repo + ' ' + file) + '"><b>' + esc(bomb.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
-    '<div class="when muted">breaks on ' + esc(longDate(bomb.firstFailingDate)) + ' · ' + esc(plural(bomb.daysOfWarning, 'day')) + ' of warning</div>' +
-    '<div class="status">' + status(r, bomb, opened) + '</div>' + links(r, bomb) + '</li>';
-}
-
-// The rows of the time bombs (the first few unless expanded) and how many are left out.
-export function bombsHtml(r, expanded, opened) {
-  var found = bombs(r);
-  var shown = expanded ? found : found.slice(0, SHOWN_BOMBS);
-  var html = found.length ? shown.map(function (b) { return bombRow(r, b, opened); }).join('')
-    : '<li class="muted">' + (r.final ? 'No time bombs were found.' : 'None found yet.') + '</li>';
-  return { html: html, hidden: found.length - shown.length };
-}
-
-// ---------- dismissed as clock-shim artifacts ----------
 
 function day(iso) { return String(iso).slice(0, 10); }
 
-// One row per repo and test file: the dates checked, its tests, and the earliest date's two commands behind a toggle.
-function dismissedRow(d, opened) {
-  var file = d.file || 'the suite';
-  var commands = 'Node offset: ' + d.nodeCommand + '\nlibfaketime: ' + d.faketimeCommand;
-  return '<li><div class="clip line" title="' + esc(d.repo + ' ' + file) + '"><b>' + esc(d.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
-    '<div class="muted small">checked at ' + esc(d.dates.map(day).join(', ')) + ' · ' + esc(plural(d.testIds.length, 'test')) + (d.reason ? ' · ' + esc(d.reason) : '') + '</div>' +
-    fullError(commands, opened, 'commands (' + day(d.dates[0]) + ')') + '</li>';
+function status(r, item, opened) {
+  var d = item.decision;
+  if (item.kind === 'merged') return '<span class="green">Merged · SonarQube gate ' + esc(d.qualityGate) + '</span>';
+  if (item.kind === 'fixed') return 'Fixed · SonarQube gate ' + esc(d.qualityGate || 'not known');
+  if (item.kind === 'refused') {
+    var why = d.reason ? shortened(d.reason, d.detail) : { detail: d.detail };
+    return '<span class="red">Refused: ' + esc(d.rule || 'quality gate') + '</span>' +
+      (why.reason ? '<div class="muted">' + esc(why.reason) + '</div>' : '') + fullError(why.detail, opened);
+  }
+  if (item.kind === 'dismissed') return '<span class="muted">Dismissed: ' + esc(item.dismissed.reason || 'not a dated time bomb') + '</span>';
+  var waiting = !r.final && item.bomb.tonight !== false;
+  return '<span class="muted">' + (waiting ? 'Found, fix in progress' : 'Found, not fixed tonight') + '</span>';
 }
 
-export function dismissedHtml(r, opened) {
-  var items = (r.dismissed || []).filter(function (d) { return d && d.repo && d.date && d.nodeCommand && d.faketimeCommand; });
-  var files = dismissedFiles(items);
-  return files.length ? files.map(function (d) { return dismissedRow(d, opened); }).join('')
-    : '<li class="muted">No failure was dismissed as a clock-shim artifact.</li>';
+function links(item, opened) {
+  if (item.kind === 'dismissed') {
+    var d = item.dismissed;
+    return fullError('Node offset: ' + d.nodeCommand + '\nlibfaketime: ' + d.faketimeCommand, opened, 'commands (' + day(d.dates[0]) + ')');
+  }
+  var decided = item.decision || {};
+  var html = '';
+  if (decided.pr && decided.pr.url) html += '<a href="' + esc(decided.pr.url) + '">pull request</a>';
+  if (decided.sonarProject) html += '<a href="' + esc(decided.sonarProject) + '">SonarQube</a>';
+  var kind = fixLine(decided);
+  return (html ? '<div class="links">' + html + '</div>' : '') + (kind ? '<div class="muted">' + clip(kind, true) + '</div>' : '');
+}
+
+function bombRow(r, item, opened) {
+  var file = String(item.group).split('@')[0];
+  var checked = item.kind === 'dismissed' ? ' · checked at ' + item.dismissed.dates.map(day).join(', ') : '';
+  return '<li class="bomb ' + item.kind + '"><div class="what clip line" title="' + esc(item.repo + ' ' + file) + '"><b>' + esc(item.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
+    '<div class="when muted">first fails ' + esc(longDate(item.firstFailingDate)) + ' · ' + esc(plural(item.daysOfWarning, 'day')) + ' of warning' + esc(checked) + '</div>' +
+    '<div class="status">' + status(r, item, opened) + '</div>' + links(item, opened) + '</li>';
+}
+
+// The rows of the time bombs, merged first, then other fixes, refused, the rest found and the dismissed (the first few
+// unless expanded), and how many are left out.
+export function bombsHtml(r, expanded, opened) {
+  var items = bombList(r);
+  var shown = expanded ? items : items.slice(0, SHOWN_BOMBS);
+  var html = items.length ? shown.map(function (item) { return bombRow(r, item, opened); }).join('')
+    : '<li class="muted">' + (r.final ? 'No time bombs were found.' : 'None found yet.') + '</li>';
+  return { html: html, hidden: items.length - shown.length };
 }
 
 // ---------- what went wrong ----------
@@ -184,7 +179,7 @@ function said(text, detail) {
 }
 
 function wrongLines(r) {
-  var lines = (r.interruptions || []).map(function (i) { return typeof i === 'string' ? said(i) : said(i.text, i.detail); });
+  var lines = (r.wrong || []).map(function (g) { return said(g.text); });
   var repos = r.repos || {};
   var broke = r.broke || {};
   (repos.cannotRun || []).forEach(function (c) {
@@ -208,8 +203,14 @@ function wrongLines(r) {
   return lines;
 }
 
+// Every stop and pick-up as it was logged, behind a collapsed toggle under the grouped lines.
+function rawInterruptions(r, opened) {
+  var raw = (r.interruptions || []).map(function (i) { return typeof i === 'string' ? i : i.detail || i.text; });
+  return raw.length ? '<li>' + fullError(raw.join('\n'), opened, 'every stop and pick-up (' + raw.length + ')') + '</li>' : '';
+}
+
 export function wrongHtml(r, opened) {
   var lines = wrongLines(r);
-  return lines.length ? lines.map(function (l) { return '<li>' + l.html + fullError(l.detail, opened) + '</li>'; }).join('')
-    : '<li>Nothing has gone wrong' + (r.final ? ' tonight.' : ' so far.') + '</li>';
+  var html = lines.map(function (l) { return '<li>' + l.html + fullError(l.detail, opened) + '</li>'; }).join('') + rawInterruptions(r, opened);
+  return html || '<li>Nothing has gone wrong' + (r.final ? ' tonight.' : ' so far.') + '</li>';
 }
