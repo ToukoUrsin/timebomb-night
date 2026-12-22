@@ -5,13 +5,13 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CLOCK_SENSITIVE, NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
-import { TODAY, clockCommandLine, dismissal, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, clockCommandLine, dismissal, fileOf, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import type { Disk } from './disk.ts';
 import { lastCommit } from './watch-mode.ts';
 import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
 import { AFTER_FALLBACKS } from './failures.ts';
-import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
+import { causedByFix, decide, failingAt, flakyCandidates, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
 import { GitHub, type PullRequest } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
@@ -107,6 +107,8 @@ export interface GateRun {
   /** The group's tests that must pass besides the baseline. */
   mustPass: string[];
   gatePath: string;
+  /** Every file the fix changes. */
+  changed: string[];
 }
 
 interface Checked {
@@ -154,11 +156,11 @@ export function gateRun(diff: string, group: DatedGroup, fix: string): GateRun {
   if (paths.length && !others.length && !group.suiteLevel) {
     const files = parseDiff(diff).flatMap((file) => file.newPath ?? []);
     const gatePath = `test files only: the fix changes only test files (${listed(paths)}), so those run at every date`;
-    return { fix, files, mustPass: group.testIds.filter((id) => inFiles(id, files)), gatePath };
+    return { fix, files, mustPass: group.testIds.filter((id) => inFiles(id, files)), gatePath, changed: paths };
   }
   const changes = others.length ? `the fix changes ${listed(others)}` : 'the fix changes no file';
   const why = group.suiteLevel ? 'the group is suite-level (only the exit code is known)' : changes;
-  return { fix, mustPass: group.testIds, gatePath: `full suite: ${why}, so the whole suite runs at every date` };
+  return { fix, mustPass: group.testIds, gatePath: `full suite: ${why}, so the whole suite runs at every date`, changed: paths };
 }
 
 /** The group as the suite check sees it: its tests must pass at today and at its own failing dates. */
@@ -359,7 +361,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function restoredClone(job: RepoJob, role: string): Promise<void> {
     const dir = repoDir(job);
     const commit = lastCommit(options.ledger, job.repo);
-    if (existsSync(dir) || typeof commit !== 'string') return;
+    if (typeof commit !== 'string') return;
+    await droppedBroken(job, role, commit);
+    if (existsSync(dir)) return;
     await clone(job, dir);
     if ((await commitOf(dir)) !== commit) {
       const branch = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], dir)).trim();
@@ -371,9 +375,28 @@ export function realTools(options: RealToolsOptions): CrewTools {
     await install(job, dir, role);
   }
 
+  /** True when `dir` is a clone of its own (not a folder inside another repository) that has `commit`. */
+  async function cloneHas(dir: string, commit: string): Promise<boolean> {
+    if (!existsSync(join(dir, '.git'))) return false;
+    return (await run({ command: 'git', args: ['-C', dir, 'rev-parse', '--verify', '--quiet', `${commit}^{commit}`] })).exitCode === 0;
+  }
+
+  /**
+   * A work folder that is no usable clone at `commit` (partly removed, say) goes, with the repo's fix worktrees that
+   * hang off it (a saved fix is put back on a fresh one); the caller clones again and installs.
+   */
+  async function droppedBroken(job: RepoJob, role: string, commit: string): Promise<void> {
+    const dir = repoDir(job);
+    if (!existsSync(dir) || (await cloneHas(dir, commit))) return;
+    for (const folder of [dir, join(workDir, 'fixes', safeName(job.repo))]) rmSync(folder, { recursive: true, force: true });
+    const message = `work folder is not a git repository at ${commit.slice(0, 7)}: removed, to clone it again`;
+    say(role, job)(message, { event: 'clone.broken', commit });
+  }
+
   /** Shallow clone (skipped when present; moved to `job.commit`'s upstream head when watch mode asks); the detection's reason when the crew cannot tell how to test it. */
   async function checkout(job: RepoJob): Promise<string | { skipped: string }> {
     const dir = repoDir(job);
+    await droppedBroken(job, 'traveller', 'HEAD');
     if (!existsSync(dir)) await clone(job, dir);
     else if (job.commit && (await commitOf(dir)) !== job.commit) await moveToUpstream(dir);
     const detected = detection(job);
@@ -430,16 +453,46 @@ export function realTools(options: RealToolsOptions): CrewTools {
    * The gate's runs on the fix at these dates, each compared with the run before the fix at the same date; the first
    * date with a new failure ends them. Failures that were already there are collected, not blocking.
    */
-  async function datesChecked(job: RepoJob, cwd: string, group: DatedGroup, run: GateRun, before: Record<string, TestResults>, runs: GateRunCount[]): Promise<SuiteCheck> {
+  async function datesChecked(job: RepoJob, cwd: string, group: DatedGroup, run: GateRun, before: Record<string, TestResults>, runs: GateRunCount[]): Promise<Omit<SuiteCheck, 'broken'>> {
     const notes: string[] = [];
     for (const date of gateDates(group, before)) {
       const results = await resultsOnce(job, gateUnit(job, group, run, date), cwd, failedCount);
       runs.push(counted(run.files ? `Changed test files (${run.files.length})` : 'Whole suite', date, results));
       const check = suiteCheck(onlyFiles(before, run.files), results ? { [date]: results } : {}, fixedGroup(group, run), [date]);
       notes.push(...check.notes);
-      if (check.problems.length) return { problems: check.problems, notes };
+      const problems = await withoutFlaky(job, cwd, group, run, date, check);
+      if (problems.length) return { problems, notes };
     }
     return { problems: [], notes };
+  }
+
+  /**
+   * The flaky guard on one date's check: a new failure that is not one of the group's tests and not in a file the fix
+   * changed runs once more with the fix and once without it at that date, on its own file. It blocks only when it fails
+   * again with the fix and passes again without it; the others are logged and kept with the repo's flaky tests.
+   */
+  async function withoutFlaky(job: RepoJob, cwd: string, group: DatedGroup, run: GateRun, date: string, check: SuiteCheck): Promise<string[]> {
+    const flaky: string[] = [];
+    for (const id of flakyCandidates(check.broken, group.testIds, run.changed)) {
+      if (!(await causedByTheFix(job, cwd, group, run.fix, id, date))) flaky.push(id);
+    }
+    if (!flaky.length) return check.problems;
+    const message = `flaky or not caused by the fix of ${groupLabel(group)} at ${dayOf(date)}: ${flaky.join(', ')}`;
+    say('gatekeeper', job)(message, { event: 'gate.flaky', groupId: group.id, at: date, testIds: flaky });
+    const key = `flaky:${job.repo}`;
+    const known = options.ledger.get(key);
+    options.ledger.mark(key, [...new Set([...(Array.isArray(known) ? known : []), ...flaky])]);
+    return failingAt(check.broken.filter((id) => !flaky.includes(id)), date);
+  }
+
+  /** One new failure run again at its date on its own file, with the fix (in `cwd`) and without it (in the clone). */
+  async function causedByTheFix(job: RepoJob, cwd: string, group: DatedGroup, fix: string, id: string, date: string): Promise<boolean> {
+    const file = fileOf(id);
+    const files = file ? [testFilePath(file, cwd) ?? file] : undefined;
+    const unit = (label: string): Unit => ({ role: 'gatekeeper', repo: job.repo, kind: 'flaky-check', commit: fix, at: date, files, ...clockOf(group), label: `${id} again ${label} at ${dayOf(date)}` });
+    const withFix = await timedRun(job, unit('with the fix'), cwd);
+    const withoutFix = await timedRun(job, unit('without the fix'), repoDir(job));
+    return causedByFix(id, withFix.results, withoutFix.results);
   }
 
   /**
@@ -459,17 +512,26 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return { problems: [], today: today?.value, files: today?.unit.files };
   }
 
-  /** Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. */
-  async function speedChecked(job: RepoJob, group: DatedGroup, withFix: TimedResults, files?: string[]): Promise<{ problems: string[]; speed: SpeedCheck }> {
-    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(repoDir(job)), at: TODAY, files, ...clockOf(group), label: `the run of ${groupLabel(group)} at today before the fix` };
-    const speed = { beforeMs: (await timedOnce(job, unit, repoDir(job))).ms, afterMs: withFix.ms };
-    return { problems: speedProblems(speed.beforeMs, speed.afterMs), speed };
+  /**
+   * Stage d: the group's files at today before the fix (run once per commit) against the run with the fix. Too slow:
+   * both are measured once more (warm) and the faster of each is compared, so a cold first run does not refuse a fix.
+   */
+  async function speedChecked(job: RepoJob, cwd: string, group: DatedGroup, withFix: TimedResults, testOnly: boolean, files?: string[]): Promise<{ problems: string[]; speed: SpeedCheck }> {
+    const dir = repoDir(job);
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'speed', commit: await commitOf(dir), at: TODAY, files, ...clockOf(group), label: `the run of ${groupLabel(group)} at today before the fix` };
+    const first = { beforeMs: (await timedOnce(job, unit, dir)).ms, afterMs: withFix.ms };
+    if (!speedProblems(first.beforeMs, first.afterMs, testOnly).length) return { problems: [], speed: first };
+    const again = { beforeMs: (await timedRun(job, unit, dir)).ms, afterMs: (await timedRun(job, { ...unit, label: `the run of ${groupLabel(group)} at today with the fix` }, cwd)).ms };
+    const speed = { beforeMs: Math.min(first.beforeMs, again.beforeMs), afterMs: Math.min(first.afterMs, again.afterMs) };
+    const both = (key: keyof SpeedCheck) => `${duration(first[key])} then ${duration(again[key])}`;
+    say('gatekeeper', job)(`speed of ${groupLabel(group)} measured again: before the fix ${both('beforeMs')}, with it ${both('afterMs')}`, { event: 'gate.speed', groupId: group.id, first, again });
+    return { problems: speedProblems(speed.beforeMs, speed.afterMs, testOnly), speed };
   }
 
   /**
    * Stages a to d, cheapest first, stopping at the first problem: (a) the fix policy; (b) the group's files at its first
    * failing date and today; (c) a fix of test files only: those files at every run date, else the whole suite at every
-   * run date (and the first failing date when b did not run); (d) the group's files may not get more than twice as slow.
+   * run date (and the first failing date when b did not run); (d) the group's files may not get much slower (speedProblems).
    */
   async function checks(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, diff: string): Promise<Checked> {
     const fix = shortHash(diff);
@@ -485,7 +547,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const found = { gatePath: run.gatePath, runs, alreadyFailing: notes };
     if (suite.length) return { problems: suite, rule: refusalRule(suite, []), ...found };
     if (!grouped.today) return { problems: [], ...found };
-    const { problems, speed } = await speedChecked(job, group, grouped.today, grouped.files);
+    const { problems, speed } = await speedChecked(job, cwd, group, grouped.today, Boolean(run.files), grouped.files);
     return { problems, rule: problems.length ? 'slower-suite' : undefined, ...found, speed };
   }
 

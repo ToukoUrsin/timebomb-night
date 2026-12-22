@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLOCK_SENSITIVE } from '../src/bisect.ts';
@@ -8,7 +8,7 @@ import { TODAY, type Bomb, type TestResults } from '../src/clock.ts';
 import type { DatedGroup } from '../src/crew.ts';
 import { realTools, refusalRule } from '../src/crew-tools.ts';
 import { groupBombs } from '../src/groups.ts';
-import { Ledger } from '../src/ledger.ts';
+import { Ledger, safeName } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import type { ProcessRequest, ProcessResult, ProcessRunner } from '../src/process.ts';
 import { collectReport, readEvents, replayProblems } from '../src/report.ts';
@@ -219,6 +219,7 @@ test('after a stop no finished install, suite run, probe, fix or gate run is don
   const fake = fakeRunner(seen);
   const run: ProcessRunner = async (request) => {
     if (request.command === 'npm ci') mkdirSync(join(request.cwd ?? '', 'node_modules'), { recursive: true });
+    if (request.args?.[0] === 'clone') mkdirSync(join(request.args.at(-1) ?? '', '.git'), { recursive: true });
     // A fix that passes the policy, so the gate runs the suite; its worktree is still there after a stop.
     if (request.args?.[0] === 'diff') {
       mkdirSync(request.cwd ?? '', { recursive: true });
@@ -500,6 +501,148 @@ test('the gate runs the group\'s file at its date and today, then the whole suit
   assert.ok(!(testOnly.verdict instanceof Error));
   assert.deepEqual([testOnly.verdict.action, testOnly.verdict.rule], ['refuse', 'no-tokens']);
   assert.equal(testOnly.verdict.reason, 'the local checks passed; pull request and SonarQube skipped: no tokens');
+});
+
+const CERT = 'test/cert.test.js::cert valid';
+const SPEED = 'test/pfx.spec.js::Speed test';
+const D2028 = '2028-02-29T00:00:05.000Z';
+
+/** A mocha JSON report of these test ids and whether each passed. */
+function mochaReport(outcomes: Record<string, boolean>): ProcessResult {
+  const entry = (id: string) => ({ file: id.split('::')[0], fullTitle: id.split('::')[1] });
+  const ids = Object.keys(outcomes);
+  const report = { passes: ids.filter((id) => outcomes[id]).map(entry), failures: ids.filter((id) => !outcomes[id]).map(entry) };
+  return { exitCode: report.failures.length ? 1 : 0, stdout: JSON.stringify(report), stderr: '', timedOut: false };
+}
+
+/** One suite run of the gate: its year ('today' without an offset), in the fix's worktree or the clone, narrowed to a file. */
+interface SuiteCall {
+  year: string;
+  withFix: boolean;
+  file?: string;
+}
+
+/** The gate on CLEAN_FIX (a source fix) for CERT, failing from 2028; `outcomes` answers each suite run. */
+async function gateOn(outcomes: (call: SuiteCall) => Record<string, boolean>) {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-gate-on-'));
+  const green = { [CERT]: 'pass' as const, [SPEED]: 'pass' as const };
+  const before: Record<string, TestResults> = { [TODAY]: green, [D2028]: { ...green, [CERT]: 'fail' } };
+  const group = dated([{ testId: CERT, dates: [D2028], output: '' }], before, '2028-01-01T00:00:00.000Z');
+  const calls: SuiteCall[] = [];
+  const run: ProcessRunner = async (request) => {
+    if (request.args?.[0] === 'diff') return { exitCode: 0, stdout: CLEAN_FIX, stderr: '', timedOut: false };
+    if (!request.shell) return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+    const offset = request.env?.TIMEBOMB_OFFSET_MS;
+    const year = offset ? String(new Date(Date.now() + Number(offset)).getUTCFullYear()) : 'today';
+    const file = /'([^']+)'$/.exec(request.command)?.[1];
+    const call = { year, withFix: (request.cwd ?? '').includes('/fixes/'), ...(file && { file }) };
+    calls.push(call);
+    return mochaReport(outcomes(call));
+  };
+  const ledger = new Ledger({ dir: join(dir, 'state') });
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-22' });
+  const verdict = await realTools({ ledger, workDir: join(dir, 'work'), run, env: {}, log }).gate({ ...JOB, format: 'mocha' as const }, group, before, 1);
+  return { verdict, calls, ledger, text: readFileSync(log.humanPath, 'utf8') };
+}
+
+test('the flaky guard: a new failure outside the group and the fix\'s files runs again with and without the fix; it blocks only when the fix causes it', async () => {
+  // PKI.js: a speed test in another file failed once at 2028 after a fix of src/BasicOCSPResponse.ts.
+  const failsOnce = (again: { withFix: boolean; without: boolean }) =>
+    gateOn((call): Record<string, boolean> => {
+      if (call.file === 'test/pfx.spec.js') return { [SPEED]: call.withFix ? again.withFix : again.without };
+      if (call.file) return { [CERT]: true };
+      return { [CERT]: true, [SPEED]: !(call.year === '2028' && call.withFix) };
+    });
+  const flaky = await failsOnce({ withFix: true, without: true });
+  const reruns = flaky.calls.filter((c) => c.file === 'test/pfx.spec.js').map((c) => [c.year, c.withFix]);
+  assert.deepEqual(reruns, [['2028', true], ['2028', false]], 'once with the fix, once without, at the same date, on its file');
+  assert.deepEqual([flaky.verdict.action, flaky.verdict.rule], ['refuse', 'no-tokens']);
+  assert.match(flaky.text, /flaky or not caused by the fix of .*: test\/pfx\.spec\.js::Speed test/);
+  assert.deepEqual(flaky.ledger.get(`flaky:${JOB.repo}`), [SPEED], 'kept for the report\'s flaky list');
+
+  const failsWithout = await failsOnce({ withFix: false, without: false });
+  assert.equal(failsWithout.verdict.rule, 'no-tokens', 'failing without the fix too: not caused by it');
+
+  const caused = await failsOnce({ withFix: false, without: true });
+  assert.deepEqual([caused.verdict.action, caused.verdict.rule, caused.verdict.reason], ['retry', 'a suite', `1 test(s) fail at ${D2028}: ${SPEED}`]);
+  assert.equal(caused.ledger.get(`flaky:${JOB.repo}`), undefined);
+
+  // The group's own tests are never run again: they block at once.
+  const own = await gateOn((call): Record<string, boolean> => (call.file ? { [CERT]: true } : { [CERT]: call.year !== '2028', [SPEED]: true }));
+  assert.equal(own.verdict.reason, `1 test(s) fail at ${D2028}: ${CERT}`);
+  assert.ok(!own.calls.some((c) => c.file === 'test/pfx.spec.js'));
+});
+
+test('a slow first speed measurement is taken again warm, before and after the fix; the faster of each decides', async () => {
+  const realNow = Date.now;
+  let virtual = 0;
+  Date.now = () => realNow() + virtual;
+  try {
+    // The group's file at today takes 1 s before the fix; with it, `afterMs` in turn.
+    const timed = (afterMs: number[]) =>
+      gateOn((call): Record<string, boolean> => {
+        if (call.file && call.year === 'today') virtual += call.withFix ? (afterMs.shift() ?? 0) : 1_000;
+        return call.file ? { [CERT]: true } : { [CERT]: true, [SPEED]: true };
+      });
+    const cold = await timed([20_000, 3_000]);
+    const today = cold.calls.filter((c) => c.file && c.year === 'today').map((c) => c.withFix);
+    assert.deepEqual(today, [true, false, false, true], 'with the fix, before it, then both again');
+    assert.equal(cold.verdict.rule, 'no-tokens');
+    assert.match(cold.text, /measured again: before the fix 1s then 1s, with it 20s then 3s/);
+
+    const slow = await timed([20_000, 19_000]);
+    assert.equal(slow.verdict.rule, 'slower-suite');
+    assert.match(slow.verdict.reason ?? '', /take 19s at today with the fix, 1s before it/);
+
+    const fast = await timed([3_000]);
+    assert.equal(fast.calls.filter((c) => c.file && c.year === 'today').length, 2, 'within the limit: not measured again');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a work folder that is not a git repository at the recorded commit is removed and cloned again, by every step', async () => {
+  const commit = 'abc1234def5678';
+  const setUp = (folder: 'not-a-repo' | 'missing-commit' | 'valid') => {
+    const seen: ProcessRequest[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'tbn-broken-'));
+    const ledger = new Ledger({ dir: join(dir, 'state') });
+    ledger.mark(`watch:base:${JOB.repo}`, commit);
+    const clone = join(dir, 'work', safeName(JOB.repo));
+    const fixes = join(dir, 'work', 'fixes', safeName(JOB.repo));
+    mkdirSync(join(clone, folder === 'not-a-repo' ? 'src' : '.git'), { recursive: true });
+    mkdirSync(fixes, { recursive: true });
+    const fake = fakeRunner(seen);
+    const verify = (r: ProcessRequest) => r.args?.[0] === '-C' && r.args.includes('--verify');
+    const run: ProcessRunner = async (r) => (verify(r) && folder === 'missing-commit' ? (seen.push(r), { exitCode: 128, stdout: '', stderr: '', timedOut: false }) : fake(r));
+    const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-22' });
+    const t = realTools({ ledger, workDir: join(dir, 'work'), run, env: {}, log });
+    const cloned = () => seen.some((r) => r.args?.[0] === 'clone');
+    return { t, seen, clone, fixes, cloned, text: () => readFileSync(log.humanPath, 'utf8') };
+  };
+  const job = { ...JOB, format: 'tap' as const, install: 'npm ci' };
+  const before = { [TODAY]: { 'cert valid': 'pass' as const } };
+  const group = dated([{ testId: 'cert valid', dates: ['2027-01-01T00:00:05.000Z'], output: '' }], before);
+
+  // croner: the folder exists, but is no git repository (partly removed).
+  const broken = setUp('not-a-repo');
+  await broken.t.regate(job, group, before, 1);
+  assert.ok(broken.cloned() && !existsSync(join(broken.clone, 'src')) && !existsSync(broken.fixes));
+  assert.match(broken.text(), /not a git repository at abc1234: removed, to clone it again/);
+  assert.match(broken.text(), /cloned again at abc1234/);
+
+  const missing = setUp('missing-commit');
+  await missing.t.bisect(job, group).catch(() => undefined);
+  assert.ok(missing.cloned(), 'a clone without the recorded commit is cloned again');
+
+  const valid = setUp('valid');
+  await valid.t.regate(job, group, before, 1);
+  assert.ok(!valid.cloned() && existsSync(valid.fixes));
+  assert.ok(valid.seen.some((r) => r.args?.join(' ') === `-C ${valid.clone} rev-parse --verify --quiet ${commit}^{commit}`));
+
+  const travelled = setUp('not-a-repo');
+  await travelled.t.traveller(job);
+  assert.ok(travelled.cloned() && !existsSync(join(travelled.clone, 'src')), 'the traveller clones a broken folder again too');
 });
 
 test('refusalRule names the first broken gate rule; sonarProjectKey puts our organization before the fork', () => {

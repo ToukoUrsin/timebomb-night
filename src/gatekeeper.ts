@@ -1,14 +1,14 @@
 // The Gatekeeper: a pure decision, no LLM. Merge only when the suite stays green on every date,
 // the fix policy passes and the pull request's quality gate is OK; one hand-back, then refusal.
-import { TODAY, type TestResults } from './clock.ts';
+import { TODAY, inFiles, type TestResults } from './clock.ts';
 import { duration } from './log.ts';
 import type { PolicyResult } from './policy.ts';
 
 /** The first fix plus one hand-back to the Fixer. */
 export const MAX_ATTEMPTS = 2;
 const LISTED_TESTS = 5;
-const SLOWER_LIMIT = 2;
-const MIN_COMPARED_MS = 1000;
+/** How much slower the group's tests may get: a source fix, and a fix of test files only (fixtures cost time). */
+const SLOWER_LIMITS = { source: { factor: 2, slackMs: 5_000 }, tests: { factor: 3, slackMs: 30_000 } };
 
 export interface GateInput {
   /** Every problem the checks found (suite, then policy); empty when they all passed. */
@@ -26,7 +26,8 @@ function listTests(ids: string[]): string {
   return `${ids.slice(0, LISTED_TESTS).join(', ')}${more}`;
 }
 
-const failing = (ids: string[], date: string) => `${ids.length} test(s) fail at ${date}: ${listTests(ids)}`;
+/** The problem of these tests failing at a date; none when there are none. */
+export const failingAt = (ids: string[], date: string): string[] => (ids.length ? [`${ids.length} test(s) fail at ${date}: ${listTests(ids)}`] : []);
 
 /** The tests that passed in every run before the fix: the baseline at a date no run covered. */
 function steadyPasses(before: Record<string, TestResults>): TestResults {
@@ -49,6 +50,8 @@ export interface FixedGroup {
 export interface SuiteCheck {
   problems: string[];
   notes: string[];
+  /** The tests that block: they passed there before the fix (or are the group's own) and fail with it. */
+  broken: string[];
 }
 
 function alreadyFailing(ids: string[], date: string, suiteLevel?: boolean): string {
@@ -57,12 +60,12 @@ function alreadyFailing(ids: string[], date: string, suiteLevel?: boolean): stri
 }
 
 function dateCheck(baseline: TestResults, fixed: TestResults | undefined, group: FixedGroup, date: string): SuiteCheck {
-  if (!fixed) return { problems: [`no suite run at ${date}`], notes: [] };
+  if (!fixed) return { problems: [`no suite run at ${date}`], notes: [], broken: [] };
   const own = group.dates.includes(date) ? group.tests : [];
   const mustPass = [...new Set([...Object.keys(baseline).filter((id) => baseline[id] === 'pass'), ...own])];
   const broken = mustPass.filter((id) => fixed[id] !== 'pass');
   const old = Object.keys(baseline).filter((id) => baseline[id] === 'fail' && !mustPass.includes(id) && fixed[id] !== 'pass');
-  return { problems: broken.length > 0 ? [failing(broken, date)] : [], notes: old.length > 0 ? [alreadyFailing(old, date, group.suiteLevel)] : [] };
+  return { problems: failingAt(broken, date), notes: old.length > 0 ? [alreadyFailing(old, date, group.suiteLevel)] : [], broken };
 }
 
 /**
@@ -74,23 +77,37 @@ function dateCheck(baseline: TestResults, fixed: TestResults | undefined, group:
 export function suiteCheck(before: Record<string, TestResults>, after: Record<string, TestResults>, group: FixedGroup, dates = Object.keys(before)): SuiteCheck {
   const steady = steadyPasses(before);
   const checks = dates.map((date) => dateCheck(before[date] ?? steady, after[date], group, date));
-  return { problems: checks.flatMap((c) => c.problems), notes: checks.flatMap((c) => c.notes) };
+  return { problems: checks.flatMap((c) => c.problems), notes: checks.flatMap((c) => c.notes), broken: [...new Set(checks.flatMap((c) => c.broken))] };
+}
+
+/** The new failures the flaky guard runs again: not one of the group's tests and not in a file the fix changed. */
+export function flakyCandidates(broken: string[], groupTests: string[], changed: string[]): string[] {
+  return broken.filter((id) => !groupTests.includes(id) && !inFiles(id, changed));
+}
+
+/**
+ * The flaky guard's verdict on a new failure, from its runs again at the same date: caused by the fix only when it
+ * fails again with the fix (no result counts as failing) and passes again without it.
+ */
+export function causedByFix(id: string, withFix: TestResults | null, withoutFix: TestResults | null): boolean {
+  return withFix?.[id] !== 'pass' && withoutFix?.[id] === 'pass';
 }
 
 /** The cheap check: the group's own tests, run from their files only, must pass at its first failing date. */
 export function groupProblems(results: TestResults | null, fix: string[], date: string): string[] {
   if (!results) return [`no results for the group's files at ${date}`];
-  const broken = fix.filter((id) => results[id] !== 'pass');
-  return broken.length > 0 ? [failing(broken, date)] : [];
+  return failingAt(fix.filter((id) => results[id] !== 'pass'), date);
 }
 
 /**
- * The speed check: the group's test files may take at most SLOWER_LIMIT times as long at today with the fix as before
- * it. Runs under MIN_COMPARED_MS count as that long, so a few milliseconds of noise never refuse a fix.
+ * The speed check: the group's test files at today with the fix against before it. A source fix may take up to twice
+ * as long or 5 s more, whichever is more; a fix of test files only (e.g. regenerated certificates) three times as long
+ * or 30 s more. The slack keeps a cold first run or a second of noise from refusing a fix.
  */
-export function speedProblems(beforeMs: number, afterMs: number): string[] {
-  if (afterMs <= SLOWER_LIMIT * Math.max(beforeMs, MIN_COMPARED_MS)) return [];
-  return [`the group's tests take ${duration(afterMs)} at today with the fix, ${duration(beforeMs)} before it (more than ${SLOWER_LIMIT}x)`];
+export function speedProblems(beforeMs: number, afterMs: number, testOnly = false): string[] {
+  const { factor, slackMs } = SLOWER_LIMITS[testOnly ? 'tests' : 'source'];
+  if (afterMs <= Math.max(factor * beforeMs, beforeMs + slackMs)) return [];
+  return [`the group's tests take ${duration(afterMs)} at today with the fix, ${duration(beforeMs)} before it (more than ${factor}x and ${duration(slackMs)} slower)`];
 }
 
 /** Rule b: every policy violation, named by rule and line. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TODAY, type TestResults } from '../src/clock.ts';
-import { decide, groupProblems, speedProblems, policyProblems, suiteCheck, type GateDecision } from '../src/gatekeeper.ts';
+import { causedByFix, decide, flakyCandidates, groupProblems, speedProblems, policyProblems, suiteCheck, type GateDecision } from '../src/gatekeeper.ts';
 import type { PolicyResult } from '../src/policy.ts';
 
 const D1 = '2027-01-01T00:00:05.000Z';
@@ -70,6 +70,20 @@ test('gatekeeper: only new failures block; failures already there at that date a
   assert.deepEqual(check.notes, [TODAY, D1].map((d) => `1 test(s) already failing before the fix at ${d}: old`).concat(`2 test(s) already failing before the fix at ${D2}: old, speed`));
   const broken = suiteCheck(speed, { ...after, [D2]: { ...green, math: 'fail', speed: 'fail' } }, { tests: ['cert'], dates: [TODAY, D1] });
   assert.deepEqual(broken.problems, [`1 test(s) fail at ${D2}: math`]);
+  assert.deepEqual(broken.broken, ['math']);
+});
+
+test('gatekeeper: the flaky guard runs again only new failures outside the group and the fix\'s files; they block only when the fix causes them', () => {
+  // PKI.js: the fix changed src/BasicOCSPResponse.ts; a speed test in src/PFX.example.spec.ts failed once after it.
+  const speed = 'src/PFX.example.spec.ts::Speed test';
+  const own = 'src/Cert.spec.ts::cert valid';
+  const changed = 'test/helper.spec.ts::uses the helper';
+  assert.deepEqual(flakyCandidates([speed, own, changed], [own], ['src/BasicOCSPResponse.ts', 'test/helper.spec.ts']), [speed]);
+  assert.equal(causedByFix(speed, { [speed]: 'fail' }, { [speed]: 'pass' }), true);
+  assert.equal(causedByFix(speed, null, { [speed]: 'pass' }), true, 'no result with the fix counts as failing');
+  assert.equal(causedByFix(speed, { [speed]: 'pass' }, { [speed]: 'pass' }), false, 'passes again with the fix: flaky');
+  assert.equal(causedByFix(speed, { [speed]: 'fail' }, { [speed]: 'fail' }), false, 'fails without the fix too: not caused by it');
+  assert.equal(causedByFix(speed, { [speed]: 'fail' }, null), false);
 });
 
 test('gatekeeper: a suite-level group is unknown where the suite already failed, and must pass at its dates and where it passed', () => {
@@ -77,7 +91,7 @@ test('gatekeeper: a suite-level group is unknown where the suite already failed,
   const suite = { [TODAY]: { 'npm test': 'pass' as const }, [D1]: { 'npm test': 'fail' as const }, [D2]: { 'npm test': 'fail' as const } };
   const group = { tests: ['npm test'], dates: [TODAY, D1], suiteLevel: true };
   const after = { [TODAY]: { 'npm test': 'pass' as const }, [D1]: { 'npm test': 'pass' as const }, [D2]: { 'npm test': 'fail' as const } };
-  assert.deepEqual(suiteCheck(suite, after, group), { problems: [], notes: [`unknown at ${D2}: the suite already failed there before the fix`] });
+  assert.deepEqual(suiteCheck(suite, after, group), { problems: [], notes: [`unknown at ${D2}: the suite already failed there before the fix`], broken: [] });
   assert.deepEqual(suiteCheck(suite, { ...after, [D1]: { 'npm test': 'fail' } }, group).problems, [`1 test(s) fail at ${D1}: npm test`]);
   assert.deepEqual(suiteCheck(suite, { ...after, [TODAY]: { 'npm test': 'fail' } }, group).problems, [`1 test(s) fail at ${TODAY}: npm test`]);
 });
@@ -88,8 +102,18 @@ test('gatekeeper: the cheap group check needs every test of the group to pass at
   assert.deepEqual(groupProblems(null, ['cert'], D1), [`no results for the group's files at ${D1}`]);
 });
 
-test('gatekeeper: the group\'s tests may take at most twice as long with the fix; runs under a second count as one', () => {
-  assert.deepEqual(speedProblems(4_000, 8_000), []);
-  assert.deepEqual(speedProblems(4_000, 9_000), ["the group's tests take 9s at today with the fix, 4s before it (more than 2x)"]);
-  assert.deepEqual(speedProblems(10, 1_900), []);
+test('gatekeeper: a source fix may make the group\'s tests up to twice as slow or 5 s slower, whichever allows more', () => {
+  assert.deepEqual(speedProblems(10_000, 20_000), []);
+  assert.deepEqual(speedProblems(10_000, 21_000), ["the group's tests take 21s at today with the fix, 10s before it (more than 2x and 5s slower)"]);
+  assert.deepEqual(speedProblems(1_000, 6_000), [], 'a second of noise or a cold run is within the 5 s slack');
+  assert.equal(speedProblems(1_000, 6_100).length, 1);
+});
+
+test('gatekeeper: a fix of test files only may make them up to three times as slow or 30 s slower', () => {
+  // PKI.js: regenerated test certificates cost key generation time: 1 s before, 13 s after.
+  assert.deepEqual(speedProblems(1_000, 13_000, true), []);
+  assert.deepEqual(speedProblems(1_000, 31_000, true), []);
+  assert.deepEqual(speedProblems(20_000, 60_000, true), []);
+  assert.deepEqual(speedProblems(20_000, 61_000, true), ["the group's tests take 1m 1s at today with the fix, 20s before it (more than 3x and 30s slower)"]);
+  assert.equal(speedProblems(1_000, 13_000).length, 1, 'a source fix keeps the tighter limit');
 });
