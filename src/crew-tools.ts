@@ -22,7 +22,7 @@ import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
 import { readFindings, solveLoop, solveTask, solvedIssues, solvedVerdict, type RoundResult, type SolveResult, type SonarFindings, type SonarRound } from './solve.ts';
 import { DATE_RISK_RULES, SonarClient, isBridgeFailure, scannerCommand, scannerFailure, scannerMaxSpace, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
-import { POLICY_TEXT, fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
+import { POLICY_TEXT, dropStaleWorktree, fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
 import { clearUnit, shortHash, unitKey, unitsOnce, type Unit } from './units.ts';
 
 /** The files an install depends on: the same ones (and command) in the same folder need no second install. */
@@ -707,13 +707,14 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const sha = await pushFix(cwd, fork, branch, `Fix time bomb in ${name}`);
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
     const { gatePath, runs, speed } = checked;
-    const body = (findings?: SonarFindings, sonarRounds: SonarRound[] = [], sonarSkipped?: string) => {
-      const url = sonar.pullRequestUrl(projectKey, pullRequest.key);
-      const link: QualityGateLink | undefined = findings && { status: findings.gate, url, conditions: findings.conditions };
-      return prBody({ group, explanation, files: diffStat(sonarRounds.at(-1)?.diff ?? diff), gatePath, runs, speed, qualityGate: link, sonarRounds, sonarSkipped });
-    };
-    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body());
+    const text = (link?: QualityGateLink, sonarRounds: SonarRound[] = [], sonarSkipped?: string) =>
+      prBody({ group, explanation, files: diffStat(sonarRounds.at(-1)?.diff ?? diff), gatePath, runs, speed, qualityGate: link, sonarRounds, sonarSkipped });
+    // The pull request's first body has no quality gate yet: its SonarQube page needs the pull request's number.
+    const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, text());
     const pullRequest = { key: String(pr.number), branch, base };
+    const url = sonar.pullRequestUrl(projectKey, pullRequest.key);
+    const body = (findings?: SonarFindings, sonarRounds?: SonarRound[], sonarSkipped?: string) =>
+      text(findings && { status: findings.gate, url, conditions: findings.conditions }, sonarRounds, sonarSkipped);
     const pub: Published = { fork, pr, projectKey, pullRequest, inclusions, testFiles, body, sonarProject: sonar.projectUrl(projectKey), findings: { gate: 'NONE', conditions: [], issues: [] } };
     pub.findings = await analysePullRequest(job, cwd, pub, sha, diff);
     await github.updatePullRequestBody(fork, pr.number, body(pub.findings));
@@ -983,8 +984,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** A fresh worktree on the base with the saved diff applied, unless the worktree already holds exactly that diff. */
   async function reapply(job: RepoJob, group: DatedGroup, diff: string): Promise<void> {
     const dir = worktree(job, group);
-    if (existsSync(dir) && (await fixDiff(dir)) === diff) return;
     const repo = repoDir(job);
+    await dropStaleWorktree(repo, dir, run);
+    if (existsSync(dir) && (await fixDiff(dir)) === diff) return;
     await run({ command: 'git', args: ['worktree', 'remove', '--force', dir], cwd: repo });
     rmSync(dir, { recursive: true, force: true });
     await sh('git', ['worktree', 'prune'], repo);

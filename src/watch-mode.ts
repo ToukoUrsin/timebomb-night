@@ -81,7 +81,7 @@ async function regateOnce(options: WatchOptions): Promise<void> {
   const { deps } = options;
   const key = `watch:regated:${options.until.toISOString()}`;
   if (deps.ledger.has(key)) return;
-  await regatePass(deps, { jobs: options.jobs }, `watch: regate of rule ${REGATE_RULE}`);
+  await regatePass(deps, { jobs: options.jobs }, `watch: regate of rules ${REGATE_RULE}`);
   deps.ledger.mark(key, true);
 }
 

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SubagentRunInput, SubagentRunResult } from '@future-agi/omega-core';
 import { DIAGNOSER } from '../src/crew.ts';
 import { runProcess } from '../src/process.ts';
-import { fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug, tirionInstalled } from '../src/tirion.ts';
+import { dropStaleWorktree, fixBranch, fixerProfile, fixerTask, parseResultJson, prepareWorktree, runFixer, testSlug, tirionInstalled } from '../src/tirion.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'tbn-tirion-'));
 const resultJson = JSON.stringify({ final_text: 'Fixed the expiry.', outcome: 'completed', usage: { cost_usd: 0.4 } });
@@ -146,4 +146,22 @@ test('prepareWorktree creates the branch once and reuses it after a crash', asyn
   await prepareWorktree(repo, worktree, 'timebomb/o_r/t');
   assert.equal((await runProcess({ command: 'git', args: ['branch', '--show-current'], cwd: worktree })).stdout.trim(), 'timebomb/o_r/t');
   await assert.rejects(prepareWorktree(join(repo, 'missing'), join(tempDir(), 'x'), 'b'), /git worktree add failed/);
+});
+
+test('a stale fix folder whose .git file points nowhere is removed and the worktree made fresh; a valid one is kept', async () => {
+  const repo = tempDir();
+  const git = (cwd: string, ...args: string[]) => runProcess({ command: 'git', args, cwd });
+  await git(repo, 'init', '-q', '-b', 'main');
+  await git(repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const worktree = join(tempDir(), 'wt');
+  mkdirSync(worktree, { recursive: true });
+  writeFileSync(join(worktree, '.git'), 'gitdir: /nowhere/.git/worktrees/wt\n');
+  writeFileSync(join(worktree, 'leftover.txt'), 'from a killed run');
+  assert.notEqual((await git(worktree, 'add', '-A')).exitCode, 0, 'the broken folder fails like the night did');
+  await prepareWorktree(repo, worktree, 'timebomb/o_r/t');
+  assert.ok(!existsSync(join(worktree, 'leftover.txt')));
+  assert.equal((await git(worktree, 'branch', '--show-current')).stdout.trim(), 'timebomb/o_r/t');
+  writeFileSync(join(worktree, 'work.txt'), 'Tirion was here');
+  await dropStaleWorktree(repo, worktree);
+  assert.ok(existsSync(join(worktree, 'work.txt')), 'a valid worktree of the clone is never reset');
 });

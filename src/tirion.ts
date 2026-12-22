@@ -1,6 +1,6 @@
 // The Fixer: Tirion run as a command-line worker through Omega's CommandSubagentRunner (cookbook 52).
 // The export exists in @future-agi/omega-core 1.8, so no child_process fallback is needed.
-import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, rmSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import {
   CommandSubagentRunner,
@@ -193,8 +193,22 @@ async function runIn(sandbox: Sandbox, task: string, options: FixerOptions): Pro
   return { status: result.status, exitCode: result.exitCode, ...parseResultJson(result.stdout) };
 }
 
+/**
+ * A folder left where a fix worktree goes that is no worktree of `repoDir` (a killed run can leave a .git file that
+ * points nowhere) is removed, after a `git worktree prune` in the clone; a valid worktree is kept.
+ */
+export async function dropStaleWorktree(repoDir: string, worktree: string, run: ProcessRunner = runProcess): Promise<void> {
+  if (!existsSync(worktree)) return;
+  await run({ command: 'git', args: ['worktree', 'prune'], cwd: repoDir });
+  const commonDir = (cwd: string) => run({ command: 'git', args: ['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd });
+  const [own, clone] = await Promise.all([commonDir(worktree), commonDir(repoDir)]);
+  if (own.exitCode === 0 && clone.exitCode === 0 && own.stdout.trim() === clone.stdout.trim()) return;
+  rmSync(worktree, { recursive: true, force: true });
+}
+
 /** A git worktree for the fix on its branch; an existing worktree or branch is reused, never reset. */
 export async function prepareWorktree(repoDir: string, worktree: string, branch: string, run: ProcessRunner = runProcess): Promise<void> {
+  await dropStaleWorktree(repoDir, worktree, run);
   if (existsSync(worktree)) return;
   const git = (args: string[]) => run({ command: 'git', args, cwd: repoDir });
   const exists = (await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).exitCode === 0;

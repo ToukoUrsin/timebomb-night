@@ -124,7 +124,7 @@ test('watch mode regates the suite refusals once, checks upstream every 30 min, 
   assert.deepEqual(calls(callsFile).filter((c) => c.startsWith('regate')), ['regate test/b.js 2', 'regate test/b.js 2'], 'one per repo; Tirion is not run again');
   const log = read('runs/night-2026-12-20.log');
   assert.match(log, /gatekeeper acme\/pki\.js: re-opened test\/b\.js@2027-01-01, refused by rule a suite/);
-  assert.match(log, /watch: regate of rule a suite: 2 re-opened, 2 decided again, 2 fixed/);
+  assert.match(log, /watch: regate of rules [^:]*: 2 re-opened, 2 decided again, 2 fixed/);
   assert.match(log, /watch: 2 repos checked, nothing moved upstream/);
   const report = JSON.parse(read('runs/report.json'));
   assert.deepEqual([report.fixed.length, report.refused.length], [4, 0]);

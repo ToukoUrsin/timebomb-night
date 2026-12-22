@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
-import { CREW_STEPS, REGATE_RULE, crewModel, regatePass, regateSummary, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
+import { CREW_STEPS, REGATE_RULE, buildId, crewModel, regatePass, regateSummary, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { Disk } from './disk.ts';
 import { onDiskFull } from './disk-full.ts';
@@ -72,7 +72,7 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
   const results: Record<string, RepoResult> = {};
   const guard = <T>(work: Promise<T>) => (now() < until ? beforeDeadline(work, until, now) : Promise.resolve('deadline' as const));
   // A start first decides the groups refused on old failures, or re-opened and never decided, before any new work.
-  if ((await guard(regatePass(deps, { jobs: queue }, `night start: regate of rule ${REGATE_RULE}`))) === 'deadline') return { results, deadline: true };
+  if ((await guard(regatePass(deps, { jobs: queue }, `night start: regate of rules ${REGATE_RULE}`))) === 'deadline') return { results, deadline: true };
   // A start after an infrastructure failure (a full disk, the network) first retries those repos.
   for (const retried of await retryFailed(queue, deps, { guard })) {
     if (retried.result === 'deadline') return { results, deadline: true };
@@ -130,7 +130,7 @@ export const USAGE = [
   '  report         write runs/morning-report.md and runs/report.json now',
   '  status         where every repo stands',
   '  replay-check   fail when a finished step or a decision was repeated',
-  `  regate [--repo owner/name]  gate again the saved fixes refused by rule "${REGATE_RULE}" (Tirion is not run)`,
+  `  regate [--repo owner/name]  gate again the saved fixes refused by rules ${REGATE_RULE}, once per build`,
   '  numbers        write numbers.json from runs/ and rewrite the README results section',
   '  retry-failed --fleet fleet.json [--dates d1,d2,...]  retry once the repos that failed for an infrastructure reason',
 ].join('\n');
@@ -248,7 +248,7 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
 
   logRestart(ctx, ledger, log);
   const { tools, signals, model } = crewSetup(ctx, ledger, log, disk);
-  const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now, disk };
+  const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now, disk, build: buildId(ctx.env) };
   const watch = { upstream: ctx.upstream ?? ((job: RepoJob) => upstreamHead(job)), intervalMs: watchIntervalMs(ctx.env), sleep: ctx.sleep ?? sleep };
   const result = await runNight({ fleet, until, dates, deps, signals, watch });
   const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
@@ -285,7 +285,7 @@ async function replayCheck(_values: Values, ctx: CliContext): Promise<number> {
 }
 
 /**
- * One more logged run after (or between) nights: the groups refused by rule a are gated again on their saved diff,
+ * One more logged run after (or between) nights: the reopenable refusals (crew.ts REGATE_RULE) are gated again,
  * then the report is rewritten.
  */
 async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
@@ -296,8 +296,8 @@ async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
   const disk = diskKeeper(ctx, ledger, log);
   const { tools, model } = crewSetup(ctx, ledger, log, disk);
   const scope = values.repo ?? 'every repo';
-  log.write('crew', `regate starts: refusals of rule ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
-  const result = await regatePass({ ledger, log, tools, model, now: ctx.now, disk }, { repo: values.repo }, 'regate');
+  log.write('crew', `regate starts: refusals of rules ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
+  const result = await regatePass({ ledger, log, tools, model, now: ctx.now, disk, build: buildId(ctx.env) }, { repo: values.repo }, 'regate');
   const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
   ctx.out(`regate: ${regateSummary(result)}; report: ${shownPath(written.markdownPath)}`);
   return 0;

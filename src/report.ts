@@ -128,7 +128,7 @@ export interface WatchSection {
   rounds: number;
   /** Repos run again because their upstream head moved, with the commit and how the run ended. */
   reran: Array<{ repo: string; commit: string; result: string }>;
-  /** Refusals of rule a re-opened by watch mode's regate. */
+  /** Reopenable refusals (crew.ts REGATE_RULES) re-opened by watch mode's regate. */
   reopened: number;
   /** Their new decisions (the latest per group). */
   regated: Array<{ repo: string; group: string; status: string; rule?: string }>;
@@ -503,7 +503,7 @@ function watchLines({ watch }: ReportData): string[] {
     '',
     `- Upstream check rounds after every repo had its turn: ${watch.rounds}`,
     `- Repos run again because upstream moved (${watch.reran.length}): ${reran}`,
-    `- Refusals of rule a re-opened by the regate: ${watch.reopened}; decided again (${watch.regated.length}): ${regated}`,
+    `- Refusals re-opened by the regate: ${watch.reopened}; decided again (${watch.regated.length}): ${regated}`,
     '',
   ];
 }

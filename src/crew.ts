@@ -167,7 +167,7 @@ export interface BombOutcome {
   sonarRounds?: number;
   sonarFixed?: SonarFinding[];
   alreadyFailing?: string[];
-  /** Set when a regate decided the group: it is not re-opened again. */
+  /** Set when a regate decided the group (the regated:<build> mark keeps it from a second re-open under that build). */
   regated?: boolean;
 }
 
@@ -194,6 +194,8 @@ export interface CrewDeps {
   tools: CrewTools;
   /** Where checkpoints and tool journals live; the ledger's dir by default. */
   stateDir?: string;
+  /** The deployed build (buildId): a regate re-opens a refusal once per build; "dev" when unset. */
+  build?: string;
   /** The LLM; without one every agent answers with its fallback. */
   model?: ModelProvider;
   modelTimeoutMs?: number;
@@ -843,10 +845,30 @@ function checkpointRepo(checkpoint: SavedCheckpoint, file: string): string {
   return typeof input?.repo === 'string' ? input.repo : file.replace(/\.checkpoint\.json$/, '');
 }
 
-// ---------- regate: the gate again on the refusals of rule a ----------
+// ---------- regate: the gate again on the refusals of rules the gate changed since, or of infrastructure ----------
 
-/** The rule whose refusals regate re-opens: the suite check, which once blocked on failures that were already there. */
-export const REGATE_RULE = 'a suite';
+/**
+ * The rules whose refusals regate re-opens, once per deployed build: the suite check and the speed check (changed
+ * since they refused), a gate that could not finish, and Tirion changing no file. Never a policy refusal.
+ */
+export const REGATE_RULES = ['a suite', 'slower-suite', 'error', 'no-change'];
+/** How the log names them, with the coverage-only SonarQube refusals. */
+export const REGATE_RULE = `${REGATE_RULES.join(', ')} or a SonarQube gate failed on new_coverage only`;
+/** A quality-gate refusal whose one failed condition was new_coverage (src/solve.ts gateFailed and solvedVerdict). */
+const COVERAGE_ONLY = /(?:quality gate failed: |SonarQube round\(s\): failed condition )new_coverage [^;]*$/;
+
+/** The deployed build a regate pass keys its marks by: BUILD_COMMIT when set, else Fly's image of this deploy. */
+export const buildId = (env: NodeJS.ProcessEnv) => env.BUILD_COMMIT || env.FLY_IMAGE_REF || 'dev';
+
+/** True for a refusal a regate re-opens: one of REGATE_RULES, or a SonarQube gate that failed on coverage only. */
+export function reopenable(outcome: Pick<BombOutcome, 'status' | 'rule' | 'reason'>): boolean {
+  if (outcome.status !== 'refused') return false;
+  if (REGATE_RULES.includes(outcome.rule ?? '')) return true;
+  return outcome.rule === 'c quality gate' && COVERAGE_ONLY.test(outcome.reason ?? '');
+}
+
+/** Set when a group is re-opened under a build: it is not re-opened again under that build. */
+const regatedKey = (build: string, repo: string, group: string) => `regated:${build}:${repo}:${group}`;
 
 /** What a regate needs of a repo's last run: its job and the traveller's report. */
 interface SavedNight {
@@ -970,7 +992,8 @@ export interface RegateDismissed {
 async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewDeps, stateDir: string): Promise<BombOutcome | Undecided | RegateDismissed> {
   const { repo, group: id } = outcome;
   deps.ledger.mark(reopenedKey(repo, id), outcome);
-  const opened = `re-opened ${id}, refused by rule ${outcome.rule ?? REGATE_RULE} at attempt ${outcome.attempts}: ${outcome.reason}`;
+  deps.ledger.mark(regatedKey(deps.build ?? 'dev', repo, id), true);
+  const opened = `re-opened ${id}, refused by rule ${outcome.rule ?? 'unknown'} at attempt ${outcome.attempts}: ${outcome.reason}`;
   deps.log.write('gatekeeper', `${repo}: ${opened}`, { repo, event: 'regate.reopened', groupId: id });
   try {
     const night = await nightOf(repo, scope, deps, stateDir);
@@ -994,12 +1017,13 @@ async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewD
 }
 
 /**
- * The groups to regate: the refusals of rule a no regate decided yet, and the groups a regate re-opened but did not
- * decide (a stop or an error in between).
+ * The groups to regate: the reopenable refusals not yet re-opened under this build, and the groups a regate re-opened
+ * but did not decide (a stop or an error in between).
  */
 function toRegate(deps: CrewDeps, repo?: string): BombOutcome[] {
   const outcomes = (prefix: string) => deps.ledger.entries(prefix).map(([, value]) => value as BombOutcome);
-  const refused = outcomes('outcome:').filter((o) => o.status === 'refused' && o.rule === REGATE_RULE && !o.regated);
+  const fresh = (o: BombOutcome) => !deps.ledger.has(regatedKey(deps.build ?? 'dev', o.repo, o.group));
+  const refused = outcomes('outcome:').filter((o) => reopenable(o) && fresh(o));
   const all = new Map([...refused, ...outcomes('reopened:')].map((o) => [`${o.repo}\n${o.group}`, o]));
   return [...all.values()].filter((o) => !repo || o.repo === repo);
 }
