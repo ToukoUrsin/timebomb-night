@@ -6,3 +6,4 @@ work/
 state/
 coverage/
 *.log.tmp
+.smoke/
