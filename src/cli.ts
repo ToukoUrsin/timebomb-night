@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import type { ModelProvider } from '@future-agi/omega-core';
 import { FUTURE_DATES } from './clock.ts';
-import { CREW_STEPS, REGATE_RULE, crewModel, regate, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
+import { CREW_STEPS, REGATE_RULE, crewModel, regatePass, regateSummary, resumePoint, runRepo, scoutQueue, suiteRanBefore, type CrewDeps, type CrewTools, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import { dateRiskSignals, realTools } from './crew-tools.ts';
 import { Disk } from './disk.ts';
 import { onDiskFull } from './disk-full.ts';
@@ -70,7 +70,9 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
     .map((job) => withRerunCommit(job, deps.ledger));
   deps.log.write('crew', `night starts: ${queue.length} repo(s), deadline ${until.toISOString()}`, { event: 'night.start' });
   const results: Record<string, RepoResult> = {};
-  const guard = (work: Promise<RepoResult>) => (now() < until ? beforeDeadline(work, until, now) : Promise.resolve('deadline' as const));
+  const guard = <T>(work: Promise<T>) => (now() < until ? beforeDeadline(work, until, now) : Promise.resolve('deadline' as const));
+  // A start first decides the groups refused on old failures, or re-opened and never decided, before any new work.
+  if ((await guard(regatePass(deps, { jobs: queue }, `night start: regate of rule ${REGATE_RULE}`))) === 'deadline') return { results, deadline: true };
   // A start after an infrastructure failure (a full disk, the network) first retries those repos.
   for (const retried of await retryFailed(queue, deps, { guard })) {
     if (retried.result === 'deadline') return { results, deadline: true };
@@ -295,12 +297,9 @@ async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
   const { tools, model } = crewSetup(ctx, ledger, log, disk);
   const scope = values.repo ?? 'every repo';
   log.write('crew', `regate starts: refusals of rule ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
-  const result = await regate({ ledger, log, tools, model, now: ctx.now, disk }, values.repo);
-  const fixed = result.decided.filter((o) => o.status === 'fixed').length;
-  const summary = `regate: ${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed`;
-  log.write('crew', summary, { event: 'regate.end', reopened: result.reopened, decided: result.decided.length, fixed });
+  const result = await regatePass({ ledger, log, tools, model, now: ctx.now, disk }, { repo: values.repo }, 'regate');
   const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
-  ctx.out(`${summary}; report: ${shownPath(written.markdownPath)}`);
+  ctx.out(`regate: ${regateSummary(result)}; report: ${shownPath(written.markdownPath)}`);
   return 0;
 }
 

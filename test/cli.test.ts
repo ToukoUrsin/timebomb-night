@@ -136,7 +136,7 @@ test('watch mode regates the suite refusals once, checks upstream every 30 min, 
   const morning = { ...ctx, now: () => new Date('2026-12-21T09:00:00Z') }; // the night is over
   lines.length = 0;
   assert.equal(await main(['regate', '--repo', 'acme/pki.js'], morning), 0);
-  assert.match(lines[0], /^regate: 0 re-opened, 0 decided again, 0 fixed; report: .*morning-report\.md$/);
+  assert.match(lines[0], /^regate: 0 re-opened, 0 decided again, 0 fixed, 0 refused, 0 undecided; report: .*morning-report\.md$/);
   assert.equal(calls(callsFile).length, night);
   lines.length = 0;
   assert.equal(await main(['replay-check'], morning), 0);

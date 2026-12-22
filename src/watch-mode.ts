@@ -2,7 +2,7 @@
 // rule a are gated again on their saved diff; then every WATCH_INTERVAL_MIN minutes each finished repo's upstream
 // default branch is read with git ls-remote, and a repo whose head moved runs its workflow again at the new commit.
 // Its state lives in the ledger, so a process stopped mid-watch picks up where it was.
-import { REGATE_RULE, regate, runRepo, testedKey, type CrewDeps, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
+import { REGATE_RULE, regatePass, runRepo, testedKey, type CrewDeps, type FleetEntry, type RepoJob, type RepoResult } from './crew.ts';
 import type { Ledger } from './ledger.ts';
 import { runProcess, type ProcessRunner } from './process.ts';
 import { retryFailed } from './retry.ts';
@@ -74,13 +74,7 @@ async function regateOnce(options: WatchOptions): Promise<void> {
   const { deps } = options;
   const key = `watch:regated:${options.until.toISOString()}`;
   if (deps.ledger.has(key)) return;
-  const result = await regate(deps);
-  for (const o of result.decided) {
-    deps.log.write('crew', `watch: regated ${o.repo} ${o.group}: ${o.status}${o.rule ? ` (${o.rule})` : ''}`, { event: 'watch.regated', repo: o.repo, group: o.group, status: o.status, rule: o.rule });
-  }
-  const fixed = result.decided.filter((o) => o.status === 'fixed').length;
-  const summary = `watch: regate of rule ${REGATE_RULE}: ${result.reopened} re-opened, ${result.decided.length} decided again, ${fixed} fixed`;
-  deps.log.write('crew', summary, { event: 'watch.regate', reopened: result.reopened, decided: result.decided.length, fixed });
+  await regatePass(deps, { jobs: options.jobs }, `watch: regate of rule ${REGATE_RULE}`);
   deps.ledger.mark(key, true);
 }
 

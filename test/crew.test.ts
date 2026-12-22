@@ -1,14 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
 import {
   CREW_STEPS,
+  baselineOf,
   checkpointPath,
+  nightPath,
   regate,
+  regateSummary,
   reporterOpening,
   resumePoint,
   runRepo,
@@ -63,6 +66,9 @@ test('withFallback passes a good answer through and logs its tokens', async () =
   assert.deepEqual(events(dir)[0].data, { agent: 'scout', fallback: false, inputTokens: 10, outputTokens: 5, costUsd: 0 });
 });
 
+/** A regate with nothing to re-open. */
+const NOTHING = { reopened: 0, decided: [], undecided: [] };
+
 /** The fake's three groups, one bisect each, in nearest-first order. */
 const BISECTS = ['bisect test/a.js', 'bisect test/b.js', 'bisect test/c.js'];
 
@@ -97,7 +103,7 @@ test('regate re-opens only the refusals of rule a, gates the saved fix again wit
   deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
   assert.equal(await runRepo(JOB, deps), 'done');
   const night = calls(deps.callsFile).length;
-  assert.deepEqual(await regate(deps, 'other/repo'), { reopened: 0, decided: [] });
+  assert.deepEqual(await regate(deps, { repo: 'other/repo' }), NOTHING);
 
   const result = await regate(deps);
   assert.equal(result.reopened, 1);
@@ -109,8 +115,42 @@ test('regate re-opens only the refusals of rule a, gates the saved fix again wit
   assert.equal(reopened.length, 1);
   assert.match(reopened[0].message, /re-opened test\/b\.js@2027-01-01, refused by rule a suite at attempt 2/);
   // The new decision is not a repeat: a second regate finds nothing left to re-open.
-  assert.deepEqual(await regate(deps), { reopened: 0, decided: [] });
+  assert.deepEqual(await regate(deps), NOTHING);
   assert.deepEqual(repeats(events(deps.dir)), []);
+});
+
+test('regate rebuilds a night whose files are gone and runs Tirion again when there is no saved diff', async () => {
+  const deps = { ...setup(), stateDir: undefined };
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  assert.equal(await runRepo(JOB, deps), 'done');
+  rmSync(nightPath(deps.ledger.dir, JOB.repo), { force: true });
+  rmSync(checkpointPath(deps.ledger.dir, JOB.repo), { force: true });
+  const night = calls(deps.callsFile).length;
+  deps.tools = { ...fakeTools(deps.callsFile, { suiteRefusal: true }), regate: async () => undefined };
+  const result = await regate(deps, { jobs: [JOB] });
+  assert.deepEqual(calls(deps.callsFile).slice(night), ['traveller', 'fix test/b.js handback', 'gate test/b.js 2']);
+  assert.deepEqual([result.reopened, result.decided.map((o) => [o.status, o.regated]), result.undecided], [1, [['refused', true]], []]);
+  assert.match(regateSummary(result), /^1 re-opened, 1 decided again, 0 fixed, 1 refused \(test\/b\.js@2027-01-01: 1 test\(s\) fail/);
+  assert.deepEqual(await regate(deps), NOTHING, 'a regated refusal is not re-opened again');
+});
+
+test('a re-opened group the regate cannot decide stays re-opened, with its reason, until a later regate decides it', async () => {
+  const deps = { ...setup(), stateDir: undefined };
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  assert.equal(await runRepo(JOB, deps), 'done');
+  deps.tools = { ...fakeTools(deps.callsFile, { suiteRefusal: true }), regate: async () => Promise.reject(new Error('disk on fire')) };
+  const failed = await regate(deps);
+  assert.deepEqual(failed.undecided, [{ repo: JOB.repo, group: 'test/b.js@2027-01-01', reason: 'the gate could not finish: disk on fire' }]);
+  assert.match(regateSummary(failed), /0 decided again, 0 fixed, 0 refused, 1 undecided \(test\/b\.js@2027-01-01: the gate could not finish: disk on fire\)$/);
+  deps.tools = fakeTools(deps.callsFile, { suiteRefusal: true });
+  const again = await regate(deps);
+  assert.deepEqual(again.decided.map((o) => [o.group, o.status]), [['test/b.js@2027-01-01', 'fixed']]);
+  assert.deepEqual(await regate(deps), NOTHING);
+});
+
+test('the gate baseline leaves out flaky tests', () => {
+  const before = { today: { t1: 'pass', t3: 'fail' }, '2027-01-01': { t1: 'fail', t3: 'pass' } } as const;
+  assert.deepEqual(baselineOf({ before, flaky: ['t3'] }), { today: { t1: 'pass' }, '2027-01-01': { t1: 'fail' } });
 });
 
 test('regate bisects a group dated by probes without results again before gating it, and keeps the new date', async () => {
@@ -151,7 +191,7 @@ test('regate first checks earlier Node-offset groups under libfaketime: a dismis
     },
   });
   const night = calls(deps.callsFile).length;
-  assert.deepEqual(await regate(deps), { reopened: 0, decided: [] });
+  assert.deepEqual(await regate(deps), NOTHING);
   assert.deepEqual(calls(deps.callsFile).slice(night), ['confirm test/a.js', 'confirm test/b.js', 'confirm test/c.js']);
 
   const found = deps.ledger.get(`found:${JOB.repo}`) as Found[];

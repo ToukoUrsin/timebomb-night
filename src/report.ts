@@ -347,14 +347,14 @@ const readRegated = (item: unknown) =>
     ? { repo: item.repo, group: item.group, status: item.status, ...(isText(item.rule) && { rule: item.rule }) }
     : undefined;
 
-/** Watch mode's rounds, re-runs and regated groups, from the events (a group regated twice keeps its last decision). */
+/** Watch mode's rounds and re-runs, and every regate's groups, from the events (a group regated twice keeps its last decision). */
 function watchSection(events: LogEvent[]): WatchSection {
   const of = (kind: string) => events.filter((e) => eventKind(e) === kind).map((e) => e.data);
-  const regated = new Map(of('watch.regated').map(readRegated).filter((r) => r !== undefined).map((r) => [`${r.repo}\n${r.group}`, r]));
+  const regated = new Map(of('regate.decided').map(readRegated).filter((r) => r !== undefined).map((r) => [`${r.repo}\n${r.group}`, r]));
   return {
     rounds: of('watch.round').length,
     reran: of('watch.rerun').map(readRerun).filter((r) => r !== undefined),
-    reopened: amount(of('watch.regate').at(-1)?.reopened),
+    reopened: new Set(of('regate.reopened').map((d) => `${d?.repo}\n${d?.groupId}`)).size,
     regated: [...regated.values()],
   };
 }
