@@ -46,6 +46,7 @@ test('numbers come from the report and the events: night span, bombs, merges, re
   assert.deepEqual(numbers.refused, [{ repo: 'acme/clock.py', group: 'test_week53', rule: 'b policy date-bump', reason: 'policy date-bump at tests/test_week.py:9' }]);
   assert.deepEqual(numbers.process, { stops: 3, crashes: 1, kills: 2, resumes: 3, repeatedSteps: 0, repeatedUnits: 0, reusedUnits: 5 });
   assert.deepEqual(numbers.model, { calls: 12, inputTokens: 30000, outputTokens: 4000, costUsd: 0.123 });
+  assert.deepEqual(numbers.sonarFixed, [{ repo: 'acme/pki.js', group: 'cert > is valid', rule: 'typescript:S1481', file: 'test/cert.test.js' }]);
 
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
   assert.ok(readme.startsWith(`# Title\n\n## Results\n\n${START_MARKER}\n- The night ran from 2026-12-21T13:13 to 2026-12-22T07:24 UTC: 18.2 hours unattended.`));
@@ -58,6 +59,8 @@ test('numbers come from the report and the events: night span, bombs, merges, re
   assert.ok(readme.includes("| acme/pki.js | test/token.test.js | 2027-01-05 | `FAKETIME='@2027-01-05 13:40:00' node --test test/token.test.js` |"));
   assert.ok(readme.includes('| acme/pki.js | cert > is valid | https://github.com/us/pki.js/pull/4 |'));
   assert.ok(readme.includes('- Process stops: 3 (2 by the watchman, 1 crash). Resumes from a checkpoint: 3.'));
+  assert.ok(readme.includes("- SonarQube issues Tirion fixed during the night (the gate's SonarQube rounds): 1."));
+  assert.ok(readme.includes('| acme/pki.js | cert > is valid | typescript:S1481 | test/cert.test.js |'));
   assert.ok(!readme.includes('placeholder'));
 
   assert.equal(await main(['numbers'], ctx), 0);
@@ -74,7 +77,7 @@ test('a repeated step or unit is a problem; a fix merged without gate OK is not 
   assert.equal(numbers.merged.length, 1);
   assert.deepEqual(numbers.night, { start: null, end: null, hoursUnattended: 0 });
   assert.match(renderNumbers(numbers), /^- The night has not run yet\./);
-  assert.doesNotMatch(renderNumbers({ ...numbers, merged: [], refused: [] }), /\| Rule \|/);
+  assert.doesNotMatch(renderNumbers({ ...numbers, merged: [], refused: [], sonarFixed: [] }), /\| Rule \|/);
 });
 
 test('a Node-offset group left unconfirmed (libfaketime missing) is not a counted time bomb; the README says so', () => {

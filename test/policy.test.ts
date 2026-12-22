@@ -233,6 +233,13 @@ test('outside-source: a rename out of the source folders is refused', () => {
   assert.deepEqual(checkPolicy(diff).violations, [{ rule: 'outside-source', file: 'scripts/a.js', line: 0, text: '' }]);
 });
 
+test('sonar-suppression: NOSONAR, exclusions, rule suppressions and Sonar config edits are refused', () => {
+  assert.deepEqual(rules(gitDiff('src/a.js', ['let x = 1;'], ['let x = 1; // NOSONAR'])), ['sonar-suppression@src/a.js:11']);
+  assert.deepEqual(rules(gitDiff('src/A.java', ['void f() {}'], ['@SuppressWarnings("java:S1186")', 'void f() {}'])), ['sonar-suppression@src/A.java:11']);
+  assert.deepEqual(rules(gitDiff('sonar-project.properties', ['a=1'], ['sonar.exclusions=src/**'])).sort(), ['outside-source@sonar-project.properties:11', 'sonar-suppression@sonar-project.properties:11']);
+  assert.deepEqual(rules(gitDiff('src/a.js', ['let x = 1;'], ['const x = 1;'])), []);
+});
+
 test('reports every violated rule in one diff', () => {
   const diff = gitDiff('test/a.test.js', ['const y = 2026;'], ['const y = 2036;', 'it.skip("x");', 'vi.useFakeTimers();']) + gitDiff('yarn.lock', ['a'], ['b']);
   assert.deepEqual(rules(diff).sort(), [

@@ -29,6 +29,9 @@
     { "repo": "acme/clock.py", "group": "test_week53", "attempts": 2, "rule": "b policy date-bump", "reason": "policy date-bump at tests/test_week.py:9" }
   ],
   "undecided": [],
+  "sonarFixed": [
+    { "repo": "acme/pki.js", "group": "cert > is valid", "rule": "typescript:S1481", "severity": "MINOR", "file": "test/cert.test.js", "line": 12, "message": "Remove the unused local variable" }
+  ],
   "broke": { "stops": 3, "resumes": 3, "repeatedSteps": 0, "reusedUnits": 5, "repeatedUnits": 0, "modelFallbacks": 1, "flaky": [] },
   "cost": { "modelCalls": 12, "inputTokens": 30000, "outputTokens": 4000, "costUsd": 0.123 },
   "opening": "A quiet night."

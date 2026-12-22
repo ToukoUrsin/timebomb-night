@@ -9,6 +9,7 @@ import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
 import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
+import type { SonarFinding } from './solve.ts';
 
 /** A bomb group: the tests of one file that first fail on the same day. */
 export interface FoundBomb {
@@ -56,6 +57,12 @@ export interface FixedBomb {
   gatePath?: string;
 }
 
+/** A SonarQube issue Tirion fixed in a solve round during the night, with its repo and group. */
+export interface SonarFixedIssue extends SonarFinding {
+  repo: string;
+  group: string;
+}
+
 export interface RefusedBomb {
   repo: string;
   group: string;
@@ -95,6 +102,8 @@ export interface ReportData {
   notTonight: FoundBomb[];
   /** Failures dismissed as clock-shim artifacts (they passed under libfaketime): never bombs. */
   dismissed: DismissedBomb[];
+  /** SonarQube issues Tirion fixed during the night, in the solve rounds of the gate (src/solve.ts). */
+  sonarFixed: SonarFixedIssue[];
   broke: {
     stops: number;
     resumes: number;
@@ -265,9 +274,24 @@ function readDecision(item: unknown): Decision | undefined {
     sonarProject: optionalText(item.sonarProject),
     files: Array.isArray(item.files) ? item.files.flatMap(readFileChange) : undefined,
     gatePath: optionalText(item.gatePath),
+    sonarFixed: Array.isArray(item.sonarFixed) ? item.sonarFixed.flatMap((f) => readFinding(f) ?? []) : undefined,
     ...suiteLevel(item),
   };
 }
+
+function readFinding(item: unknown): SonarFinding | undefined {
+  if (!isObject(item) || !isText(item.rule) || !isText(item.file) || !isText(item.message)) return undefined;
+  const { rule, file, message, severity, line } = item;
+  return { rule, ...(isText(severity) && { severity }), file, ...(typeof line === 'number' && { line }), message };
+}
+
+function readFixedIssue(item: unknown): SonarFixedIssue | undefined {
+  const finding = readFinding(item);
+  if (!finding || !isObject(item) || !isText(item.repo) || !isText(item.group)) return undefined;
+  return { repo: item.repo, group: item.group, ...finding };
+}
+/** Every SonarQube issue the decided groups' solve rounds fixed. */
+const fixedIssues = (decisions: Decision[]) => decisions.flatMap((o) => (o.sonarFixed ?? []).map((f) => ({ repo: o.repo, group: o.group, ...f })));
 
 function readFileChange(item: unknown): FileChange[] {
   if (!isObject(item) || !isText(item.path)) return [];
@@ -353,6 +377,7 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     undecided: found.filter((b) => b.tonight && !decided.has(`${b.repo}\n${b.group}`)),
     notTonight: found.filter((b) => !b.tonight),
     dismissed: perRepo(ledger, 'dismissed:').flatMap(([repo, items]) => skipped.keep(items, (item) => readDismissed(item, repo))),
+    sonarFixed: fixedIssues(decisions),
     broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
     watch: watchSection(events),
@@ -380,6 +405,7 @@ export function readReportJson(value: unknown): ReportData {
     undecided: skipped.keep(json.undecided, (item) => readFound(item)),
     notTonight: skipped.keep(json.notTonight, (item) => readFound(item)),
     dismissed: Array.isArray(json.dismissed) ? skipped.keep(json.dismissed, (item) => readDismissed(item)) : [],
+    sonarFixed: Array.isArray(json.sonarFixed) ? skipped.keep(json.sonarFixed, readFixedIssue) : [],
     broke: { ...brokeFrom(broke), flaky: skipped.keep(broke.flaky, readFlaky) },
     cost: { modelCalls: amount(cost.modelCalls), inputTokens: amount(cost.inputTokens), outputTokens: amount(cost.outputTokens), costUsd: amount(cost.costUsd) },
     watch: { rounds: amount(watch.rounds), reran: skipped.keep(watch.reran, readRerun), reopened: amount(watch.reopened), regated: skipped.keep(watch.regated, readRegated) },
@@ -408,6 +434,7 @@ export function reportFacts(data: ReportData): string {
     `fixed and merged: ${data.fixed.length}`,
     `refused: ${data.refused.length}`,
     `checked and dismissed as clock-shim artifacts: ${data.dismissed.length}`,
+    `SonarQube issues Tirion fixed during the night: ${data.sonarFixed.length}`,
     `process stops: ${data.broke.stops}`,
     `repeated steps: ${data.broke.repeatedSteps}`,
     `units of work reused after a stop: ${data.broke.reusedUnits}`,
@@ -518,6 +545,8 @@ export function renderMarkdown(data: ReportData, opening: string): string {
       data.fixed.map((b) => [b.repo, groupCell(b), b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
     ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project', 'Gate path'],
       data.refused.map((b) => [b.repo, groupCell(b), b.rule ?? 'gate', b.reason ?? '', b.pr?.url ?? 'none', b.sonarProject ?? 'none', b.gatePath ?? 'not recorded']), 'Nothing was refused.'),
+    ...table('SonarQube issues Tirion fixed during the night', ['Repo', 'Group', 'Rule', 'Severity', 'File', 'Message'],
+      data.sonarFixed.map((f) => [f.repo, f.group, f.rule, f.severity ?? '', `${f.file}${f.line ? `:${f.line}` : ''}`, f.message]), 'No SonarQube round fixed an issue.'),
     ...table('Found, not fixed tonight', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
       data.notTonight.map(foundRow), 'Every group found was worked on tonight.'),
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],

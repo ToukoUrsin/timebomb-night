@@ -1,6 +1,7 @@
 // The body of the pull request the Gatekeeper opens on our fork: everything a maintainer needs, on one screen.
 import { TODAY } from './clock.ts';
 import type { DatedGroup, FileChange } from './crew.ts';
+import { roundsSection, type SonarRound } from './solve.ts';
 
 const MESSAGE_CHARS = 200;
 const SIGNATURE = 'Found and fixed overnight by Time Bomb Night (Omega crew, fix written by Tirion).';
@@ -37,6 +38,8 @@ export interface PrBodyInput {
   speed?: SpeedCheck;
   /** Unset while the analysis has not finished. */
   qualityGate?: QualityGateLink;
+  /** The SonarQube rounds Tirion had on this pull request (src/solve.ts). */
+  sonarRounds?: SonarRound[];
 }
 
 /** "today" for TODAY, else the day (YYYY-MM-DD) of an ISO date. */
@@ -83,6 +86,7 @@ export function prBody(input: PrBodyInput): string {
     speedLine(input.speed),
     `- SonarQube quality gate of this pull request: ${qualityGateLine(input.qualityGate)}`,
     '',
+    ...roundsSection(input.sonarRounds ?? []),
     SIGNATURE,
   ].join('\n');
 }

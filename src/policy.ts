@@ -1,6 +1,6 @@
 // The fix policy from SPEC.md, as a pure function over a unified diff.
 
-export type Rule = 'clock-mock' | 'date-bump' | 'test-weakening' | 'outside-source';
+export type Rule = 'clock-mock' | 'date-bump' | 'test-weakening' | 'outside-source' | 'sonar-suppression';
 
 export interface Violation {
   rule: Rule;
@@ -53,6 +53,9 @@ const SKIP_TEST = new RegExp(
     String.raw`\bt\.skip\s*\(`,
   ].join('|'),
 );
+/** Silencing SonarQube instead of fixing: a NOSONAR comment, an exclusion or ignore setting, a rule suppression. */
+const SONAR_SUPPRESSION = /NOSONAR|sonar\.[\w.]*(?:exclusions|ignore)|@SuppressWarnings\s*\(\s*["'{]\s*["']?\w+:S\d+/i;
+const SONAR_CONFIG = /(^|\/)(sonar-project\.properties|\.sonarcloud\.properties|\.sonarlint\/[^/]+)$/;
 const ASSERTION = /\bassert\w*|\bexpect\s*\(|\.should\b/;
 const DATE_LITERAL =
   /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\b(?:19|20|21)\d{2}\b/g;
@@ -221,6 +224,13 @@ function testWeakening(file: FileDiff): Violation[] {
   return weakened ? [...skips, ...removed.map((c) => violation('test-weakening', file, c))] : skips;
 }
 
+function sonarSuppression(file: FileDiff): Violation[] {
+  if ([file.oldPath, file.newPath].some((p) => p !== null && SONAR_CONFIG.test(p))) return [violation('sonar-suppression', file, firstChange(file))];
+  return changes(file, '+')
+    .filter((c) => SONAR_SUPPRESSION.test(c.text))
+    .map((c) => violation('sonar-suppression', file, c));
+}
+
 function outsideSource(file: FileDiff, sourceDirs: string[]): Violation[] {
   const allowed = (path: string) =>
     isTestPath(path) || CERT_FIXTURE.test(path) || sourceDirs.some((d) => path.startsWith(`${d.replace(/\/$/, '')}/`));
@@ -234,6 +244,7 @@ export function checkPolicy(diff: string, options: PolicyOptions = {}): PolicyRe
     ...clockMock(file),
     ...dateBump(file),
     ...testWeakening(file),
+    ...sonarSuppression(file),
     ...outsideSource(file, sourceDirs),
   ]);
   return { ok: violations.length === 0, violations };

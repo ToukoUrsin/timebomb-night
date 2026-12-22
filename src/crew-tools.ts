@@ -12,14 +12,15 @@ import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback,
 import { AFTER_FALLBACKS } from './failures.ts';
 import { decide, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
-import { GitHub } from './github.ts';
+import { GitHub, type PullRequest } from './github.ts';
 import { safeName, type Ledger } from './ledger.ts';
 import { duration, type RunLog } from './log.ts';
 import { checkPolicy, isTestPath, parseDiff } from './policy.ts';
 import { dayOf, prBody, type GateRunCount, type QualityGateLink, type SpeedCheck } from './pr-body.ts';
 import { heavyLane, runProcess, type Account, type Lane, type ProcessRunner } from './process.ts';
+import { readFindings, solveLoop, solveTask, solvedIssues, solvedVerdict, type RoundResult, type SolveResult, type SonarFindings, type SonarRound } from './solve.ts';
 import { DATE_RISK_RULES, SonarClient, isBridgeFailure, scannerCommand, scannerFailure, scannerMaxSpace, sonarProjectKey, type CeTask, type ScanTarget } from './sonar.ts';
-import { fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
+import { POLICY_TEXT, fixBranch, fixerTask, prepareWorktree, runFixer, testSlug, tirionInstalled, type FixerRunner } from './tirion.ts';
 import { clearUnit, shortHash, unitKey, unitsOnce, type Unit } from './units.ts';
 
 /** The files an install depends on: the same ones (and command) in the same folder need no second install. */
@@ -116,6 +117,19 @@ interface Checked {
   speed?: SpeedCheck;
   /** Failures that were already there at a date before the fix: listed, never blocking. */
   alreadyFailing?: string[];
+}
+
+/** A fix's pull request on our fork and what its latest SonarQube analysis said. */
+interface Published {
+  fork: string;
+  pr: PullRequest;
+  projectKey: string;
+  pullRequest: { key: string; branch: string; base: string };
+  inclusions: string[];
+  /** The pull request's body with a quality gate status and the SonarQube rounds. */
+  body: (qualityGate?: string, rounds?: SonarRound[]) => string;
+  sonarProject: string;
+  findings: SonarFindings;
 }
 
 /** How many of a run's tests passed. */
@@ -548,33 +562,88 @@ export function realTools(options: RealToolsOptions): CrewTools {
     }
   }
 
+  /** Commit what the worktree holds (if anything) and push it to the fix's branch on our fork; the pushed commit. */
+  async function pushFix(cwd: string, fork: string, branch: string, message: string): Promise<string> {
+    if ((await sh('git', ['status', '--porcelain'], cwd)).trim()) {
+      await sh('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', 'commit', '-m', message], cwd);
+    }
+    return publishing().github.pushBranch(cwd, fork, branch);
+  }
+
+  /** The analysis of one pushed commit of the pull request (a durable unit), then its gate and new issues. */
+  async function analysePullRequest(job: RepoJob, cwd: string, pub: Published, sha: string): Promise<SonarFindings> {
+    const { sonar } = publishing();
+    const label = `the SonarQube analysis of pull request #${pub.pr.number}`;
+    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${pub.projectKey}#${pub.pr.number}`, label };
+    await once(unit, () => analyse(cwd, { projectKey: pub.projectKey, organization: sonar.organization, pullRequest: pub.pullRequest, inclusions: pub.inclusions }), { describe: describeTask });
+    return readFindings(sonar, pub.projectKey, pub.pullRequest.key);
+  }
+
   /**
-   * Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate, then
-   * put that status into the pull request's body (before any merge).
+   * Push the fix, open its pull request on our fork, analyse it once per pushed commit and read its quality gate and new
+   * issues, then put that status into the pull request's body (before any merge).
    */
-  async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string, checked: Checked, explanation: string) {
+  async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string, checked: Checked, explanation: string): Promise<Published> {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
     const inclusions = scanFiles(diff, filesOf(job, group)?.[0] ?? '');
     await sonarBaseline(job, projectKey, inclusions);
     const branch = fixBranch(job.repo, group.id);
     const name = groupLabel(group);
-    if ((await sh('git', ['status', '--porcelain'], cwd)).trim()) {
-      await sh('git', ['-c', 'user.name=Time Bomb Night', '-c', 'user.email=night@localhost', 'commit', '-m', `Fix time bomb in ${name}`], cwd);
-    }
+    const sha = await pushFix(cwd, fork, branch, `Fix time bomb in ${name}`);
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
-    const sha = await github.pushBranch(cwd, fork, branch);
     const { gatePath, runs, speed } = checked;
-    const body = (qualityGate?: QualityGateLink) => prBody({ group, explanation, files: diffStat(diff), gatePath, runs, speed, qualityGate });
+    const body = (qualityGate?: string, sonarRounds: SonarRound[] = []) => {
+      const link: QualityGateLink | undefined = qualityGate ? { status: qualityGate, url: sonar.pullRequestUrl(projectKey, pullRequest.key) } : undefined;
+      return prBody({ group, explanation, files: diffStat(sonarRounds.at(-1)?.diff ?? diff), gatePath, runs, speed, qualityGate: link, sonarRounds });
+    };
     const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body());
     const pullRequest = { key: String(pr.number), branch, base };
-    const label = `the SonarQube analysis of pull request #${pr.number}`;
-    const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${projectKey}#${pr.number}`, label };
-    await once(unit, () => analyse(cwd, { projectKey, organization: sonar.organization, pullRequest, inclusions }), { describe: describeTask });
-    const gate = await sonar.qualityGateStatus(projectKey, { pullRequest: pullRequest.key });
-    await github.updatePullRequestBody(fork, pr.number, body({ status: gate.status, url: sonar.pullRequestUrl(projectKey, pullRequest.key) }));
-    return { fork, pr, qualityGate: gate.status, sonarProject: sonar.projectUrl(projectKey) };
+    const pub: Published = { fork, pr, projectKey, pullRequest, inclusions, body, sonarProject: sonar.projectUrl(projectKey), findings: { gate: 'NONE', conditions: [], issues: [] } };
+    pub.findings = await analysePullRequest(job, cwd, pub, sha);
+    await github.updatePullRequestBody(fork, pr.number, body(pub.findings.gate));
+    return pub;
   }
+
+  /**
+   * One SonarQube round: the worktree holds the fix after the previous round, Tirion fixes what SonarQube flagged, then
+   * stages a to d on the new diff, a push to the same pull request and a fresh analysis of that commit.
+   */
+  async function solveRound(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, pub: Published, start: string, found: SonarFindings, round: number): Promise<RoundResult> {
+    if (!options.fixer && !tirionInstalled(env)) return { problems: [NO_TIRION], rule: 'no-change' };
+    await reapply(job, group, start);
+    const result = await heavy(() => runFixer(solveTask(job.repo, found, POLICY_TEXT), { worktree: cwd, runner: options.fixer, runAs: options.night }));
+    const diff = await fixDiff(cwd);
+    if (diff === start) return { problems: [`Tirion changed no file in SonarQube round ${round}: ${result.finalText.trim().slice(0, 200)}`], rule: 'no-change' };
+    const checked = await checks(job, cwd, group, before, diff);
+    if (checked.problems.length) return { problems: checked.problems, rule: checked.rule };
+    const sha = await pushFix(cwd, pub.fork, pub.pullRequest.branch, `Fix SonarQube issues in ${groupLabel(group)} (round ${round})`);
+    return { commit: sha, diff, after: await analysePullRequest(job, cwd, pub, sha) };
+  }
+
+  /**
+   * The SonarQube rounds after the first analysis (src/solve.ts). Rounds finished before a stop are read back; the
+   * branch is then pushed again with the last round's diff, since publishing put the first fix back on it.
+   */
+  async function solve(job: RepoJob, cwd: string, group: DatedGroup, before: Record<string, TestResults>, diff: string, pub: Published): Promise<SolveResult> {
+    const solved = await solveLoop({
+      once,
+      repo: job.repo,
+      group: group.id,
+      commit: shortHash(diff),
+      findings: pub.findings,
+      work: (round, found, previous) => solveRound(job, cwd, group, before, pub, previous?.diff ?? diff, found, round),
+      log: say('gatekeeper', job),
+    });
+    const last = solved.rounds.at(-1)?.diff;
+    if (last && (await fixDiff(cwd)) !== last) {
+      await reapply(job, group, last);
+      await pushFix(cwd, pub.fork, pub.pullRequest.branch, `Fix SonarQube issues in ${groupLabel(group)}`);
+    }
+    if (solved.rounds.length) await publishing().github.updatePullRequestBody(pub.fork, pub.pr.number, pub.body(solved.findings.gate, solved.rounds));
+    return solved;
+  }
+
 
   const tools: CrewTools = {
     async traveller(job) {
@@ -641,12 +710,17 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const checked = await checks(job, dir, group, before, diff);
       if (!checked.problems.length && !(options.github && options.sonar)) return noTokens(job, checked, diff);
       const published = checked.problems.length ? undefined : await publish(job, dir, group, diff, checked, explanation);
-      const decision = decide({ problems: checked.problems, qualityGate: published?.qualityGate ?? null, attempt });
+      const solved = published && (await solve(job, dir, group, before, diff, published));
+      const qualityGate = solved?.findings.gate ?? null;
+      const verdict = solved?.rounds.length ? solvedVerdict(solved) : undefined;
+      const decision = verdict ?? decide({ problems: checked.problems, qualityGate, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
-      const rule = decision.action === 'merge' ? undefined : (checked.rule ?? refusalRule([], []));
+      const solvedRule = verdict?.action === 'refuse' ? verdict.rule : undefined;
+      const rule = decision.action === 'merge' ? undefined : (solvedRule ?? checked.rule ?? refusalRule([], []));
+      const sonarFixed = solved ? solvedIssues(solved.rounds) : [];
+      const sonar = solved?.rounds.length ? { sonarRounds: solved.rounds.length, sonarFixed } : {};
       const { gatePath } = checked;
-      const sonarProject = published?.sonarProject;
-      return { ...decision, rule, files: diffStat(diff), gatePath, pr: published?.pr, qualityGate: published?.qualityGate ?? null, sonarProject, ...alreadyFailingOf(checked) };
+      return { ...decision, rule, files: diffStat(diff), gatePath, pr: published?.pr, qualityGate, sonarProject: published?.sonarProject, ...sonar, ...alreadyFailingOf(checked) };
     },
 
     /** Clears the gate runs of the saved fix of this attempt, then gates that diff again; undefined when there is none. */

@@ -37,6 +37,8 @@ export interface Numbers {
   /** Fixes merged with the pull request's quality gate OK. */
   merged: Array<{ repo: string; group: string; pullRequest: string | null }>;
   refused: Array<{ repo: string; group: string; rule: string; reason: string }>;
+  /** SonarQube issues Tirion fixed during the night, in the gate's solve rounds. */
+  sonarFixed: Array<{ repo: string; group: string; rule: string; file: string }>;
   process: { stops: number; crashes: number; kills: number; resumes: number; repeatedSteps: number; repeatedUnits: number; reusedUnits: number };
   model: { calls: number; inputTokens: number; outputTokens: number; costUsd: number };
   /** Records the report could not read (another version's, or cut short); skipped. */
@@ -79,6 +81,7 @@ export function collectNumbers(report: ReportData, events: LogEvent[]): Numbers 
     dismissed: report.dismissed.map(({ repo, file, date, faketimeCommand }) => ({ repo, file, date, faketimeCommand })),
     merged: report.fixed.filter((f) => f.qualityGate === 'OK').map((f) => ({ repo: f.repo, group: f.group, pullRequest: f.pr?.url ?? null })),
     refused: report.refused.map((r) => ({ repo: r.repo, group: r.group, rule: r.rule ?? 'gate', reason: r.reason ?? '' })),
+    sonarFixed: report.sonarFixed.map(({ repo, group, rule, file }) => ({ repo, group, rule, file })),
     process: {
       stops: broke.stops,
       crashes: stoppedBy(events, 'crash'),
@@ -119,6 +122,7 @@ function nightLine({ night }: Numbers): string {
 /** The README's results section, in plain words, from numbers.json alone. */
 export function renderNumbers(numbers: Numbers): string {
   const { repos, process: p, model } = numbers;
+  const sonarFixed = numbers.sonarFixed ?? []; // a numbers.json written before the SonarQube rounds
   return [
     nightLine(numbers),
     `- Repos checked: ${repos.checked}. Repos whose suite cannot run here: ${repos.cannotRun}.`,
@@ -135,6 +139,9 @@ export function renderNumbers(numbers: Numbers): string {
     `- Fixes merged with the SonarQube quality gate OK: ${numbers.merged.length}. Fixes refused: ${numbers.refused.length}.`,
     ...table(['Repo', 'Group', 'Pull request'], numbers.merged.map((m) => [m.repo, m.group, m.pullRequest ?? 'none'])),
     ...table(['Repo', 'Group', 'Rule', 'Reason'], numbers.refused.map((r) => [r.repo, r.group, r.rule, r.reason])),
+    '',
+    `- SonarQube issues Tirion fixed during the night (the gate's SonarQube rounds): ${sonarFixed.length}.`,
+    ...table(['Repo', 'Group', 'Rule', 'File'], sonarFixed.map((f) => [f.repo, f.group, f.rule, f.file])),
     '',
     `- Process stops: ${p.stops} (${p.kills} by the watchman, ${p.crashes} ${p.crashes === 1 ? 'crash' : 'crashes'}). Resumes from a checkpoint: ${p.resumes}.`,
     `- Repeated steps: ${p.repeatedSteps}. Repeated units of work: ${p.repeatedUnits}. Units reused after a stop: ${p.reusedUnits}.`,

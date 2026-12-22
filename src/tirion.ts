@@ -19,12 +19,13 @@ import { runProcess, type Account, type ProcessRunner } from './process.ts';
 export const FIXER_TIMEOUT_S = 900;
 export const NO_DIAGNOSIS = 'No diagnosis: work from the failing output below.';
 
-const POLICY_TEXT = [
+export const POLICY_TEXT = [
   'The fix is refused if it:',
   '1. freezes or mocks the clock (libfaketime, fake timers, setSystemTime, MockDate, timekeeper, freezegun, time_machine, travel_to);',
   '2. only moves a hardcoded date or year further into the future;',
   '3. skips, deletes or weakens tests (skip markers, removed assertions, deleted test files);',
-  "4. touches files outside the repo's source and test folders (CI config, lockfiles), except fixture certificates regenerated relative to now.",
+  "4. touches files outside the repo's source and test folders (CI config, lockfiles), except fixture certificates regenerated relative to now;",
+  '5. silences SonarQube (NOSONAR, sonar exclusions or ignore settings, edits to sonar-project.properties).',
 ].join('\n');
 
 export function testSlug(testId: string): string {
@@ -63,7 +64,7 @@ export function fixerTask(input: FixerTaskInput): string {
     `Reproduce it with:\n${input.failingCommand}`,
     ...(input.failureOutput ? [`Failure message and stack of one of these tests:\n${input.failureOutput}`] : []),
     input.sonarProjectKey
-      ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server).`
+      ? `Before editing, check the open SonarQube issues of project ${input.sonarProjectKey} with your SonarQube tools (the "sonarqube" MCP server). After editing, check the files you changed with those tools (when the sonarqube server is available) and fix what they report.`
       : 'SonarQube is not available for this repository: skip that check.',
     'Fix the code (or the fixture) so the suite passes today and at every future date. Commit nothing.',
     POLICY_TEXT,

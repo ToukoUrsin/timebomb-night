@@ -45,6 +45,19 @@ test('before the analysis the quality gate is pending; without a speed check or 
   assert.match(body, /\nTirion left no summary\.\n/);
   assert.match(body, /\n- Speed check: not run/);
   assert.match(body, /\n- SonarQube quality gate of this pull request: analysis pending\n/);
+  assert.doesNotMatch(body, /SonarQube rounds/);
+});
+
+test('the SonarQube rounds are listed with the issues each round handed to Tirion', () => {
+  const issue = { rule: 'javascript:S1481', severity: 'MINOR', file: 'test/fixtures/cert.js', line: 3, message: 'Remove the unused local variable' };
+  const round = { round: 1, found: { gate: 'ERROR', conditions: [], issues: [issue] }, commit: 'abcdef1234', after: { gate: 'OK', conditions: [], issues: [] } };
+  const lines = prBody({ ...INPUT, sonarRounds: [round] }).split('\n');
+  const at = lines.indexOf('## SonarQube rounds');
+  assert.ok(at > 0);
+  assert.deepEqual(lines.slice(at + 2, at + 4), [
+    "- round 1: gate failed (ERROR), 1 issue(s): javascript:S1481; Tirion's commit abcdef1; then gate passed, 0 issue(s)",
+    '  - `javascript:S1481` test/fixtures/cert.js:3: Remove the unused local variable',
+  ]);
 });
 
 test('firstLine keeps the first non-empty line, cut short', () => {

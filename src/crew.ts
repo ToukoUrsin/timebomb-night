@@ -32,6 +32,7 @@ import { confirmationOf, groupBombs, groupLabel, maxFixesPerRepo, type BombGroup
 import { classifyFailure } from './failures.ts';
 import { isQuarantined, Ledger, readJson, safeName, writeJsonAtomic } from './ledger.ts';
 import type { RunLog } from './log.ts';
+import type { SonarFinding } from './solve.ts';
 import { NO_DIAGNOSIS } from './tirion.ts';
 
 /** The crew steps of one repo, in order; "step k of n" counts in this list. */
@@ -137,6 +138,10 @@ export interface GateVerdict {
   qualityGate?: string | null;
   /** The page of our fork's SonarQube Cloud project. */
   sonarProject?: string;
+  /** How many SonarQube rounds Tirion had on the pull request (src/solve.ts); unset when none was due. */
+  sonarRounds?: number;
+  /** The SonarQube issues Tirion fixed in those rounds. */
+  sonarFixed?: SonarFinding[];
   /** Failures at a date that were already there before the fix: listed, never blocking. */
   alreadyFailing?: string[];
 }
@@ -159,6 +164,8 @@ export interface BombOutcome {
   sonarProject?: string;
   files?: FileChange[];
   gatePath?: string;
+  sonarRounds?: number;
+  sonarFixed?: SonarFinding[];
   alreadyFailing?: string[];
 }
 
