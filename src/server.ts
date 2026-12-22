@@ -1,4 +1,4 @@
-// The public page, its scripts and its JSON (GET /, /page.js, /brief.js, /api/report, /api/events, /healthz), plus a model shim for Tirion
+// The public page, its scripts and its JSON (GET /, /page.js, /brief.js, /dismissed.js, /api/report, /api/events, /healthz), plus a model shim for Tirion
 // in the container that only answers this machine (GET /v1/models, POST /v1/chat/completions, POST /v1/responses),
 // and a SonarQube MCP proxy for Tirion (GET/POST /mcp/sonarqube) that adds our token, so Tirion never holds it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -15,8 +15,8 @@ import { collectReport, readEvents, readReportJson } from './report.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const LOG_LINES = 50;
-/** The page's scripts: what it shows (page.js) and the short form of an error it shares with the server (brief.js). */
-const WEB_MODULES = new Set(['/page.js', '/brief.js']);
+/** The page's scripts: what it shows (page.js), and what it shares with the server: the short form of an error (brief.js) and the dismissed failures per file (dismissed.js). */
+const WEB_MODULES = new Set(['/page.js', '/brief.js', '/dismissed.js']);
 /** Sonar's hosted SonarQube MCP Server (JSON-RPC over HTTP); SONAR_MCP_URL overrides it. */
 export const SONAR_MCP_URL = 'https://api.sonarcloud.io/mcp';
 /** The MCP request headers passed on; the session and protocol headers keep one MCP session across requests. */

@@ -1,0 +1,19 @@
+// Dismissed failures grouped per repo and test file. report.json keeps one record per repo, file and date; the
+// morning report and the page show one row per repo and file: the dates it was checked at, its tests, and the
+// commands of the earliest date. Plain JavaScript so the server (src/report.ts) and the page (web/page.js) group alike.
+
+/**
+ * @param {Array<{ repo: string, file: string, date: string, testIds?: string[], nodeCommand: string, faketimeCommand: string }>} items
+ * @returns {Array<{ repo: string, file: string, dates: string[], testIds: string[], nodeCommand: string, faketimeCommand: string }>}
+ */
+export function dismissedFiles(items) {
+  var groups = new Map();
+  items.slice().sort(function (a, b) { return Date.parse(a.date) - Date.parse(b.date); }).forEach(function (item) {
+    var key = item.repo + '\n' + item.file;
+    var group = groups.get(key) || { repo: item.repo, file: item.file, dates: [], testIds: [], nodeCommand: item.nodeCommand, faketimeCommand: item.faketimeCommand };
+    group.dates.push(item.date);
+    (item.testIds || []).forEach(function (id) { if (group.testIds.indexOf(id) < 0) group.testIds.push(id); });
+    groups.set(key, group);
+  });
+  return Array.from(groups.values());
+}

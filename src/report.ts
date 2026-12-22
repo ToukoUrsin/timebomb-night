@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
+import { dismissedFiles } from '../web/dismissed.js';
 import { brief, withDetail } from './brief.ts';
 import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
 import { failureOf, failureReason } from './failures.ts';
@@ -527,7 +528,23 @@ const foundRow = (b: FoundBomb) => [b.repo, groupCell(b), b.suiteLevel ? 'suite-
 /** How the group was confirmed: libfaketime and its command, unconfirmed and why, or found under libfaketime itself. */
 const confirmedCell = (b: FoundBomb) => (b.confirmedBy ? `libfaketime: \`${b.reproduce ?? ''}\`` : b.unconfirmed ? `unconfirmed (${b.unconfirmed})` : 'libfaketime run');
 
-const dismissedRow = (d: DismissedBomb) => [d.repo, d.file || 'the suite', d.date.slice(0, 10), d.testIds.length, `\`${d.nodeCommand}\``, `\`${d.faketimeCommand}\``];
+/**
+ * The dismissed failures, one row per repo and test file with the dates it was checked at, then the two commands of
+ * each file's earliest date in a short list (report.json keeps every date's record).
+ */
+function dismissedSection(data: ReportData): string[] {
+  const files = dismissedFiles(data.dismissed);
+  const rows = files.map((d) => [d.repo, d.file || 'the suite', d.dates.map((date) => date.slice(0, 10)).join(', '), d.testIds.length]);
+  const lines = table('Dismissed: failed only under the Node Date offset, passed under libfaketime', ['Repo', 'Test file', 'Dates checked', 'Tests'],
+    rows, 'No failure was dismissed as a clock-shim artifact.');
+  if (!files.length) return lines;
+  const commands = files.flatMap((d) => [
+    `- ${d.repo} ${d.file || 'the suite'}, ${d.dates[0].slice(0, 10)}`,
+    `  - Node offset: \`${d.nodeCommand}\``,
+    `  - libfaketime: \`${d.faketimeCommand}\``,
+  ]);
+  return [...lines, 'Commands at the earliest date checked:', '', ...commands, ''];
+}
 
 export function renderMarkdown(data: ReportData, opening: string): string {
   const { cost } = data;
@@ -539,8 +556,7 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
     ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning', 'Confirmed'], data.found.map((b) => [...foundRow(b), confirmedCell(b)]), 'No time bombs found.'),
-    ...table('Dismissed: failed only under the Node Date offset, passed under libfaketime', ['Repo', 'Test file', 'Date', 'Tests', 'Node offset command', 'libfaketime command'],
-      data.dismissed.map(dismissedRow), 'No failure was dismissed as a clock-shim artifact.'),
+    ...dismissedSection(data),
     ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project', 'Files changed', 'Gate path'],
       data.fixed.map((b) => [b.repo, groupCell(b), b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
     ...table('Refused', ['Repo', 'Group', 'Rule', 'Reason', 'Pull request', 'SonarQube project', 'Gate path'],

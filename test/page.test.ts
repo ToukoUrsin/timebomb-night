@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bombsHtml, shortened, wrongHtml } from '../web/page.js';
+import { bombsHtml, dismissedHtml, shortened, wrongHtml } from '../web/page.js';
 
 const trace = [
   'sonar-scanner failed (exit 1): ERROR: Error during SonarScanner execution',
@@ -42,6 +42,16 @@ test('a short reason has no toggle, and a record with its own short form keeps i
   assert.match(wrong, /policy date-bump at tests\/test_week\.py:9/);
   assert.doesNotMatch(wrong, /full error/);
   assert.deepEqual(shortened('scanner failed', trace), { reason: 'scanner failed', detail: trace });
+});
+
+test('dismissed failures show one row per repo and file; the earliest date\'s commands are behind a collapsed toggle', () => {
+  const at = (date: string) => ({ repo: 'expressjs/session', file: 'test/session.js', date: `${date}T00:00:00.000Z`, testIds: ['a'], nodeCommand: `node ${date}`, faketimeCommand: `faketime ${date}` });
+  const html = dismissedHtml({ dismissed: [at('2038-01-19'), at('2027-01-01'), at('2030-01-01')] }, []);
+  assert.equal(html.match(/<li>/g)?.length, 1);
+  assert.match(html, /checked at 2027-01-01, 2030-01-01, 2038-01-19 · 1 test</);
+  assert.match(html, /<details class="full" data-key="[^"]*"><summary>commands \(2027-01-01\)<\/summary><pre class="err">Node offset: node 2027-01-01\nlibfaketime: faketime 2027-01-01<\/pre><\/details>/);
+  assert.doesNotMatch(html, /node 2038/);
+  assert.match(dismissedHtml({}, []), /No failure was dismissed/);
 });
 
 test('a "full error" the reader opened stays open when the page redraws', () => {

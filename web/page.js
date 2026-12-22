@@ -1,5 +1,6 @@
 // What web/index.html shows, as HTML strings from a report (GET /api/report); no DOM here, so tests can render it.
 import { withDetail } from './brief.js';
+import { dismissedFiles } from './dismissed.js';
 
 // Helsinki is UTC+2 in December: sunset 15:13 is 13:13 UTC, sunrise 09:24 is 07:24 UTC.
 export const SUNSET = Date.parse('2026-12-21T13:13:00Z');
@@ -26,11 +27,11 @@ export function shortened(text, detail) {
   return withDetail(String(text == null ? '' : text));
 }
 
-// The full text of an error behind a collapsed "full error" toggle; one the reader opened stays open on refresh.
-function fullError(detail, opened) {
+// Long text behind a collapsed toggle ("full error" unless named); one the reader opened stays open on refresh.
+function fullError(detail, opened, label) {
   if (!detail) return '';
   var open = opened.indexOf(String(detail)) >= 0 ? ' open' : '';
-  return '<details class="full" data-key="' + esc(detail) + '"' + open + '><summary>full error</summary><pre class="err">' + esc(detail) + '</pre></details>';
+  return '<details class="full" data-key="' + esc(detail) + '"' + open + '><summary>' + esc(label || 'full error') + '</summary><pre class="err">' + esc(detail) + '</pre></details>';
 }
 
 function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
@@ -152,6 +153,26 @@ export function bombsHtml(r, expanded, opened) {
   var html = found.length ? shown.map(function (b) { return bombRow(r, b, opened); }).join('')
     : '<li class="muted">' + (r.final ? 'No time bombs were found.' : 'None found yet.') + '</li>';
   return { html: html, hidden: found.length - shown.length };
+}
+
+// ---------- dismissed as clock-shim artifacts ----------
+
+function day(iso) { return String(iso).slice(0, 10); }
+
+// One row per repo and test file: the dates checked, its tests, and the earliest date's two commands behind a toggle.
+function dismissedRow(d, opened) {
+  var file = d.file || 'the suite';
+  var commands = 'Node offset: ' + d.nodeCommand + '\nlibfaketime: ' + d.faketimeCommand;
+  return '<li><div class="clip line" title="' + esc(d.repo + ' ' + file) + '"><b>' + esc(d.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
+    '<div class="muted small">checked at ' + esc(d.dates.map(day).join(', ')) + ' · ' + esc(plural(d.testIds.length, 'test')) + '</div>' +
+    fullError(commands, opened, 'commands (' + day(d.dates[0]) + ')') + '</li>';
+}
+
+export function dismissedHtml(r, opened) {
+  var items = (r.dismissed || []).filter(function (d) { return d && d.repo && d.date && d.nodeCommand && d.faketimeCommand; });
+  var files = dismissedFiles(items);
+  return files.length ? files.map(function (d) { return dismissedRow(d, opened); }).join('')
+    : '<li class="muted">No failure was dismissed as a clock-shim artifact.</li>';
 }
 
 // ---------- what went wrong ----------

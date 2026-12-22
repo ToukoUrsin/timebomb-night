@@ -94,6 +94,12 @@
   </section>
 
   <section>
+    <h2>Dismissed as clock-shim artifacts</h2>
+    <p class="small muted">Failed only under the Node Date offset, passed under libfaketime.</p>
+    <ul class="rows" id="dismissed"><li><span class="sk w60"></span></li></ul>
+  </section>
+
+  <section>
     <h2>What went wrong tonight</h2>
     <ul class="rows wrong" id="wrong"><li><span class="sk w80"></span></li></ul>
   </section>
@@ -123,7 +129,7 @@
 </main>
 <script type="module">
   // What to show comes from web/page.js; this script only puts it on the page and refreshes it.
-  import { SUNSET, beforeNight, bombsHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
+  import { SUNSET, beforeNight, bombsHtml, dismissedHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
 
   var LOG_LINES = 30;
   var expanded = false;
@@ -153,6 +159,8 @@
     $('more').textContent = 'and ' + rows.hidden + ' more';
   }
 
+  function drawDismissed(r) { $('dismissed').innerHTML = dismissedHtml(r, openedIn('dismissed')); }
+
   function drawWrong(r) { $('wrong').innerHTML = wrongHtml(r, openedIn('wrong')); }
 
   // ---------- page ----------
@@ -163,6 +171,7 @@
     drawCountdown(r);
     drawNight(r.ticks);
     drawBombs(r);
+    drawDismissed(r);
     drawWrong(r);
     $('n-repos').textContent = (r.repos || {}).checked || 0;
     $('n-bombs').textContent = (r.found || []).length;

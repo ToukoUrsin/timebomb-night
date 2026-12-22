@@ -172,7 +172,8 @@ test('regate first checks earlier Node-offset groups under libfaketime: a dismis
   assert.deepEqual(report.dismissed, [{ repo: JOB.repo, ...dismissed }]);
   const markdown = renderMarkdown(report, 'opening');
   assert.match(markdown, /## Dismissed: failed only under the Node Date offset, passed under libfaketime \(1\)/);
-  assert.match(markdown, /\| acme\/pki\.js \| test\/b\.js \| 2027-01-01 \| 1 \| `node offset cmd` \| `faketime cmd` \|/);
+  assert.match(markdown, /\| acme\/pki\.js \| test\/b\.js \| 2027-01-01 \| 1 \|\n/);
+  assert.match(markdown, /- acme\/pki\.js test\/b\.js, 2027-01-01\n {2}- Node offset: `node offset cmd`\n {2}- libfaketime: `faketime cmd`/);
   assert.ok(markdown.includes(`| libfaketime: \`${reproduce}\` |`));
   assert.match(markdown, /unconfirmed \(not checked under libfaketime: \/x\.so does not exist\)/);
 

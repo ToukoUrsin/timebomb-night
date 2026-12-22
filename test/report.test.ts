@@ -188,6 +188,31 @@ test('long reasons are short in the report and the markdown; the full text is ke
   assert.deepEqual(readReportJson(json).refused, written.data?.refused);
 });
 
+/** A dismissed record of expressjs/session test/session.js at a date; its commands name the date. */
+const dismissedAt = (date: string, testIds = ['a', 'b']) => ({
+  repo: 'expressjs/session', file: 'test/session.js', date: `${date}T00:00:00.000Z`, testIds,
+  nodeCommand: `TBN_NOW=${date} node --test test/session.js`, faketimeCommand: `FAKETIME='@${date}' node --test test/session.js`, reason: 'passed under libfaketime',
+});
+
+test('the Dismissed table has one row per repo and test file, with its dates and the earliest date\'s commands listed under it', () => {
+  const dismissed = [dismissedAt('2038-01-19'), dismissedAt('2027-01-01'), dismissedAt('2030-01-01', ['b', 'c']), dismissedAt('2028-02-29'),
+    { ...dismissedAt('2027-01-01'), repo: 'a/a', file: '', nodeCommand: 'npm test', faketimeCommand: 'faketime npm test' }];
+  const data = readReportJson({ generatedAt: '2026-12-21T07:24:00Z', dismissed });
+  assert.equal(data.dismissed.length, 5, 'report.json keeps every date');
+  const md = renderMarkdown(data, 'Opening.');
+  assert.ok(md.includes('## Dismissed: failed only under the Node Date offset, passed under libfaketime (2)'));
+  assert.ok(md.includes('| Repo | Test file | Dates checked | Tests |'));
+  assert.ok(md.includes('| expressjs/session | test/session.js | 2027-01-01, 2028-02-29, 2030-01-01, 2038-01-19 | 3 |'));
+  assert.ok(md.includes('| a/a | the suite | 2027-01-01 | 2 |'));
+  assert.equal(md.match(/test\/session\.js/g)?.length, 4, 'the row, the list entry and its two commands');
+  assert.ok(md.includes([
+    '- expressjs/session test/session.js, 2027-01-01',
+    '  - Node offset: `TBN_NOW=2027-01-01 node --test test/session.js`',
+    "  - libfaketime: `FAKETIME='@2027-01-01' node --test test/session.js`",
+  ].join('\n')));
+  assert.ok(!md.includes('2038-01-19 node'));
+});
+
 test('an exit-code suite\'s group reads back as suite-level and is marked so in every table', () => {
   const found = { repo: 'a/a', group: 'npm test@2027-01-01', testIds: ['npm test'], firstFailingDate: '2026-12-31T00:00:00.000Z', daysOfWarning: 10, suiteLevel: true };
   const data = readReportJson({ generatedAt: '2026-12-21T07:24:00Z', found: [found], refused: [{ repo: 'a/a', group: 'npm test@2027-01-01', suiteLevel: true, rule: 'b policy' }] });
