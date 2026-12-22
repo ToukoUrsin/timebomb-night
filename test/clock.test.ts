@@ -441,6 +441,8 @@ test('suiteFailures gives each failing test its message and stack, cut to 40 lin
 
   const junit = '<testcase classname="t" name="a"><failure message="assert 1 &lt; 0">def test_a():\n&gt;   assert 1 &lt; 0</failure></testcase><testcase classname="t" name="b"/>';
   assert.deepEqual(suiteFailures('junit', junit).details, { 't::a': 'assert 1 < 0\ndef test_a():\n>   assert 1 < 0' });
+  const collection = '<testcase classname="" name="tests.test_reports"><error message="collection failure">tests/test_reports.py:3: in &lt;module&gt;\n    import freezegun\nE   ModuleNotFoundError: No module named \'freezegun\'</error></testcase>';
+  assert.deepEqual(suiteFailures('junit', collection).failures, ["collection failure: ModuleNotFoundError: No module named 'freezegun'"], 'the first collection error line');
 
   const tap = [
     '# Subtest: certs',

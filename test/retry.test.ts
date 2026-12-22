@@ -8,7 +8,7 @@ import { classifyFailure, failureOf, failureReason } from '../src/failures.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import { renderMarkdown, writeReport } from '../src/report.ts';
-import { MAX_RETRIES, retriesDue, retriesOf, retryFailed } from '../src/retry.ts';
+import { MAX_RETRIES, permanentReason, recheckFailed, rechecksDue, retriesDue, retriesOf, retryFailed } from '../src/retry.ts';
 import { JOB, fakeTools } from './fixtures/fake-crew.ts';
 
 const ENOSPC = "install failed (exit 1): [Errno 28] No space left on device: '/data/work/venvs'";
@@ -110,4 +110,41 @@ test('infrastructure failures get at most 2 retries; code failures none; the rep
   const markdown = renderMarkdown(data, 'A night.');
   assert.match(markdown, /Could not set up tonight \(infrastructure, not counted as checked\): 1, acme\/pki\.js \(no disk space\)/);
   assert.match(markdown, /acme\/pki\.js retry 1: failed; acme\/pki\.js retry 2: failed/);
+});
+
+test('a recheck leaves permanent reasons alone: no manifest, a service, a Rust or C toolchain', () => {
+  assert.equal(permanentReason('no package.json, pyproject.toml, setup.py, setup.cfg or requirements*.txt'), 'no manifest');
+  assert.equal(permanentReason('no test passes today: MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017'), 'needs a service');
+  assert.equal(permanentReason('install failed (exit 1): maturin failed: build-wheel'), 'needs a Rust or C toolchain');
+  assert.equal(permanentReason("ERROR: Package 'icalendar' requires a different Python: 3.11.2 not in '>=3.12'"), undefined);
+  assert.equal(permanentReason('no test passes today (0 passed, 1 failed): collection failure'), undefined);
+});
+
+test('once per build, failed and cannot-run repos run again from the first step through the whole crew', async () => {
+  const { dir, deps, failWith, heal } = crew();
+  const good = deps.tools.traveller;
+  const runs = { ...JOB, repo: 'acme/runs' };
+  const service = { ...JOB, repo: 'acme/mongo' };
+  failWith("install failed (exit 1): ERROR: Package 'x' requires a different Python: 3.11.2 not in '>=3.12'");
+  assert.equal(await runRepo(JOB, deps), 'failed');
+  deps.tools.traveller = async (job) => ({ ...(await good(job)), cannotRun: 'no test passes today (0 passed, 1 failed): collection failure' });
+  assert.equal(await runRepo(runs, deps), 'cannot-run');
+  deps.tools.traveller = async (job) => ({ ...(await good(job)), cannotRun: 'the runner gave no results: MongoNetworkError ECONNREFUSED 127.0.0.1:27017' });
+  assert.equal(await runRepo(service, deps), 'cannot-run');
+  heal();
+
+  const jobs = [JOB, runs, service];
+  assert.deepEqual(rechecksDue(jobs, deps.ledger, 'b1').map((j) => j.repo), [JOB.repo, runs.repo], 'a service stays as it is');
+  deps.build = 'b1';
+  const outcomes = await recheckFailed(jobs, deps);
+  assert.deepEqual(outcomes, [{ repo: JOB.repo, attempt: 1, result: 'done', recheck: 'b1' }, { repo: runs.repo, attempt: 1, result: 'done', recheck: 'b1' }]);
+  assert.equal(deps.ledger.job(runs.repo)?.status, 'done');
+  assert.ok(deps.ledger.has(`outcome:${runs.repo}:test/a.js`) || deps.ledger.entries(`outcome:${runs.repo}:`).length > 0, 'the whole crew ran: bombs decided');
+  assert.deepEqual(await recheckFailed(jobs, deps), [], 'once per build');
+
+  const { data } = await writeReport({ ledger: deps.ledger, eventsPath: deps.log.eventsPath, dir: join(dir, 'runs'), log: deps.log, now: deps.now });
+  assert.ok(data);
+  assert.deepEqual(data.retries.map((r) => [r.repo, r.recheck]), [[JOB.repo, 'b1'], [runs.repo, 'b1']]);
+  assert.match(renderMarkdown(data, 'A night.'), /acme\/runs recheck for build b1: done/);
+  assert.deepEqual(data.repos.cannotRun.map((r) => r.repo), [service.repo]);
 });

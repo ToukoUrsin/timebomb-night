@@ -79,6 +79,8 @@ export interface SuitePlan {
   step?: string;
   /** The package script that makes files the suite imports: it runs once after each install of this plan. */
   build?: string;
+  /** The Python uv makes the venv with, when the image's own one does not satisfy the project's requires-python. */
+  python?: { version: string; reason: string };
 }
 
 export type Detection = { plan: SuitePlan; reason?: undefined } | { plan: null; reason: string };
@@ -86,6 +88,8 @@ export type Detection = { plan: SuitePlan; reason?: undefined } | { plan: null; 
 export interface DetectOptions {
   /** Where the Python virtual environment goes (outside the git tree); "<dir>/../.timebomb-venv" by default. */
   venv?: string;
+  /** The image's python3 version ("3.11.2"); unknown means it is assumed to satisfy the project. */
+  python?: string;
 }
 
 /** Every reporter but pytest's junit XML comes from a Node runner; an exit-code suite is Node's in a JavaScript repo. */
@@ -313,8 +317,10 @@ export function requirementFiles(dir: string): string[] {
  * Make the venv (with uv when it is there, else python3 -m venv) and define `pipi`, which installs into it; the
  * command after it can call `pipi <args>`.
  */
-export function pipSetup(venv: string): string {
+export function pipSetup(venv: string, version?: string): string {
   const python = shellQuote(`${venv}/bin/python`);
+  // A Python the image lacks: only uv can fetch it, so there is no python3 -m venv fallback.
+  if (version) return `uv venv -q --allow-existing --python ${shellQuote(version)} ${shellQuote(venv)} && pipi() { uv pip install -q --python ${python} "$@"; }`;
   return [
     `if command -v uv >/dev/null 2>&1; then uv venv -q --allow-existing ${shellQuote(venv)} && pipi() { uv pip install -q --python ${python} "$@"; };`,
     `else python3 -m venv ${shellQuote(venv)} && pipi() { ${python} -m pip install -q "$@"; }; fi`,
@@ -328,7 +334,8 @@ export interface InstallFallback {
 }
 
 const npmFallbacks: Array<[pattern: RegExp, fallback: (command: string) => InstallFallback]> = [
-  [/\bERESOLVE\b/, (command) => ({ name: 'legacy peer deps', command: `${command} --legacy-peer-deps` })],
+  [/\bERESOLVE\b|\bEOVERRIDE\b/, (command) => ({ name: 'legacy peer deps', command: `${command} --legacy-peer-deps` })],
+  [/\bEBADENGINE\b/, (command) => ({ name: 'engine strict off', command: `${command} --engine-strict=false` })],
   [/\bEINTEGRITY\b|integrity checksum failed/i, (command) => ({ name: 'clean npm cache', command: `npm cache clean --force && ${command}` })],
   [/Cannot read properties of null/, () => ({ name: 'no package lock', command: 'rm -rf node_modules && npm install --no-package-lock' })],
 ];
@@ -345,7 +352,114 @@ export function installFallback(command: string, output: string, venv: string, t
 }
 
 /** Install these packages into the venv (the retry after a ModuleNotFoundError). */
-export const pipInstall = (venv: string, packages: string[]) => `${pipSetup(venv)} && pipi ${packages.map(shellQuote).join(' ')}`;
+export const pipInstall = (venv: string, packages: string[], version?: string) => `${pipSetup(venv, version)} && pipi ${packages.map(shellQuote).join(' ')}`;
+
+// ---------- requires-python ----------
+
+const REQUIRES_PYTHON = [/^\s*requires-python\s*=\s*["']([^"']+)["']/m, /^\s*python_requires\s*=\s*["']?([^"'\n#]+)/m, /python_requires\s*=\s*["']([^"']+)["']/];
+const PYTHON_FILES = ['pyproject.toml', 'setup.cfg', 'setup.py'];
+/** The Python versions uv is asked for, lowest first. */
+const PYTHON_MINORS = Array.from({ length: 8 }, (_, i) => `3.${i + 8}`);
+
+/** The project's requires-python (pyproject.toml, setup.cfg or setup.py), if it declares one. */
+export function requiresPython(dir: string): string | undefined {
+  for (const file of PYTHON_FILES) {
+    const text = read(join(dir, file));
+    const found = REQUIRES_PYTHON.map((pattern) => pattern.exec(text)?.[1].trim()).find(Boolean);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+const versionParts = (version: string) => version.split('.').map((part) => Number.parseInt(part, 10) || 0);
+
+function compareVersions(a: string, b: string): number {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+
+/** `version` equals `wanted`, where "3.12.*" matches every 3.12 release. */
+function sameVersion(version: string, wanted: string): boolean {
+  if (!wanted.endsWith('.*')) return compareVersions(version, wanted) === 0;
+  const prefix = versionParts(wanted.slice(0, -2));
+  return prefix.every((part, i) => (versionParts(version)[i] ?? 0) === part);
+}
+
+const CLAUSE = /^(~=|==|!=|>=|<=|>|<)?\s*([\d.*]+)$/;
+const COMPARISONS: Record<string, (order: number) => boolean> = { '>=': (o) => o >= 0, '<=': (o) => o <= 0, '>': (o) => o > 0, '<': (o) => o < 0 };
+
+function meetsClause(version: string, clause: string): boolean {
+  const match = CLAUSE.exec(clause.trim());
+  if (!match) return true; // a clause we cannot read never rules a version out
+  const [, op = '==', wanted] = match;
+  if (op === '==') return sameVersion(version, wanted);
+  if (op === '!=') return !sameVersion(version, wanted);
+  if (op === '~=') return compareVersions(version, wanted) >= 0 && sameVersion(version, `${wanted.split('.').slice(0, -1).join('.')}.*`);
+  return COMPARISONS[op](compareVersions(version, wanted));
+}
+
+/** Whether a Python version satisfies a PEP 440 specifier such as ">=3.9,<4". */
+export const satisfiesPython = (version: string, spec: string) => spec.split(',').every((clause) => meetsClause(version, clause));
+
+/** The lowest 3.x that satisfies the specifier, if any. */
+export const lowestPython = (spec: string) => PYTHON_MINORS.find((minor) => satisfiesPython(minor, spec));
+
+/** The Python uv must fetch when the image's `python` does not satisfy the project's requires-python. */
+export function pythonChoice(dir: string, python: string | undefined): SuitePlan['python'] {
+  const spec = requiresPython(dir);
+  if (!spec || !python || satisfiesPython(python, spec)) return undefined;
+  const version = lowestPython(spec);
+  return version ? { version, reason: `the project requires Python ${spec}, the image has ${python}` } : undefined;
+}
+
+// ---------- test dependencies of a missing module ----------
+
+/** Whether the module comes from a test or dev extra: an extra named so, holding a requirement of that name. */
+const TEST_EXTRA = /test|dev/i;
+const TEST_REQUIREMENTS = /^requirements.*test.*\.txt$|^requirements-dev.*\.txt$/i;
+const normalName = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/g, '_');
+/** The distribution name a requirement line starts with. */
+const requirementName = (line: string) => /^\s*([A-Za-z0-9][\w.-]*)/.exec(line)?.[1];
+
+/** Each extra of a pyproject.toml or setup.cfg section with the requirements listed under it. */
+function extraRequirements(lines: string[], quoted: boolean): Map<string, string[]> {
+  const extras = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const line of lines) {
+    const key = /^\s*"?([\w.-]+)"?\s*=(.*)$/.exec(line);
+    if (key) extras.set(key[1], (current = []));
+    const rest = key ? key[2] : line;
+    const items = quoted ? [...rest.matchAll(/["']([^"']+)["']/g)].map((m) => m[1]) : [rest];
+    current?.push(...items.flatMap((item) => requirementName(item) ?? []));
+  }
+  return extras;
+}
+
+function declaredExtras(dir: string): Map<string, string[]> {
+  const pyproject = extraRequirements(sectionLines(read(join(dir, 'pyproject.toml')), '[project.optional-dependencies]'), true);
+  const cfg = extraRequirements(sectionLines(read(join(dir, 'setup.cfg')), '[options.extras_require]'), false);
+  return new Map([...pyproject, ...cfg]);
+}
+
+/** The test and dev requirement files in the repo's root and its requirements/ folder. */
+function testRequirementFiles(dir: string): string[] {
+  const folder = join(dir, 'requirements');
+  const nested = existsSync(folder) && statSync(folder).isDirectory() ? readdirSync(folder).filter((f) => TEST_EXTRA.test(f) && f.endsWith('.txt')).map((f) => `requirements/${f}`) : [];
+  return [...sortNames(readdirSync(dir).filter((file) => TEST_REQUIREMENTS.test(file))), ...sortNames(nested)];
+}
+
+/**
+ * The pip arguments that install the project's test or dev dependencies naming `module` (its test/dev extras, its
+ * requirements*test*.txt and requirements-dev*.txt files), or none when no such file or extra names it.
+ */
+export function testDependencies(dir: string, module: string): string[] {
+  const wanted = normalName(module);
+  const names = (list: string[]) => list.some((name) => normalName(name) === wanted);
+  const extras = [...declaredExtras(dir)].filter(([extra, list]) => TEST_EXTRA.test(extra) && names(list)).map(([extra]) => ['-e', `.[${extra}]`]);
+  const files = testRequirementFiles(dir).filter((file) => names(read(join(dir, file)).split(/\r?\n/).flatMap((line) => requirementName(line) ?? [])));
+  return [...extras.flat(), ...files.flatMap((file) => ['-r', file])];
+}
 
 /** The project itself, editable, with the first of its test extras that installs (then without extras). */
 function projectInstall(dir: string): string {
@@ -353,26 +467,27 @@ function projectInstall(dir: string): string {
   return `{ ${targets.map((target) => `pipi -e ${shellQuote(target)}`).join(' || ')}; }`;
 }
 
-function pythonPlan(dir: string, venv: string): Detection {
+function pythonPlan(dir: string, venv: string, image?: string): Detection {
   const isProject = ['pyproject.toml', 'setup.py', 'setup.cfg'].some((file) => existsSync(join(dir, file)));
   const requirements = requirementFiles(dir);
   if (!isProject && !requirements.length) return { plan: null, reason: 'no package.json, pyproject.toml, setup.py, setup.cfg or requirements*.txt' };
   const args = [...requirements.flatMap((file) => ['-r', file]), 'pytest'].map(shellQuote).join(' ');
-  const install = [pipSetup(venv), `pipi ${args}`, ...(isProject ? [projectInstall(dir)] : [])].join(' && ');
+  const python = pythonChoice(dir, image);
+  const install = [pipSetup(venv, python?.version), `pipi ${args}`, ...(isProject ? [projectInstall(dir)] : [])].join(' && ');
   // The checkout's own code wins over the installed copy, so a fix in a worktree is what gets tested.
   const path = existsSync(join(dir, 'src')) ? 'PYTHONPATH=src ' : '';
-  const python = shellQuote(`${venv}/bin/python`);
-  const test = `${path}PYTHONDONTWRITEBYTECODE=1 ${python} -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`;
+  const venvPython = shellQuote(`${venv}/bin/python`);
+  const test = `${path}PYTHONDONTWRITEBYTECODE=1 ${venvPython} -m pytest -p no:cacheprovider -q --junitxml=${RESULT_XML}`;
   // An unknown option stops pytest before it collects, so it comes first; a missing module shows up after it.
   const fallbacks: Fallback[] = [
     { when: 'unrecognized-args', name: "the repo's pytest addopts dropped (-o addopts=)", test: `${test} -o addopts=`, format: 'junit', resultFile: RESULT_XML },
     { when: 'missing-module', name: 'missing module', venv },
   ];
-  return { plan: { language: 'python', install, test, format: 'junit', resultFile: RESULT_XML, fallbacks } };
+  return { plan: { language: 'python', install, test, format: 'junit', resultFile: RESULT_XML, fallbacks, ...(python && { python }) } };
 }
 
 /** Detect how to install and test the repo cloned in `dir`; `plan` is null with a reason when it cannot tell. */
 export function detectSuite(dir: string, options: DetectOptions = {}): Detection {
   if (existsSync(join(dir, 'package.json'))) return nodePlan(dir);
-  return pythonPlan(dir, options.venv ?? join(dir, '..', '.timebomb-venv'));
+  return pythonPlan(dir, options.venv ?? join(dir, '..', '.timebomb-venv'), options.python);
 }

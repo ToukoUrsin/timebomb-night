@@ -94,8 +94,8 @@ export interface ReportData {
     /** Repos that failed only for an infrastructure reason (src/failures.ts): never counted as checked. */
     couldNotSetUp: Array<{ repo: string; reason: string }>;
   };
-  /** Retries of infrastructure failures (src/retry.ts) and how each ended. */
-  retries: Array<{ repo: string; attempt: number; result: string }>;
+  /** Retries of infrastructure failures and once-per-build rechecks (src/retry.ts) and how each ended. */
+  retries: Array<{ repo: string; attempt: number; result: string; recheck?: string }>;
   found: FoundBomb[];
   fixed: FixedBomb[];
   refused: RefusedBomb[];
@@ -312,7 +312,9 @@ const toRefused = ({ repo, group, attempts, rule, reason, detail, pr, sonarProje
   ({ repo, group, ...suiteLevel(rest), attempts, rule, ...shortReason(reason, detail), ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
 
 const readRetry = (item: unknown) =>
-  isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result) ? { repo: item.repo, attempt: item.attempt, result: item.result } : undefined;
+  isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result)
+    ? { repo: item.repo, attempt: item.attempt, result: item.result, ...(isText(item.recheck) && { recheck: item.recheck }) }
+    : undefined;
 const readCannotRun = (item: unknown) =>
   isObject(item) && isText(item.repo) ? { repo: item.repo, ...withDetail(isText(item.detail) ? item.detail : String(item.reason ?? '')) } : undefined;
 const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isText(item.testId) ? { repo: item.repo, testId: item.testId } : undefined);
@@ -490,7 +492,7 @@ function brokeSection(data: ReportData): string[] {
   const { broke, repos } = data;
   const flaky = broke.flaky.map((f) => `${f.testId} (${f.repo})`).join(', ') || 'none';
   const listed = (items: Array<{ repo: string; reason: string }>) => items.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
-  const retries = data.retries.map((r) => `${r.repo} retry ${r.attempt}: ${brief(r.result)}`).join('; ') || 'none';
+  const retries = data.retries.map((r) => `${r.repo} ${r.recheck ? `recheck for build ${r.recheck}` : `retry ${r.attempt}`}: ${brief(r.result)}`).join('; ') || 'none';
   return [
     '## What broke during the night',
     '',
@@ -501,7 +503,7 @@ function brokeSection(data: ReportData): string[] {
     `- Repos stopped by an error: ${repos.failed.join(', ') || 'none'}; unfinished: ${repos.unfinished.join(', ') || 'none'}`,
     `- Suites that do not run here (skipped, no dates compared): ${listed(repos.cannotRun)}`,
     `- Could not set up tonight (infrastructure, not counted as checked): ${repos.couldNotSetUp.length}, ${listed(repos.couldNotSetUp)}`,
-    `- Retries of infrastructure failures (${data.retries.length}): ${retries}`,
+    `- Retries of infrastructure failures and rechecks of failed or cannot-run repos (${data.retries.length}): ${retries}`,
     `- Records the report could not read (written by another version, or cut short; skipped): ${data.unreadableRecords}`,
     '',
   ];

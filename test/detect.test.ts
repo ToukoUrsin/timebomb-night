@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NPM_TEST, RESULT_JSON, RESULT_XML, detectSuite, isNodeSuite, missingModule, missingRepoFile, nextFallback, nodeTest, pipInstall, pythonExtras, requirementFiles, shellQuote, tapScript, type SuitePlan } from '../src/detect.ts';
+import { NPM_TEST, RESULT_JSON, RESULT_XML, detectSuite, installFallback, isNodeSuite, lowestPython, missingModule, missingRepoFile, nextFallback, nodeTest, pipInstall, pythonExtras, requirementFiles, requiresPython, satisfiesPython, shellQuote, tapScript, testDependencies, type SuitePlan } from '../src/detect.ts';
 
 const EXIT_FALLBACK = { when: 'no-results', name: 'exit code', test: NPM_TEST, format: 'exit' };
 
@@ -17,6 +17,43 @@ function repo(files: Record<string, string>): string {
 }
 
 const pkg = (scripts: Record<string, string>, devDependencies: Record<string, string> = {}) => JSON.stringify({ scripts, devDependencies });
+
+test('requires-python the image does not satisfy makes the venv with uv for the lowest Python that does', () => {
+  assert.deepEqual(['3.11.2', '3.12.0', '3.13.1'].map((v) => satisfiesPython(v, '>=3.12')), [false, true, true]);
+  assert.deepEqual(['3.9', '3.10.4', '3.11'].map((v) => satisfiesPython(v, '>=3.9, <3.11, !=3.10.*')), [true, false, false]);
+  assert.equal(satisfiesPython('3.12.7', '~=3.12'), true);
+  assert.deepEqual([lowestPython('>=3.12'), lowestPython('>3.10,<4'), lowestPython('<3')], ['3.12', '3.11', undefined]);
+
+  const dir = repo({ 'pyproject.toml': '[project]\nname = "icalendar"\nrequires-python = ">=3.12"\n' });
+  assert.equal(requiresPython(dir), '>=3.12');
+  const plan = detectSuite(dir, { venv: '/v', python: '3.11.2' }).plan;
+  assert.deepEqual(plan?.python, { version: '3.12', reason: 'the project requires Python >=3.12, the image has 3.11.2' });
+  assert.match(plan?.install ?? '', /^uv venv -q --allow-existing --python '3\.12' '\/v' && pipi\(\)/);
+  assert.equal(detectSuite(dir, { venv: '/v', python: '3.12.1' }).plan?.python, undefined, 'satisfied: the image\'s own Python');
+  assert.equal(detectSuite(dir, { venv: '/v' }).plan?.python, undefined, 'an unknown image Python is assumed to do');
+  assert.equal(requiresPython(repo({ 'setup.cfg': '[options]\npython_requires = >=3.10\n' })), '>=3.10');
+});
+
+test('npm EBADENGINE installs once more with engine-strict off; EOVERRIDE with legacy peer deps', () => {
+  assert.deepEqual(installFallback('npm ci', 'npm error code EBADENGINE\nnpm error notsup Not compatible with your version of node/npm', '/v'), { name: 'engine strict off', command: 'npm ci --engine-strict=false' });
+  const override = 'npm error code EOVERRIDE\nnpm error Override for sharp@^0.35.6 conflicts with direct dependency';
+  assert.deepEqual(installFallback('npm ci', override, '/v'), { name: 'legacy peer deps', command: 'npm ci --legacy-peer-deps' });
+  assert.equal(installFallback('npm ci --legacy-peer-deps', override, '/v', ['legacy peer deps']), undefined, 'still failing: the failure stands');
+});
+
+test('a missing module listed in a test or dev extra or a test requirements file installs those', () => {
+  const dir = repo({
+    'pyproject.toml': '[project]\nname = "x"\n[project.optional-dependencies]\ntest = [\n  "pytest-django>=4",\n  "freezegun",\n]\ndocs = ["freezegun"]\n',
+    'requirements-dev.txt': 'freezegun==1.5\n',
+    'requirements.txt': 'freezegun\n',
+    'requirements/tests.txt': 'pytest_django\n',
+  });
+  assert.deepEqual(testDependencies(dir, 'freezegun'), ['-e', '.[test]', '-r', 'requirements-dev.txt']);
+  assert.deepEqual(testDependencies(dir, 'pytest_django'), ['-e', '.[test]', '-r', 'requirements/tests.txt']);
+  assert.deepEqual(testDependencies(dir, 'yaml'), []);
+  const cfg = repo({ 'setup.cfg': '[options.extras_require]\ndev =\n    factory-boy\n' });
+  assert.deepEqual(testDependencies(cfg, 'factory_boy'), ['-e', '.[dev]']);
+});
 
 test('Node: the test script picks the runner and its machine reporter', () => {
   assert.deepEqual(nodeTest({ scripts: { test: 'jest --coverage' } }), {

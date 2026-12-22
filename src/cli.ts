@@ -17,7 +17,7 @@ import { numberProblems, writeNumbers } from './numbers.ts';
 import { shownPath } from './paths.ts';
 import { accountFromEnv } from './process.ts';
 import { collectReport, readEvents, replayProblems, writeReport } from './report.ts';
-import { retryFailed } from './retry.ts';
+import { recheckFailed, retryFailed } from './retry.ts';
 import { SonarClient, sonarConfigFromEnv, sonarProjectKey } from './sonar.ts';
 import { beforeDeadline, keepWatch, upstreamHead, watchIntervalMs, withRerunCommit, type WatchOptions } from './watch-mode.ts';
 import { logPickUp, watch } from './watchman.ts';
@@ -73,8 +73,10 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
   const guard = <T>(work: Promise<T>) => (now() < until ? beforeDeadline(work, until, now) : Promise.resolve('deadline' as const));
   // A start first decides the groups refused on old failures, or re-opened and never decided, before any new work.
   if ((await guard(regatePass(deps, { jobs: queue }, `night start: regate of rules ${REGATE_RULE}`))) === 'deadline') return { results, deadline: true };
-  // A start after an infrastructure failure (a full disk, the network) first retries those repos.
-  for (const retried of await retryFailed(queue, deps, { guard })) {
+  // A new build first checks again, once, every repo that failed or could not run; then the infrastructure retries.
+  const rechecked = await recheckFailed(queue, deps, { guard });
+  const again = rechecked.at(-1)?.result === 'deadline' ? rechecked : [...rechecked, ...(await retryFailed(queue, deps, { guard }))];
+  for (const retried of again) {
     if (retried.result === 'deadline') return { results, deadline: true };
     results[retried.repo] = retried.result;
   }

@@ -832,6 +832,22 @@ function startOver(job: RepoJob, deps: CrewDeps, stateDir: string): undefined {
   return undefined;
 }
 
+/** The build a recheck ran a repo again under: its suite runs are keyed apart from the earlier night's. */
+export const freshRunKey = (repo: string) => `fresh-run:${repo}`;
+
+/**
+ * Forget how a failed or cannot-run repo went, so its next run starts from the first step and detects its suite again
+ * (with every fallback there is now), its suite runs keyed by `build` so no earlier result is reused.
+ */
+export function forgetRun(repo: string, deps: CrewDeps, build: string): void {
+  const stateDir = stateDirOf(deps);
+  const journal = journalPath(stateDir, repo);
+  for (const path of [checkpointPath(stateDir, repo), journal, `${journal}.lock`]) rmSync(path, { recursive: true, force: true });
+  for (const key of [cannotRunKey(repo), stepErrorKey(repo), `detect:${repo}`]) deps.ledger.unmark(key);
+  deps.ledger.mark(freshRunKey(repo), build);
+  deps.ledger.saveJob(repo, { status: 'queued', step: 1 });
+}
+
 export interface ResumePoint {
   repo: string;
   step: number;

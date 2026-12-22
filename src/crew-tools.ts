@@ -6,11 +6,11 @@ import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CLOCK_SENSITIVE, NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
 import { TODAY, clockCommandLine, dismissal, fileOf, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
-import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
+import { freshRunKey, testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
 import { coverageRun, type CoverageReport, type CoverageRun } from './coverage.ts';
 import type { Disk } from './disk.ts';
 import { lastCommit } from './watch-mode.ts';
-import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
+import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, requiresPython, testDependencies, type Detection, type SuitePlan } from './detect.ts';
 import { AFTER_FALLBACKS } from './failures.ts';
 import { causedByFix, decide, failingAt, flakyCandidates, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
@@ -225,8 +225,16 @@ export function realTools(options: RealToolsOptions): CrewTools {
       return { plan: { language: job.language ?? 'unknown', install: job.install ?? '', test: job.test, format: job.format, resultFile: job.resultFile } };
     }
     const key = `detect:${job.repo}`;
-    if (!options.ledger.has(key)) options.ledger.mark(key, detectSuite(repoDir(job), { venv: venv(job) }));
+    if (!options.ledger.has(key)) options.ledger.mark(key, detectSuite(repoDir(job), { venv: venv(job), python: imagePython }));
     return options.ledger.get(key) as Detection;
+  }
+
+  /** The image's python3 version, asked once and only for a repo that declares requires-python. */
+  let imagePython: string | undefined;
+  async function knowPython(dir: string): Promise<void> {
+    if (imagePython || !requiresPython(dir)) return;
+    const result = await run({ command: 'python3', args: ['--version'] });
+    imagePython = /Python (\d+(?:\.\d+)+)/.exec(`${result.stdout}${result.stderr}`)?.[1];
   }
 
   function plan(job: RepoJob): SuitePlan {
@@ -313,7 +321,8 @@ export function realTools(options: RealToolsOptions): CrewTools {
   /** The traveller's suite runs as units keyed by the repo, its commit and its plan's fallback step. */
   function travelOptions(job: RepoJob, commit: string) {
     const step = plan(job).step;
-    const key = step ? `${commit}~${step}` : commit;
+    const fresh = options.ledger.get(freshRunKey(job.repo));
+    const key = [commit, ...(typeof fresh === 'string' ? [`recheck ${fresh}`] : []), ...(step ? [step] : [])].join('~');
     const suiteOnce: SuiteOnce = (unit, work, describe) => once({ ...unit, role: 'traveller', repo: job.repo, commit: key }, work, { describe });
     return { ...clock, progress: say('traveller', job), once: suiteOnce };
   }
@@ -334,7 +343,10 @@ export function realTools(options: RealToolsOptions): CrewTools {
     let changed: Partial<SuitePlan>;
     if (fallback.when === 'missing-module') {
       const module = missingModule(output) ?? '';
-      await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', module]));
+      // The project's own test or dev dependencies that name the module, when it lists them; else the module itself.
+      const declared = testDependencies(repoDir(job), module);
+      if (declared.length) say('traveller', job)(`installing the test dependencies that list ${module}: ${declared.join(' ')}`, { event: 'suite.test-deps', module });
+      await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', ...(declared.length ? declared : [module])], current.python?.version));
       changed = { step: `${fallback.name} ${module}` };
     } else if (fallback.when === 'missing-build') {
       await build(job, repoDir(job), 'traveller', fallback.script);
@@ -402,8 +414,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
     await droppedBroken(job, 'traveller', 'HEAD');
     if (!existsSync(dir)) await clone(job, dir);
     else if (job.commit && (await commitOf(dir)) !== job.commit) await moveToUpstream(dir);
+    await knowPython(dir);
     const detected = detection(job);
     if (!detected.plan) return { skipped: detected.reason };
+    const { python } = detected.plan;
+    if (python) say('traveller', job)(`Python ${python.version} from uv: ${python.reason}`, { event: 'python.version', version: python.version, reason: python.reason });
     await install(job, dir, 'traveller');
     return dir;
   }

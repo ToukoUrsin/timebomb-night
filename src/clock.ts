@@ -315,14 +315,22 @@ function jestFailures(text: string, root?: string): Failure[] {
 }
 
 const JUNIT_FAILURE = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/;
+/** The first "E   ..." line of a pytest traceback: what went wrong. */
+const PYTEST_ERROR_LINE = /^E\s+(\S.*)$/m;
+
+/** pytest's bare "collection failure" with the traceback's first error line, so the reason says what failed. */
+function junitMessage(message: string, body: string): string {
+  const error = message === 'collection failure' ? PYTEST_ERROR_LINE.exec(body)?.[1].trim() : undefined;
+  return error ? `${message}: ${error}` : message;
+}
 
 function junitFailures(text: string): Failure[] {
   return [...text.matchAll(TESTCASE)].flatMap((match) => {
     const failure = JUNIT_FAILURE.exec(match[2] ?? '');
     if (!failure) return [];
     const attrs = xmlAttrs(match[1]);
-    const message = xmlAttrs(failure[2]).message ?? 'failed';
     const body = decodeXml(failure[3] ?? '').trim();
+    const message = junitMessage(xmlAttrs(failure[2]).message ?? 'failed', body);
     return [{ id: testKey(attrs.classname, attrs.name ?? ''), message, detail: [message, body].filter(Boolean).join('\n') }];
   });
 }
