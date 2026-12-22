@@ -29,6 +29,6 @@ swap_size_mb = 2048
     grace_period = "20s"
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "1024mb"
-  cpus = 1
+  size = "shared-cpu-2x"
+  memory = "2048mb"
+  cpus = 2
