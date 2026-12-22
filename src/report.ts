@@ -10,7 +10,7 @@ import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
 import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
 import { groupInterruptions, type WrongGroup } from './interruptions.ts';
-import { isJob, writeJsonAtomic, type JobRecord, type Ledger } from './ledger.ts';
+import { Ledger, isJob, readJson, writeJsonAtomic, type JobRecord } from './ledger.ts';
 import type { LogEvent, RunLog } from './log.ts';
 import type { SonarFinding } from './solve.ts';
 
@@ -514,6 +514,17 @@ export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = ne
     wrong: groupInterruptions(events),
     unreadableRecords: skipped.count,
   };
+}
+
+/**
+ * The report's data as every reader builds it (the report command, the page, numbers.json): the ledger in `stateDir`
+ * and the events (the ledger's history, the night log for an older ledger) when there is a ledger, else runs/report.json;
+ * undefined when there is neither.
+ */
+export function reportData(stateDir: string | undefined, runsDir: string, events: LogEvent[], now: Date = new Date()): ReportData | undefined {
+  if (stateDir && existsSync(stateDir)) return collectReport(new Ledger({ dir: stateDir }), events, now);
+  const written = readJson<unknown>(join(runsDir, 'report.json'), undefined);
+  return written === undefined ? undefined : readReportJson(written);
 }
 
 // ---------- report.json of any version ----------

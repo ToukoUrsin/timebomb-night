@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { main } from '../src/cli.ts';
 import { Ledger, writeJsonAtomic } from '../src/ledger.ts';
 import { createRunLog } from '../src/log.ts';
 import { eventTicks, isLocal, nightServer } from '../src/server.ts';
@@ -78,18 +79,61 @@ test('an interruption is a short line for the page, with the full line as its de
   });
 });
 
-test('the written report.json wins over the live numbers; /api/events pages by line', async () => {
+test('the written report.json gives the opening, never the numbers (a stale one cannot hide the ledger); /api/events pages by line', async () => {
   await withServer({}, async (base, root) => {
     night(root);
     writeJsonAtomic(join(root, 'runs', 'report.json'), { opening: 'A quiet night.', found: [] });
     const report = await getJson(`${base}/api/report`);
     assert.equal(report.final, true);
     assert.equal(report.opening, 'A quiet night.');
-    assert.deepEqual(report.found, []);
+    assert.deepEqual(report.found.map((b: { group: string }) => b.group), ['test/cert.js@2027-01-01']);
     const page = await getJson(`${base}/api/events?since=3`);
     assert.equal(page.next, 4);
     assert.deepEqual(page.events.map((e: { message: string }) => e.message), ['picked up again from step 2 of 7 (acme/pki)']);
     assert.equal((await fetch(`${base}/nope`)).status, 404);
+  });
+});
+
+/** The real machine's shape: an older ledger with no history file, its decisions and dismissals only in the night log, and a stale report.json. */
+function olderNight(root: string): void {
+  const ledger = new Ledger({ dir: join(root, 'state') });
+  ledger.saveJob('acme/pki', { status: 'done', step: 7 });
+  ledger.saveJob('acme/cookie', { status: 'failed', step: 2, detail: { error: 'workflow failed' } });
+  ledger.saveJob('acme/big', { status: 'failed', step: 1, detail: { error: 'npm ERR! ENOSPC: no space left' } });
+  ledger.saveJob('acme/py', { status: 'cannot-run', step: 1, detail: { reason: 'no Node suite' } });
+  const log = createRunLog({ dir: join(root, 'runs'), now: () => new Date('2026-12-21T18:00:00Z') });
+  log.write('gatekeeper', 'acme/pki: test/a.js@2027-01-01 fixed and merged (https://github.com/us/pki/pull/2, quality gate OK, 1 attempt)',
+    { repo: 'acme/pki', group: 'test/a.js@2027-01-01', status: 'fixed' });
+  log.write('gatekeeper', 'acme/cookie: test/c.js@2028-02-29 fixed and merged (https://github.com/us/cookie/pull/1, quality gate OK, 1 attempt)',
+    { repo: 'acme/cookie', group: 'test/c.js@2028-02-29', status: 'fixed' });
+  log.write('traveller', 'acme/session: test/s.js at 2027-01-01 dismissed: failed only under the Node Date offset',
+    { repo: 'acme/session', event: 'confirm.dismissed', file: 'test/s.js', date: '2027-01-01T00:00:00.000Z' });
+  log.write('crew', 'acme/cookie: recheck for build b1: done', { event: 'retry.done', repo: 'acme/cookie', attempt: 1, result: 'done', recheck: 'b1' });
+  writeJsonAtomic(join(root, 'runs', 'report.json'), { opening: 'Old.', fixed: [], dismissed: [], repos: { failed: ['acme/cookie'] } });
+}
+
+const lists = (r: any) => ({
+  fixed: r.fixed.map((f: { repo: string; group: string; pr: unknown }) => [f.repo, f.group, f.pr]),
+  dismissed: r.dismissed.map((d: { repo: string; file: string }) => [d.repo, d.file]),
+  failed: r.repos.failed,
+  couldNotSetUp: r.repos.couldNotSetUp.map((c: { repo: string }) => c.repo),
+  cannotRun: r.repos.cannotRun.map((c: { repo: string }) => c.repo),
+});
+
+test('/api/report and the report command build the same lists from an older ledger and its night log', async () => {
+  await withServer({}, async (base, root) => {
+    olderNight(root);
+    const before = lists(await getJson(`${base}/api/report`));
+    assert.deepEqual(before, {
+      fixed: [['acme/pki', 'test/a.js@2027-01-01', { number: 2, url: 'https://github.com/us/pki/pull/2' }], ['acme/cookie', 'test/c.js@2028-02-29', { number: 1, url: 'https://github.com/us/cookie/pull/1' }]],
+      dismissed: [['acme/session', 'test/s.js']],
+      failed: [],
+      couldNotSetUp: ['acme/big'],
+      cannotRun: ['acme/py'],
+    }, 'not the stale report.json');
+    assert.equal(await main(['report'], { root, env: {}, out: () => undefined, now: () => new Date('2026-12-21T20:00:00Z') }), 0);
+    assert.deepEqual(lists(JSON.parse(readFileSync(join(root, 'runs', 'report.json'), 'utf8'))), before);
+    assert.deepEqual(lists(await getJson(`${base}/api/report`)), before);
   });
 });
 

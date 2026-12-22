@@ -11,7 +11,7 @@ import { withDetail } from './brief.ts';
 import { CREW_STEPS } from './crew.ts';
 import { Ledger, readJson } from './ledger.ts';
 import { formatLine, type LogEvent } from './log.ts';
-import { collectReport, readEvents, readReportJson } from './report.ts';
+import { collectReport, readEvents, reportData } from './report.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const LOG_LINES = 50;
@@ -60,23 +60,28 @@ function interruption(line: string): { text: string; detail?: string } {
   return { text: reason, ...(detail && { detail }) };
 }
 
-/** What the page shows: runs/report.json when the night wrote one, on top of the live numbers from the ledger. */
+/** What the written runs/report.json adds to the numbers: its opening, and its error when only a minimal one was written. */
+const wordsOf = ({ opening, error, detail }: Record<string, unknown>) => ({ opening, error, detail });
+
+/**
+ * What the page shows: the numbers built exactly as the report command builds them (src/report.ts reportData), so a
+ * stale report.json never shows; the written report adds only its opening (and error), and marks the report final.
+ */
 export function liveReport(root: string, now: Date): Record<string, unknown> {
-  const ledger = new Ledger({ dir: join(root, 'state') });
-  const events = readEvents(join(root, 'runs', 'events.jsonl'));
+  const [stateDir, runsDir] = [join(root, 'state'), join(root, 'runs')];
+  const ledger = new Ledger({ dir: stateDir });
+  const events = readEvents(join(runsDir, 'events.jsonl'));
   const running = ledger.jobs().find((job) => job.status === 'running');
-  const live = {
-    ...collectReport(ledger, events, now),
+  const written = readJson<Record<string, unknown> | undefined>(join(runsDir, 'report.json'), undefined);
+  return {
+    ...(reportData(stateDir, runsDir, events, now) ?? collectReport(ledger, events, now)),
+    ...(written && wordsOf(written)),
     current: running ? { repo: running.repo, step: running.step, of: CREW_STEPS.length } : null,
     ticks: eventTicks(events),
     log: events.slice(-LOG_LINES).map(formatLine),
     interruptions: events.filter((event) => INTERRUPTIONS.has(String(event.data?.event))).map((event) => interruption(formatLine(event))),
-    final: false,
+    final: written !== undefined,
   };
-  const written = readJson<Record<string, unknown> | undefined>(join(root, 'runs', 'report.json'), undefined);
-  if (!written) return live;
-  // A minimal report (written after an error) claims nothing, so the live numbers stay; any other is read as this version reads it.
-  return { ...live, ...written, ...(written.error ? {} : readReportJson(written)), final: true };
 }
 
 /** Event lines from line number `since` on, and the number to ask from next time. */

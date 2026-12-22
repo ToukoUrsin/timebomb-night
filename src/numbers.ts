@@ -1,12 +1,12 @@
 // numbers.json: the one source of every number shown in the README, the page and the film. It is read from the
 // same source as the report: the ledger (state/) and runs/events.jsonl, else runs/report.json when there is no
 // ledger; the README's results section is then written from it.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Ledger, writeJsonAtomic } from './ledger.ts';
+import { writeJsonAtomic } from './ledger.ts';
 import type { LogEvent } from './log.ts';
 import { shownPath } from './paths.ts';
-import { collectReport, readEvents, readReportJson, type ReportData } from './report.ts';
+import { readEvents, reportData, type ReportData } from './report.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -170,17 +170,11 @@ export interface NumbersPaths {
   readmePath: string;
 }
 
-/** The report's data: from the ledger when there is one, else from runs/report.json. */
-function reportData(paths: NumbersPaths, events: LogEvent[]): ReportData {
-  if (paths.stateDir && existsSync(paths.stateDir)) return collectReport(new Ledger({ dir: paths.stateDir }), events);
-  const reportPath = join(paths.runsDir, 'report.json');
-  if (!existsSync(reportPath)) throw new Error(`${shownPath(reportPath)} is missing: run "node src/cli.ts report" first`);
-  return readReportJson(JSON.parse(readFileSync(reportPath, 'utf8')));
-}
-
 export function writeNumbers(paths: NumbersPaths): Numbers {
   const events = readEvents(join(paths.runsDir, 'events.jsonl'));
-  const numbers = collectNumbers(reportData(paths, events), events);
+  const data = reportData(paths.stateDir, paths.runsDir, events);
+  if (!data) throw new Error(`${shownPath(join(paths.runsDir, 'report.json'))} is missing: run "node src/cli.ts report" first`);
+  const numbers = collectNumbers(data, events);
   writeJsonAtomic(paths.jsonPath, numbers);
   const readme = readFileSync(paths.readmePath, 'utf8');
   writeFileSync(paths.readmePath, replaceSection(readme, renderNumbers(JSON.parse(readFileSync(paths.jsonPath, 'utf8')) as Numbers)));
