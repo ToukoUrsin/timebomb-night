@@ -1,5 +1,5 @@
-// "What went wrong", grouped by cause: each run of crashes with one cause is one line (its count, its times and how it
-// ended), the watchman's planned kills are one line and the developer's redeploys are one line. The raw stop and
+// "What went wrong", grouped by cause: the runs of crashes with one cause are one line (their count, their times and how
+// each ended), the watchman's planned kills are one line and the developer's redeploys are one line. The raw stop and
 // pick-up lines stay in the report as they were; this is the version a reader takes in at a glance.
 import type { LogEvent } from './log.ts';
 
@@ -51,20 +51,45 @@ function crashCause(stop: LogEvent, window: LogEvent[]): Pick<Episode, 'cause' |
   return { cause: 'crash', how };
 }
 
-function episodeLabel(e: Episode): string {
-  if (e.cause === 'disk-full') return 'Disk full (ENOSPC)';
-  const where = [e.repo, e.tests && `${e.tests.toLocaleString('en-US')} tests`].filter(Boolean).join(', ');
-  if (e.cause === 'out-of-memory') return `Out of memory${where ? ` (${where})` : ''}`;
-  return `Crashed (${[e.how, e.repo].filter(Boolean).join(', ')})`;
+const CAUSE_NAME: Record<Episode['cause'], string> = { 'disk-full': 'Disk full (ENOSPC)', 'out-of-memory': 'Out of memory', crash: 'Crashed' };
+
+/** Where a crash run happened: the repo and its tests for memory, how and where for a plain crash. */
+function whereOf(e: Episode): string {
+  if (e.cause === 'disk-full') return '';
+  if (e.cause === 'out-of-memory') return [e.repo, e.tests && `${e.tests.toLocaleString('en-US')} tests`].filter(Boolean).join(', ');
+  return [e.how, e.repo].filter(Boolean).join(', ');
 }
 
-function episodeLine(e: Episode): WrongGroup {
-  const ending = [
+/** The cause of crash runs of one cause, with every distinct place they happened. */
+function causeLabel(runs: Episode[]): string {
+  const where = [...new Set(runs.map(whereOf).filter(Boolean))];
+  return `${CAUSE_NAME[runs[0].cause]}${where.length ? ` (${where.join('; ')})` : ''}`;
+}
+
+const crashes = (n: number) => plural(n, 'crash', 'crashes');
+
+/** How a crash run ended: ", picked up again" or ", then the watchman stopped the night", with a quarantine or restart. */
+function endingOf(e: Episode): string {
+  return [
     e.stoppedNight ? `, then the watchman stopped the night${e.stoppedNight === 'deadline' ? ' (the deadline had passed)' : ''}` : ', picked up again',
     e.quarantined && `; ${e.quarantined} quarantined`,
     e.restarted && `; restarted ${hhmm(e.restarted)}`,
   ].filter(Boolean).join('');
-  return { cause: e.cause, count: e.times.length, times: e.times, text: `${episodeLabel(e)} ${span(e.times)}: ${plural(e.times.length, 'crash', 'crashes')}${ending}` };
+}
+
+/** One line for every crash run of one cause: each run's time range, the total, and how each run ended. */
+function causeLine(runs: Episode[]): WrongGroup {
+  const times = runs.flatMap((e) => e.times);
+  const head = `${causeLabel(runs)} ${runs.map((e) => span(e.times)).join(' and ')}: ${crashes(times.length)}`;
+  const endings = runs.length === 1 ? endingOf(runs[0]) : ` (${runs.map((e) => `${span(e.times)}: ${crashes(e.times.length)}${endingOf(e)}`).join(' / ')})`;
+  return { cause: runs[0].cause, count: times.length, times, text: `${head}${endings}` };
+}
+
+/** The crash runs grouped by cause, in the order each cause first happened. */
+function byCause(episodes: Episode[]): Episode[][] {
+  const runs = new Map<Episode['cause'], Episode[]>();
+  for (const e of episodes) runs.set(e.cause, [...(runs.get(e.cause) ?? []), e]);
+  return [...runs.values()];
 }
 
 /** Walks the events once, keeping the crash runs, the kills and the redeploys. */
@@ -131,16 +156,23 @@ const killsLine = (kills: string[], resumed: number): WrongGroup => ({
   text: `Planned kills by the watchman (chaos): ${kills.length}, ${resumed >= kills.length ? 'every one resumed' : `${resumed} resumed`} (${kills.map(hhmm).join(', ')})`,
 });
 
-const redeploysLine = (times: string[]): WrongGroup => ({
-  cause: 'redeploy', count: times.length, times, text: `Redeploys by the developer: ${times.length} (${times.map(hhmm).join(', ')})`,
-});
+/** Restarts closer than this to the one before are the same deploy (a deploy restarts the machine more than once). */
+const SAME_DEPLOY_MS = 3 * 60_000;
 
-/** The interruptions of the night grouped by cause: the crash runs in the order they happened, then the kills, then the redeploys. */
+/** The first restart of each deploy. */
+const deploys = (restarts: string[]) => restarts.filter((ts, i) => i === 0 || Date.parse(ts) - Date.parse(restarts[i - 1]) >= SAME_DEPLOY_MS);
+
+function redeploysLine(restarts: string[]): WrongGroup {
+  const times = deploys(restarts);
+  return { cause: 'redeploy', count: times.length, times, text: `Redeploys by the developer: ${times.length} (${times.map(hhmm).join(', ')})` };
+}
+
+/** The interruptions of the night grouped by cause: the crash runs, one line per cause in the order they happened, then the kills, then the redeploys. */
 export function groupInterruptions(events: LogEvent[]): WrongGroup[] {
   const night = new Night();
   events.forEach((event, i) => night.read(event, i, events));
   return [
-    ...night.episodes.map(episodeLine),
+    ...byCause(night.episodes).map(causeLine),
     ...(night.kills.length ? [killsLine(night.kills, night.resumed)] : []),
     ...(night.redeploys.length ? [redeploysLine(night.redeploys)] : []),
   ];

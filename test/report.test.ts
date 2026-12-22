@@ -30,7 +30,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   const { data } = written;
   assert.ok(data);
   assert.equal(data.unreadableRecords, 0);
-  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], failedReasons: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.found.map((b) => [b.group, b.testIds, b.firstFailingDate, b.daysOfWarning, b.tonight]), [
     ['test/a.js@2027-01-01', ['test/a.js::t1'], '2026-12-31T00:00:00.000Z', 10, true],
     ['test/b.js@2027-01-01', ['test/b.js::t2'], '2026-12-31T00:00:00.000Z', 10, true],
@@ -133,7 +133,7 @@ test('a ledger with unknown or partial records: they are skipped and counted, th
   const { data } = written;
   assert.ok(data);
   assert.equal(data.unreadableRecords, 8);
-  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
+  assert.deepEqual(data.repos, { checked: 1, done: 1, failed: [], failedReasons: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.found.map((b) => [b.repo, b.group, b.tonight]), [['a/a', 'test/a.js@2027-01-01', true]]);
   assert.deepEqual(data.fixed.map((b) => [b.group, b.pr?.url, b.qualityGate]), [['test/a.js@2027-01-01', 'https://github.com/us/a/pull/1', 'OK']]);
   assert.deepEqual(data.broke.flaky, [{ repo: 'a/a', testId: 't9' }]);
@@ -159,7 +159,7 @@ test('a report that cannot be written in full is logged and leaves a minimal rep
 
 test('report.json of any shape reads as a report: missing parts are empty, unreadable items are counted', () => {
   const data = readReportJson({ repos: { checked: 2, cannotRun: 'x' }, found: [{ repo: 'a/a' }], refused: [{ repo: 'a/a', group: 'g', rule: 'b policy' }], broke: { stops: 'three' }, unreadableRecords: 1 });
-  assert.deepEqual(data.repos, { checked: 2, done: 0, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
+  assert.deepEqual(data.repos, { checked: 2, done: 0, failed: [], failedReasons: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.refused, [{ repo: 'a/a', group: 'g', attempts: 0, rule: 'b policy', reason: undefined }]);
   assert.equal(data.broke.stops, 0);
   assert.equal(data.unreadableRecords, 3);
@@ -280,13 +280,58 @@ test('the latest decision per group and commit comes from the ledger history; a 
 test('a repo that failed and later finished a recheck is done, its earlier failure kept under retries', () => {
   const { ledger, log } = regatedNight();
   const data = collectReport(ledger, readEvents(log.eventsPath), NOW());
-  assert.deepEqual(data.repos, { checked: 2, done: 2, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
+  assert.deepEqual(data.repos, { checked: 2, done: 2, failed: [], failedReasons: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
   assert.deepEqual(data.retries, [{ repo: COOKIE, attempt: 1, result: 'done', recheck: 'b1', before: 'workflow failed' }]);
   assert.match(renderMarkdown(data, 'Opening.'), /salesforce\/tough-cookie recheck for build b1: done \(before: workflow failed\)/);
 
   const silent = collectReport(ledger, [], NOW());
   assert.deepEqual(silent.repos.failed, [], 'the history alone says it finished');
   assert.deepEqual(silent.retries, [{ repo: COOKIE, attempt: 1, result: 'done', before: 'workflow failed' }]);
+});
+
+const SESSION = 'expressjs/session';
+const CRONITER = 'pallets-eco/croniter';
+const dismissal = (repo: string, file: string, reason: string) =>
+  ({ repo, file, date: '2027-01-01T00:00:00.000Z', testIds: [`${file}::t`], nodeCommand: 'node', faketimeCommand: 'faketime', reason });
+
+/** The shapes of the real ledger: refusals of groups whose test files were dismissed later, failed and cannot-run repos. */
+function supersededNight() {
+  const { root, ledger, log } = regatedNight();
+  ledger.mark(`found:${SESSION}`, [foundAt('test/session.js@2027-01-01')]);
+  ledger.mark(`found:${CRONITER}`, [foundAt('src/croniter/tests/test_croniter.py@2027-01-01')]);
+  ledger.append({ kind: 'decision', repo: SESSION, group: 'test/session.js@2027-01-01', status: 'refused', attempts: 1, rule: 'error', reason: 'sonar-scanner failed', commit: 'ddddddd4' });
+  ledger.append({ kind: 'dismissed', ...dismissal(SESSION, 'test/session.js', 'failed only under the Node Date offset') });
+  ledger.mark(`outcome:${CRONITER}:src/croniter/tests/test_croniter.py@2027-01-01`, { repo: CRONITER, group: 'src/croniter/tests/test_croniter.py@2027-01-01', status: 'refused', attempts: 1 });
+  ledger.mark(`dismissed:${CRONITER}`, [dismissal(CRONITER, 'src/croniter/tests/test_croniter.py', 'clock-sensitive: fails at any date after today, not a dated bomb')]);
+  ledger.saveJob('garrytan/gstack', { status: 'failed', step: 2, detail: { error: 'install failed: bun not found\nstack' } });
+  ledger.saveJob('sdispater/pendulum', { status: 'cannot-run', step: 3, detail: { reason: 'the runner gave no results (crashed): rust missing' } });
+  return { root, ledger, log };
+}
+
+test('a dismissal of a repo and test file supersedes the earlier refusals of its groups; counts read only confirmed, not dismissed bombs', () => {
+  const { ledger, log } = supersededNight();
+  const data = collectReport(ledger, readEvents(log.eventsPath), NOW());
+  assert.deepEqual(data.refused.map((r) => [r.repo, r.group]), [[PKI, 'pkits.spec.ts@2038-01-19'], [PKI, 'constraints.spec.ts@2027-01-01']]);
+  assert.ok(!data.refused.some((r) => r.repo === SESSION || r.repo === CRONITER), 'the dismissals win over the earlier refusals');
+  assert.deepEqual(data.undecided, []);
+  assert.deepEqual(data.dismissed.map((d) => d.repo).sort(), [SESSION, CRONITER].sort());
+  const md = renderMarkdown(data, fallbackOpening(data));
+  assert.match(md, /The clocks went forward on 4 repos and 2 time bomb groups went off\. 2 fixes passed every gate and got merged; 2 did not\./);
+  assert.match(md, /- \*\*2 time bombs confirmed in 1 repo\*\*/);
+  assert.doesNotMatch(md, /\| Refused \| expressjs\/session|\| Found \| expressjs\/session|\| Refused \| pallets-eco\/croniter|no reason given/);
+  assert.match(md, /\| Dismissed \| expressjs\/session \| test\/session\.js \|/);
+  assert.match(md, /- \*\*2 repos could not be set up\*\*\n  - garrytan\/gstack \(install failed: bun not found\)\n  - sdispater\/pendulum \(the runner gave no results \(crashed\): rust missing\)\n/);
+  assert.match(reportFacts(data), /time bomb groups confirmed and not dismissed: 2\nrepos with a confirmed time bomb: 1/);
+});
+
+test('a group decided again after its file was dismissed keeps the decision; the dismissal is gone', () => {
+  const { ledger, log } = regatedNight();
+  ledger.mark(`found:${SESSION}`, [foundAt('test/session.js@2027-01-01')]);
+  ledger.append({ kind: 'dismissed', ...dismissal(SESSION, 'test/session.js', 'failed only under the Node Date offset') });
+  ledger.append({ kind: 'decision', repo: SESSION, group: 'test/session.js@2027-01-01', status: 'refused', attempts: 1, rule: 'b policy', reason: 'date-bump' });
+  const data = collectReport(ledger, readEvents(log.eventsPath), NOW());
+  assert.ok(data.refused.some((r) => r.repo === SESSION));
+  assert.deepEqual(data.dismissed, []);
 });
 
 test('a ledger written before the history: the decisions and dismissals come from the night log', () => {

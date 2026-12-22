@@ -1,6 +1,6 @@
 // The night at a glance and the time bombs in reading order, from a report (runs/report.json or GET /api/report).
 // Plain JavaScript so the morning report (src/report.ts) and the page (web/page.js) count and order alike.
-import { dismissedFiles } from './dismissed.js';
+import { dismissedFiles, isDismissedGroup } from './dismissed.js';
 
 var DAY = 24 * 3600000;
 /** The order of the time bombs list: merged fixes, other fixes, refusals, the rest found, then the dismissed. */
@@ -43,7 +43,8 @@ function dismissedItem(d, generatedAt) {
  * @returns {Array<{ kind: string, repo: string, group: string, firstFailingDate: string, daysOfWarning: number, bomb?: any, decision?: any, dismissed?: any }>}
  */
 export function bombList(r) {
-  var found = (r.found || []).map(function (b) {
+  var live = (r.found || []).filter(function (b) { return !isDismissedGroup(r.dismissed, b); });
+  var found = live.map(function (b) {
     var item = decidedItem(r, b);
     return { kind: item.kind, repo: b.repo, group: b.group, firstFailingDate: b.firstFailingDate, daysOfWarning: b.daysOfWarning, bomb: b, decision: item.decision };
   });
@@ -53,12 +54,27 @@ export function bombList(r) {
   });
 }
 
+/** The time bomb groups confirmed and not dismissed (a dismissal of their repo and test file covers them). */
+export function confirmedBombs(r) {
+  return (r.found || []).filter(function (b) { return !b.unconfirmed && !isDismissedGroup(r.dismissed, b); });
+}
+
+/** The repos that were not checked in full, each with a one-line reason: not set up, stopped by an error, or a suite that does not run here. */
+function notSetUp(repos) {
+  var why = repos.failedReasons || [];
+  var failed = (repos.failed || []).map(function (repo) {
+    var known = why.filter(function (f) { return f.repo === repo; })[0];
+    return { repo: repo, reason: known ? known.reason : 'stopped on an error' };
+  });
+  return (repos.couldNotSetUp || []).concat(failed, repos.cannotRun || []).map(function (c) { return { repo: c.repo, reason: c.reason }; });
+}
+
 /**
  * The top of the report: confirmed time bombs and their repos, merged fixes with their pull requests, dismissed
  * false alarms by kind (one per repo, file and reason), refusals with their reasons and repos that could not be set up.
  */
 export function glance(r) {
-  var confirmed = (r.found || []).filter(function (b) { return !b.unconfirmed; });
+  var confirmed = confirmedBombs(r);
   var dismissed = dismissedOf(r);
   var clockSensitive = dismissed.filter(function (d) { return isClockSensitive(d.reason); }).length;
   return {
@@ -67,7 +83,7 @@ export function glance(r) {
     merged: mergedFixes(r).map(function (f) { return { repo: f.repo, group: f.group, url: (f.pr && f.pr.url) || null }; }),
     dismissed: { total: dismissed.length, shimArtifacts: dismissed.length - clockSensitive, clockSensitive: clockSensitive },
     refused: (r.refused || []).map(function (f) { return { repo: f.repo, group: f.group, reason: f.reason || f.rule || 'no reason given', detail: f.detail }; }),
-    couldNotSetUp: ((r.repos || {}).couldNotSetUp || []).map(function (c) { return { repo: c.repo, reason: c.reason }; }),
+    couldNotSetUp: notSetUp(r.repos || {}),
   };
 }
 

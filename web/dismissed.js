@@ -2,6 +2,17 @@
 // morning report and the page show one row per repo and file: the dates it was checked at, its tests, and the
 // commands of the earliest date. Plain JavaScript so the server (src/report.ts) and the page (web/page.js) group alike.
 
+/** The test file of a group id: "test/session.js@2027-01-01" is "test/session.js". */
+export function groupFile(group) {
+  return group.replace(/@\d{4}-\d{2}-\d{2}$/, '');
+}
+
+/** True when a dismissal of the bomb's repo and test file covers the group: a dismissed file has no time bomb. */
+export function isDismissedGroup(dismissed, bomb) {
+  var file = groupFile(bomb.group);
+  return (dismissed || []).some(function (d) { return d && d.repo === bomb.repo && d.file === file; });
+}
+
 /**
  * Rows also split by reason: a clock-shim artifact and a clock-sensitive test in one file are two rows.
  * @param {Array<{ repo: string, file: string, date: string, testIds?: string[], nodeCommand: string, faketimeCommand: string, reason?: string }>} items

@@ -53,6 +53,32 @@ test('a kill not picked up again is counted apart; a crash of a new cause starts
   assert.deepEqual(groupInterruptions([]), []);
 });
 
+test('crash runs of one cause share a line with each time range; restarts under 3 minutes apart are one redeploy', () => {
+  const events = [
+    at('19:30', { event: 'suite.finish', repo: 'jshttp/cookie', passed: 63752 }),
+    at('19:34', { repo: 'jshttp/cookie' }, 'JavaScript heap out of memory'),
+    stop('19:34', 'crash', { signal: 'SIGABRT' }),
+    pickUp('19:35'),
+    stop('19:46', 'crash', { signal: 'SIGABRT' }),
+    at('19:47', { event: 'gave-up' }),
+    at('20:47', { event: 'watchman' }),
+    stop('20:47', 'outside'),
+    at('21:00', { event: 'step.finished', repo: 'b/b', step: 'traveller' }),
+    at('21:17', { repo: 'jshttp/cookie' }, 'JavaScript heap out of memory'),
+    stop('21:17', 'crash', { signal: 'SIGABRT' }),
+    pickUp('21:18'),
+    at('21:30', { event: 'step.finished', repo: 'jshttp/cookie', step: 'traveller' }),
+    stop('22:00', 'outside'),
+    stop('11:12', 'outside'),
+    stop('11:13', 'outside'),
+  ].map((e, i) => (i >= 14 ? { ...e, ts: e.ts.replace('2026-12-22', '2026-12-23') } : e));
+  assert.deepEqual(groupInterruptions(events).map((g) => g.text), [
+    'Out of memory (jshttp/cookie, 63,752 tests) 19:34-19:46 and at 21:17: 3 crashes (19:34-19:46: 2 crashes, then the watchman stopped the night; restarted 20:47 / at 21:17: 1 crash, picked up again)',
+    'Redeploys by the developer: 2 (22:00, 11:12)',
+  ]);
+  assert.deepEqual(groupInterruptions(events).map((g) => [g.cause, g.count]), [['out-of-memory', 3], ['redeploy', 2]]);
+});
+
 test('the deadline give-up says so', () => {
   const events = [stop('08:00', 'crash', { exitCode: 1 }), at('08:01', { event: 'gave-up', reason: 'deadline' })];
   assert.equal(groupInterruptions(events)[0].text, 'Crashed (exit 1) at 08:00: 1 crash, then the watchman stopped the night (the deadline had passed)');
