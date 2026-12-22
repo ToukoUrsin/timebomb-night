@@ -25,7 +25,7 @@ const UNRECOGNIZED_ARGS = /unrecognized arguments:/;
  */
 export type Fallback =
   | { when: 'no-results' | 'type-errors' | 'unrecognized-args'; name: string; test: string; format: ReportFormat; resultFile?: string }
-  | { when: 'missing-module'; name: string; venv: string }
+  | { when: 'missing-module'; name: string; venv: string; installed?: string[] }
   | { when: 'missing-build'; name: string; script: string };
 
 /** What a run today with no passing test tells the fallbacks: whether it gave results, its exit code and its output. */
@@ -40,6 +40,34 @@ export interface FailedToday {
 /** The module a Python run missed (its top-level package), if it says so. */
 export const missingModule = (output: string) => MISSING_MODULE.exec(output)?.[1].split('.')[0];
 
+/** How many missing modules one suite installs, one per round, before it gives up. */
+export const MISSING_MODULE_ROUNDS = 3;
+
+/** Import names whose package on PyPI has another name; any other module installs under its own name. */
+const PYTHON_PACKAGES: Record<string, string> = {
+  yaml: 'PyYAML',
+  dateutil: 'python-dateutil',
+  sklearn: 'scikit-learn',
+  PIL: 'Pillow',
+  cv2: 'opencv-python',
+  bs4: 'beautifulsoup4',
+  dotenv: 'python-dotenv',
+  jwt: 'PyJWT',
+  magic: 'python-magic',
+};
+
+/** The package to pip install for an import name ("yaml" -> "PyYAML"). */
+export const pythonPackage = (module: string) => PYTHON_PACKAGES[module] ?? module;
+
+/**
+ * The missing-module fallback after it installed `module`: kept (with the module noted, so the same one is not
+ * installed twice) until MISSING_MODULE_ROUNDS modules went in.
+ */
+export function afterMissingModule(fallback: Extract<Fallback, { when: 'missing-module' }>, module: string): Fallback[] {
+  const installed = [...(fallback.installed ?? []), module];
+  return installed.length < MISSING_MODULE_ROUNDS ? [{ ...fallback, installed }] : [];
+}
+
 const MISSING_FILE = /\[ERR_MODULE_NOT_FOUND\]: Cannot find module '([^']+)'/;
 
 /** The file of the repo (not of node_modules) a Node run could not import, if it says so: one its build makes. */
@@ -49,19 +77,22 @@ export function missingRepoFile(output: string, dir?: string): string | undefine
   return dir === undefined || file.startsWith(`${dir.replace(/\/$/, '')}/`) ? file : undefined;
 }
 
-const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday) => boolean> = {
+const FALLBACK_MATCHES: Record<Fallback['when'], (today: FailedToday, fallback: Fallback) => boolean> = {
   // Exit 0 with no passing test: the reporter did not see the tests the command ran, so trust the exit code.
   'no-results': (today) => !today.results || today.exitCode === 0,
   'type-errors': (today) => TYPE_ERROR.test(today.output),
   'unrecognized-args': (today) => UNRECOGNIZED_ARGS.test(today.output),
-  'missing-module': (today) => missingModule(today.output) !== undefined,
+  'missing-module': (today, fallback) => {
+    const module = missingModule(today.output);
+    return module !== undefined && !(fallback.when === 'missing-module' && fallback.installed?.includes(module));
+  },
   'missing-build': (today) => missingRepoFile(today.output, today.dir) !== undefined,
 };
 
 /** The first of the plan's fallbacks that fits how the run today failed, and the plan without it (and those before it). */
 export function nextFallback(plan: SuitePlan, today: FailedToday): { fallback: Fallback; rest: Fallback[] } | undefined {
   const fallbacks = plan.fallbacks ?? [];
-  const i = fallbacks.findIndex((fallback) => FALLBACK_MATCHES[fallback.when](today));
+  const i = fallbacks.findIndex((fallback) => FALLBACK_MATCHES[fallback.when](today, fallback));
   return i < 0 ? undefined : { fallback: fallbacks[i], rest: fallbacks.slice(i + 1) };
 }
 

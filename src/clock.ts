@@ -134,26 +134,40 @@ export function parseJestJson(text: string, root?: string): TestResults {
 }
 
 const JEST_FILE = /^\s*(PASS|FAIL)\s+(\S+)/;
+/** Mocha's spec reporter: a failing test is numbered ("1) title"); its summary ("12 passing (3s)") ends the list. */
+const MOCHA_FAIL = /^\s*\d+\) (.+?)\s*$/;
+const MOCHA_SUMMARY = /^\s*\d+ passing\b/;
 const JEST_TEST = /^\s*(✓|✔|√|✕|✖|×|○)\s+(?:skipped\s+|todo\s+)?(.*?)(?:\s+\(\d+(?:\.\d+)?\s*m?s\))?\s*$/;
 const PRINTED_OUTCOME: Record<string, Outcome> = { '✓': 'pass', '✔': 'pass', '√': 'pass', '✕': 'fail', '✖': 'fail', '×': 'fail', '○': 'skip' };
 
 /**
- * Jest's printed per-test lines ("PASS test/a.test.ts", then "✓ title (4 ms)" / "✕ title"), for a run whose JSON
- * reporter file is missing (killed at the timeout, or a crash after the tests). Ids are "file::title"; a title that
- * repeats in one file counts as failing when any of its lines failed.
+ * The per-test lines a run printed: jest's ("PASS test/a.test.ts", then "✓ title (4 ms)" / "✕ title") and mocha's
+ * spec reporter's ("✔ title (45ms)" / "1) title", up to its "N passing" summary, after which the failures are
+ * listed again in full). For a jest run whose JSON reporter file is missing (killed at the timeout, or a crash after
+ * the tests) and for a suite run by its exit code. Ids are "file::title" (just the title without a file header); a
+ * title that repeats counts as failing when any of its lines failed.
  */
-export function parseJestPrinted(text: string): TestResults {
+export function parsePrinted(text: string): TestResults {
   const results: TestResults = {};
   let file: string | undefined;
   for (const line of text.replace(ANSI_COLOR, '').split(/\r?\n/)) {
+    if (MOCHA_SUMMARY.test(line)) break;
     const header = JEST_FILE.exec(line);
     if (header) file = header[2];
-    const printed = header ? null : JEST_TEST.exec(line);
-    if (!printed) continue;
-    const id = testKey(file, printed[2]);
-    if (results[id] !== 'fail') results[id] = PRINTED_OUTCOME[printed[1]];
+    const printed = printedLine(line);
+    if (header || !printed) continue;
+    const id = testKey(file, printed.title);
+    if (results[id] !== 'fail') results[id] = printed.outcome;
   }
   return results;
+}
+
+/** One printed test line's title and outcome, if the line is one. */
+function printedLine(line: string): { title: string; outcome: Outcome } | undefined {
+  const marked = JEST_TEST.exec(line);
+  if (marked) return { title: marked[2], outcome: PRINTED_OUTCOME[marked[1]] };
+  const failed = MOCHA_FAIL.exec(line);
+  return failed ? { title: failed[1], outcome: 'fail' } : undefined;
 }
 
 interface TapFrame {
@@ -524,14 +538,23 @@ export const onlyCoverageFailed = (output: string) => {
 };
 
 /**
- * An exit-code suite as one test named after its command: it passes when the command exits 0. A failing run keeps the
- * last EXIT_TAIL_LINES lines of its output as the failure.
+ * An exit-code suite: the per-test lines it printed (jest's ✓/✕, mocha's ✔ / "1) title") when it printed some, else
+ * one test named after its command that passes when the command exits 0. A failing run keeps the last
+ * EXIT_TAIL_LINES lines of its output as the failure (of each failing printed test). Beside printed tests the command
+ * fails only when the run failed with none of them failing (a crash after the tests), so that is still caught.
  */
 export function exitResults(command: string, exitCode: number, output: string): Pick<SuiteRun, 'results' | 'failures' | 'details'> {
-  if (exitCode === 0 || onlyCoverageFailed(output)) return { results: { [command]: 'pass' }, failures: [], details: {} };
+  const printed = parsePrinted(output);
+  const passed = exitCode === 0 || onlyCoverageFailed(output);
+  // Numbered lines alone ("1) step") are not a test list: a printed list counts once a test in it passed.
+  const listed = Object.values(printed).includes('pass');
+  const explained = listed && Object.values(printed).includes('fail');
+  const results: TestResults = { ...(listed ? printed : {}), [command]: passed || explained ? 'pass' : 'fail' };
+  const failing = Object.keys(results).filter((id) => results[id] === 'fail');
+  if (passed && !failing.length) return { results, failures: [], details: {} };
   const tail = output.replace(ANSI_COLOR, '').trimEnd().split(/\r?\n/).slice(-EXIT_TAIL_LINES).join('\n');
   const failure = tail || `exit code ${exitCode}`;
-  return { results: { [command]: 'fail' }, failures: [failure], details: { [command]: failure } };
+  return { results, failures: [failure], details: Object.fromEntries(failing.map((id) => [id, failure])) };
 }
 
 /** Run the suite once, at the real clock when `at` is undefined, else with the clock moved to `at` (spec.clock's way). */
@@ -571,7 +594,7 @@ export async function runSuite(spec: SuiteSpec, at: Date | undefined, options: C
  * are only the tests it reached), else the error.
  */
 function printedResults(format: ParsedFormat, proc: ProcessResult, error: string): Pick<SuiteRun, 'results' | 'error'> {
-  const results = format === 'jest' ? parseJestPrinted(`${proc.stdout}\n${proc.stderr}`) : {};
+  const results = format === 'jest' ? parsePrinted(`${proc.stdout}\n${proc.stderr}`) : {};
   if (!Object.keys(results).length) return { error };
   return proc.timedOut ? { results, error: `${error}; counted from the tests it printed` } : { results };
 }
@@ -761,8 +784,18 @@ export function cannotRunReason(today: SuiteRun): string | undefined {
   const { passed, failed } = countRun(today, undefined);
   if (passed > 0) return undefined;
   const what = today.results ? `no test passes today (${passed} passed, ${failed} failed)` : `the runner gave no results (${today.error})`;
-  const error = firstLines(today.failures?.[0] ?? today.output);
+  const error = errorSummary(today.failures?.[0] ?? today.output);
   return error ? `${what}: ${error}` : what;
+}
+
+/** Jest's configuration error: its header, then the message lines up to its documentation link. */
+const VALIDATION_ERROR = /●\s*Validation Error:[\s\S]*?(?=\n\s*Configuration Documentation:|$)/;
+const VALIDATION_LINES = 12;
+
+/** The first lines of an error; a jest Validation Error whole (its message follows the header after a blank line). */
+export function errorSummary(text: string): string {
+  const validation = VALIDATION_ERROR.exec(text.replace(ANSI_COLOR, ''))?.[0];
+  return validation ? firstLines(validation, VALIDATION_LINES) : firstLines(text);
 }
 
 /** The night's lines for a suite that does not run here: the reason, then the first failure messages. */
@@ -803,7 +836,8 @@ export async function timeTravel(spec: SuiteSpec, options: TravelOptions = {}): 
     runs.push(await unitRun(confirm, label, today, () => confirmRun(spec, first, at, files, options), options));
   }
   const found = detectBombs(runs);
-  const bombs = spec.format === 'exit' ? found.bombs.map((bomb) => ({ ...bomb, suiteLevel: true })) : found.bombs;
+  // Only the command itself is suite-level: an exit-code run that printed its tests has per-test results.
+  const bombs = found.bombs.map((bomb) => (spec.format === 'exit' && bomb.testId === spec.command ? { ...bomb, suiteLevel: true } : bomb));
   if (spec.clock !== 'node' || !bombs.length) return { runs, ...found, bombs };
   return { runs, ...found, ...(await confirmBombs(spec, bombs, options)) };
 }

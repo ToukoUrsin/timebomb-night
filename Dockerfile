@@ -19,11 +19,18 @@ RUN groupadd work \
  && useradd --create-home --shell /bin/bash --gid work night \
  && git config --system safe.directory '*'
 
+# uv for every account: "runner" makes the venvs with it (src/detect.ts pipSetup), so it lives in /usr/local/bin
+# (mode 0755), and the Pythons it fetches for a project's requires-python go to /opt/uv-python, which "runner" owns.
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /uvx /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx \
+ && install -d -o runner -g work -m 2775 /opt/uv-python
+
 # Tirion, its home and its settings belong to "night".
 USER night
 RUN HOME=/home/night curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | HOME=/home/night sh -s -- --no-app --no-shell-update
 USER root
-ENV PATH=/home/night/.local/bin:/home/night/.tirion/bin:$PATH
+# night's own folders come last: a tool installed there (only night may run it) never hides the shared one.
+ENV PATH=$PATH:/home/night/.local/bin:/home/night/.tirion/bin
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -37,6 +44,7 @@ COPY scripts ./scripts
 COPY fleet.json fleet-dry.json ./
 
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080 \
-    SONAR_USER_HOME=/data/cache/sonar npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv
+    SONAR_USER_HOME=/data/cache/sonar npm_config_cache=/data/cache/npm PIP_CACHE_DIR=/data/cache/pip UV_CACHE_DIR=/data/cache/uv \
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python
 EXPOSE 8080
 CMD ["sh", "/app/scripts/start.sh"]

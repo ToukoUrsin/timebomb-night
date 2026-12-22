@@ -8,7 +8,7 @@ export const OUTPUT_LIMIT_BYTES = 256 * 1024;
  * The only variables of ours a child sees unless the request keeps the full environment: installs and test
  * suites run other people's code, so they get a scrubbed environment (plus CI=1 and the request's own variables).
  */
-export const PASSED_ENV = ['PATH', 'HOME', 'LANG', 'TZ', 'npm_config_cache', 'NPM_CONFIG_CACHE', 'PIP_CACHE_DIR', 'UV_CACHE_DIR'];
+export const PASSED_ENV = ['PATH', 'HOME', 'LANG', 'TZ', 'npm_config_cache', 'NPM_CONFIG_CACHE', 'PIP_CACHE_DIR', 'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR'];
 
 /** An unprivileged Unix account a child runs as: "runner" for installs and suites, "night" for Tirion. */
 export interface Account {

@@ -10,7 +10,7 @@ import { freshRunKey, testedKey, type CrewTools, type DatedGroup, type FileChang
 import { coverageRun, type CoverageReport, type CoverageRun } from './coverage.ts';
 import type { Disk } from './disk.ts';
 import { lastCommit } from './watch-mode.ts';
-import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, requiresPython, testDependencies, type Detection, type SuitePlan } from './detect.ts';
+import { MISSING_MODULE_ROUNDS, afterMissingModule, detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, pythonPackage, requiresPython, testDependencies, type Detection, type Fallback, type SuitePlan } from './detect.ts';
 import { AFTER_FALLBACKS } from './failures.ts';
 import { causedByFix, decide, failingAt, flakyCandidates, groupProblems, policyProblems, speedProblems, suiteCheck, type FixedGroup, type SuiteCheck } from './gatekeeper.ts';
 import { groupBombs, groupLabel, travelSummary, type BombGroup } from './groups.ts';
@@ -341,13 +341,12 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const { fallback, rest } = next;
     say('traveller', job)(`the suite does not run here (${travel.cannotRun}); trying again with ${fallback.name}`, { event: 'suite.fallback', fallback: fallback.name });
     let changed: Partial<SuitePlan>;
+    let left = rest;
     if (fallback.when === 'missing-module') {
       const module = missingModule(output) ?? '';
-      // The project's own test or dev dependencies that name the module, when it lists them; else the module itself.
-      const declared = testDependencies(repoDir(job), module);
-      if (declared.length) say('traveller', job)(`installing the test dependencies that list ${module}: ${declared.join(' ')}`, { event: 'suite.test-deps', module });
-      await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', ...(declared.length ? declared : [module])], current.python?.version));
+      await installMissing(job, fallback, module, current);
       changed = { step: `${fallback.name} ${module}` };
+      left = [...afterMissingModule(fallback, module), ...rest];
     } else if (fallback.when === 'missing-build') {
       await build(job, repoDir(job), 'traveller', fallback.script);
       changed = { step: fallback.name, build: fallback.script };
@@ -355,8 +354,21 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const { test, format, resultFile } = fallback;
       changed = { test, format, resultFile, step: fallback.name };
     }
-    options.ledger.mark(`detect:${job.repo}`, { plan: { ...current, ...changed, fallbacks: rest } });
+    options.ledger.mark(`detect:${job.repo}`, { plan: { ...current, ...changed, fallbacks: left } });
     return true;
+  }
+
+  /**
+   * One round of the missing-module fallback: pytest and the project's own test or dev dependencies that name the
+   * module, when it lists them; else the module's package ("yaml" -> PyYAML).
+   */
+  async function installMissing(job: RepoJob, fallback: Extract<Fallback, { when: 'missing-module' }>, module: string, current: SuitePlan): Promise<void> {
+    const declared = testDependencies(repoDir(job), module);
+    const packages = declared.length ? declared : [pythonPackage(module)];
+    const round = (fallback.installed?.length ?? 0) + 1;
+    const message = `missing module ${module} (round ${round} of ${MISSING_MODULE_ROUNDS}): installing ${packages.join(' ')} into the venv`;
+    say('traveller', job)(message, { event: 'suite.missing-module', module, round, packages });
+    await runInstall(job, repoDir(job), 'traveller', pipInstall(fallback.venv, ['pytest', ...packages], current.python?.version));
   }
 
   /** Watch mode: the clone moves to the upstream default branch's new head (origin/HEAD follows it). */

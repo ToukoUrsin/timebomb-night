@@ -12,7 +12,8 @@ import {
   EXIT_TAIL_LINES,
   exitResults,
   installTimeoutMs,
-  parseJestPrinted,
+  parsePrinted,
+  errorSummary,
   suiteFailures,
   DATE_OFFSET_SHIM,
   clockCommandLine,
@@ -223,7 +224,7 @@ const JEST_PRINTED = [
 ].join('\n');
 
 test('jest without its JSON report: the printed ✓/✕ lines are the results; a coverage-threshold exit passes', () => {
-  assert.deepEqual(parseJestPrinted(JEST_PRINTED), {
+  assert.deepEqual(parsePrinted(JEST_PRINTED), {
     'test/en/en_weekday.test.ts::Test - Single Expression': 'pass',
     'test/en/en_weekday.test.ts::Test - Next/Last Week Expression': 'pass',
     'test/en/en_casual.test.ts::Test - Casual': 'fail',
@@ -233,6 +234,35 @@ test('jest without its JSON report: the printed ✓/✕ lines are the results; a
   const threshold = 'Tests:       120 passed, 120 total\nJest: "global" coverage threshold for lines (90%) not met: 85.2%';
   assert.deepEqual(exitResults('npm test', 1, threshold).results, { 'npm test': 'pass' });
   assert.deepEqual(exitResults('npm test', 1, `${threshold}\nTests:       1 failed, 119 passed, 120 total`).results, { 'npm test': 'fail' });
+});
+
+const MOCHA_PRINTED = [
+  '  parser',
+  '    ✔ reads a date (45ms)',
+  '    1) reads next year',
+  '',
+  '  1 passing (52ms)',
+  '  1 failing',
+  '',
+  '  1) parser',
+  '       reads next year:',
+  '     AssertionError: expected 2027',
+].join('\n');
+
+test('an exit-code suite that printed its tests has per-test results; the command fails only for a crash after them', () => {
+  assert.deepEqual(parsePrinted(MOCHA_PRINTED), { 'reads a date': 'pass', 'reads next year': 'fail' });
+  const mocha = exitResults('npm test', 1, MOCHA_PRINTED);
+  assert.deepEqual(mocha.results, { 'reads a date': 'pass', 'reads next year': 'fail', 'npm test': 'pass' });
+  assert.deepEqual(Object.keys(mocha.details ?? {}), ['reads next year']);
+  const crashed = exitResults('npm test', 1, '  ✔ reads a date\n  1 passing\nSegmentation fault');
+  assert.deepEqual(crashed.results, { 'reads a date': 'pass', 'npm test': 'fail' });
+  assert.deepEqual(exitResults('make', 2, '1) build\n2) link').results, { make: 'fail' });
+});
+
+test('errorSummary keeps a jest Validation Error whole and the first lines of anything else', () => {
+  const validation = ['● Validation Error:', '', '  Module ts-jest in the transform option was not found.', '', '  Configuration Documentation:', '  https://jestjs.io/docs/configuration'].join('\n');
+  assert.equal(errorSummary(`noise\n${validation}`), '● Validation Error: / Module ts-jest in the transform option was not found.');
+  assert.equal(errorSummary('a\nb\nc\nd'), 'a / b / c');
 });
 
 test('a jest run killed before its JSON report counts the tests it printed; other formats keep the error', async () => {
