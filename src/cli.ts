@@ -129,11 +129,11 @@ interface Values {
 export const USAGE = [
   'usage: node src/cli.ts <command>',
   '  night --fleet fleet.json --until <ISO time> [--chaos N] [--dates d1,d2,...]  (then watches upstream until --until)',
-  '  report         write runs/morning-report.md and runs/report.json now',
+  '  report         rebuild runs/morning-report.md and runs/report.json from the ledger now (no crew run)',
   '  status         where every repo stands',
   '  replay-check   fail when a finished step or a decision was repeated',
   `  regate [--repo owner/name]  gate again the saved fixes refused by rules ${REGATE_RULE}, once per build`,
-  '  numbers        write numbers.json from runs/ and rewrite the README results section',
+  '  numbers        write numbers.json from the ledger (else runs/report.json) and rewrite the README results section',
   '  retry-failed --fleet fleet.json [--dates d1,d2,...]  retry once the repos that failed for an infrastructure reason',
 ].join('\n');
 
@@ -325,7 +325,7 @@ async function retryFailedCommand(values: Values, ctx: CliContext): Promise<numb
 
 async function numbers(_values: Values, ctx: CliContext): Promise<number> {
   const jsonPath = join(ctx.root, 'numbers.json');
-  const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
+  const problems = numberProblems(writeNumbers({ runsDir: runsDir(ctx), stateDir: stateDir(ctx), jsonPath, readmePath: join(ctx.root, 'README.md') }));
   ctx.out(`numbers: ${shownPath(jsonPath)}; README results section rewritten`);
   for (const problem of problems) ctx.out(`must be 0: ${problem}`);
   return problems.length ? 1 : 0;

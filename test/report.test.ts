@@ -4,7 +4,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelProvider } from '@future-agi/omega-core';
+import { main } from '../src/cli.ts';
 import { runRepo } from '../src/crew.ts';
+import { END_MARKER, START_MARKER, type Numbers } from '../src/numbers.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
 import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, renderMarkdown, replayProblems, reportFacts, writeReport } from '../src/report.ts';
@@ -225,4 +227,96 @@ test('an exit-code suite\'s group reads back as suite-level and is marked so in 
   const md = renderMarkdown(data, 'Opening.');
   assert.ok(md.includes('| a/a | npm test@2027-01-01 (suite-level) | suite-level | 2026-12-31 | 10 |'));
   assert.ok(md.includes('| a/a | npm test@2027-01-01 (suite-level) | b policy |'));
+});
+
+// ---------- after regates, rechecks and watch-mode re-runs (the Fly machine's night of 2026-12-22) ----------
+
+const PKI = 'PeculiarVentures/PKI.js';
+const COOKIE = 'salesforce/tough-cookie';
+const merged = (repo: string, group: string, n: number, commit: string) => ({
+  kind: 'decision', repo, group, status: 'fixed', attempts: 1, pr: { number: n, url: `https://github.com/ToukoUrsin/${repo.split('/')[1]}/pull/${n}` }, qualityGate: 'OK', commit, build: 'b1',
+});
+const foundAt = (group: string) => ({ group, testIds: [group], firstFailingDate: '2026-12-31T00:00:00.000Z', daysOfWarning: 9 });
+
+/** A data root whose ledger lost its outcome records (cleaned up by a regate) but kept the history, as on the machine. */
+function regatedNight() {
+  const root = mkdtempSync(join(tmpdir(), 'tbn-regated-'));
+  const ledger = new Ledger({ dir: join(root, 'state') });
+  ledger.mark(`found:${PKI}`, [foundAt('constraints.spec.ts@2027-01-01'), foundAt('pkits.spec.ts@2038-01-19')]);
+  ledger.saveJob(PKI, { status: 'done', step: 7 });
+  ledger.saveJob(COOKIE, { status: 'failed', step: 2, detail: { error: 'workflow failed' } });
+  for (const record of [
+    merged(PKI, 'constraints.spec.ts@2027-01-01', 2, 'aaaaaaa1'),
+    merged(PKI, 'pkits.spec.ts@2038-01-19', 3, 'aaaaaaa1'),
+    { kind: 'decision', repo: PKI, group: 'pkits.spec.ts@2038-01-19', status: 'refused', attempts: 1, rule: 'b policy', reason: 'date-bump', commit: 'aaaaaaa1' },
+    { kind: 'dismissed', repo: 'expressjs/session', file: 'test/session.js', date: '2027-01-01T00:00:00.000Z', testIds: ['t'], nodeCommand: 'n', faketimeCommand: 'f', reason: 'failed only under the Node Date offset' },
+    { kind: 'decision', repo: 'a/gone', group: 'old@2027-01-01', status: 'refused', attempts: 1, rule: 'error', reason: 'x' },
+    { kind: 'dropped', repo: 'a/gone', group: 'old@2027-01-01' },
+    { kind: 'decision', repo: PKI, group: 'constraints.spec.ts@2027-01-01', status: 'refused', attempts: 1, rule: 'b policy', reason: 'date-bump', commit: 'bbbbbbb2' },
+    merged(COOKIE, 'lib/__tests__/ietf.spec.ts@2028-02-29', 1, 'ccccccc3'),
+    { kind: 'finished', repo: COOKIE },
+  ]) ledger.append(record);
+  const log = createRunLog({ dir: join(root, 'runs'), nightDate: '2026-12-22' });
+  log.write('crew', `${COOKIE}: recheck for build b1: done`, { event: 'retry.done', repo: COOKIE, attempt: 1, result: 'done', recheck: 'b1', error: 'workflow failed\nstack' });
+  return { root, ledger, log };
+}
+
+test('the latest decision per group and commit comes from the ledger history; a re-run at a new commit never hides a merge', () => {
+  const { ledger, log } = regatedNight();
+  const data = collectReport(ledger, readEvents(log.eventsPath), NOW());
+  assert.deepEqual(data.fixed.map((f) => [f.repo, f.group, f.pr?.url, f.qualityGate, f.commit]), [
+    [PKI, 'constraints.spec.ts@2027-01-01', 'https://github.com/ToukoUrsin/PKI.js/pull/2', 'OK', 'aaaaaaa1'],
+    [COOKIE, 'lib/__tests__/ietf.spec.ts@2028-02-29', 'https://github.com/ToukoUrsin/tough-cookie/pull/1', 'OK', 'ccccccc3'],
+  ]);
+  assert.deepEqual(data.refused.map((r) => [r.group, r.commit]), [['pkits.spec.ts@2038-01-19', 'aaaaaaa1'], ['constraints.spec.ts@2027-01-01', 'bbbbbbb2']],
+    'a later decision at the same commit wins; a dropped group is gone');
+  assert.deepEqual(data.dismissed.map((d) => [d.repo, d.file]), [['expressjs/session', 'test/session.js']]);
+  assert.deepEqual(data.undecided, []);
+  const md = renderMarkdown(data, 'Opening.');
+  assert.ok(md.includes(`| ${PKI} | constraints.spec.ts@2027-01-01 at aaaaaaa | https://github.com/ToukoUrsin/PKI.js/pull/2 | OK |`));
+  assert.ok(md.includes(`| ${PKI} | constraints.spec.ts@2027-01-01 at bbbbbbb | b policy |`));
+});
+
+test('a repo that failed and later finished a recheck is done, its earlier failure kept under retries', () => {
+  const { ledger, log } = regatedNight();
+  const data = collectReport(ledger, readEvents(log.eventsPath), NOW());
+  assert.deepEqual(data.repos, { checked: 2, done: 2, failed: [], unfinished: [], cannotRun: [], couldNotSetUp: [] });
+  assert.deepEqual(data.retries, [{ repo: COOKIE, attempt: 1, result: 'done', recheck: 'b1', before: 'workflow failed' }]);
+  assert.match(renderMarkdown(data, 'Opening.'), /salesforce\/tough-cookie recheck for build b1: done \(before: workflow failed\)/);
+
+  const silent = collectReport(ledger, [], NOW());
+  assert.deepEqual(silent.repos.failed, [], 'the history alone says it finished');
+  assert.deepEqual(silent.retries, [{ repo: COOKIE, attempt: 1, result: 'done', before: 'workflow failed' }]);
+});
+
+test('a ledger written before the history: the decisions and dismissals come from the night log', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tbn-logged-'));
+  const log = createRunLog({ dir: join(dir, 'runs'), nightDate: '2026-12-22' });
+  log.write('gatekeeper', `${PKI}: constraints.spec.ts@2027-01-01 fixed and merged (https://github.com/ToukoUrsin/PKI.js/pull/2, quality gate OK, 1 attempt)`,
+    { repo: PKI, group: 'constraints.spec.ts@2027-01-01', status: 'fixed' });
+  log.write('gatekeeper', 'a/a: g refused', { repo: 'a/a', group: 'g', status: 'refused', rule: 'b policy', reason: 'date-bump' });
+  log.write('traveller', 'expressjs/session: test/session.js at 2027-01-01 dismissed: failed only under the Node Date offset',
+    { repo: 'expressjs/session', event: 'confirm.dismissed', file: 'test/session.js', date: '2027-01-01T00:00:00.000Z' });
+  const data = collectReport(new Ledger({ dir: join(dir, 'state') }), readEvents(log.eventsPath), NOW());
+  assert.deepEqual(data.fixed.map((f) => [f.group, f.pr, f.qualityGate]), [['constraints.spec.ts@2027-01-01', { number: 2, url: 'https://github.com/ToukoUrsin/PKI.js/pull/2' }, 'OK']]);
+  assert.deepEqual(data.refused.map((r) => [r.group, r.rule, r.reason]), [['g', 'b policy', 'date-bump']]);
+  assert.deepEqual(data.dismissed.map((d) => [d.repo, d.file, d.reason]), [['expressjs/session', 'test/session.js', 'failed only under the Node Date offset']]);
+});
+
+test('"report" rebuilds report.json and morning-report.md from the ledger after the run; "numbers" reads the same source', async () => {
+  const { root } = regatedNight();
+  writeFileSync(join(root, 'runs', 'report.json'), JSON.stringify({ generatedAt: '2026-12-22T08:00:00Z', fixed: [], dismissed: [] }));
+  writeFileSync(join(root, 'README.md'), `# T\n\n${START_MARKER}\nx\n${END_MARKER}\n`);
+  const ctx = { root, env: {}, out: () => undefined, now: NOW };
+  assert.equal(await main(['numbers'], ctx), 0);
+  const numbers = JSON.parse(readFileSync(join(root, 'numbers.json'), 'utf8')) as Numbers;
+  assert.deepEqual(numbers.merged.map((m) => m.pullRequest), ['https://github.com/ToukoUrsin/PKI.js/pull/2', 'https://github.com/ToukoUrsin/tough-cookie/pull/1'], 'not the stale report.json');
+  assert.equal(numbers.dismissed.length, 1);
+
+  assert.equal(await main(['report'], ctx), 0);
+  const json = readReportJson(JSON.parse(readFileSync(join(root, 'runs', 'report.json'), 'utf8')));
+  assert.equal(json.fixed.length, 2);
+  assert.equal(json.dismissed.length, 1);
+  assert.deepEqual(json.repos.failed, []);
+  assert.match(readFileSync(join(root, 'runs', 'morning-report.md'), 'utf8'), /pull\/2/);
 });

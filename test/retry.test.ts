@@ -84,7 +84,7 @@ test('a repo that stopped on a full disk is stored as infrastructure, skipped by
   assert.deepEqual(await retryFailed([JOB], deps), [], 'a finished repo needs no retry');
 
   const written = await writeReport({ ledger: deps.ledger, eventsPath: deps.log.eventsPath, dir: join(dir, 'runs'), log: deps.log, now: deps.now });
-  assert.deepEqual(written.data?.retries, [{ repo: JOB.repo, attempt: 1, result: 'done' }]);
+  assert.deepEqual(written.data?.retries, [{ repo: JOB.repo, attempt: 1, result: 'done', before: `traveller failed: ${ENOSPC}` }], 'the failure before the retry is kept');
   assert.deepEqual(written.data?.repos.couldNotSetUp, []);
 });
 
@@ -109,7 +109,7 @@ test('infrastructure failures get at most 2 retries; code failures none; the rep
   assert.deepEqual([data.repos.checked, data.repos.failed], [1, ['acme/code']], 'never counted as checked');
   const markdown = renderMarkdown(data, 'A night.');
   assert.match(markdown, /Could not set up tonight \(infrastructure, not counted as checked\): 1, acme\/pki\.js \(no disk space\)/);
-  assert.match(markdown, /acme\/pki\.js retry 1: failed; acme\/pki\.js retry 2: failed/);
+  assert.match(markdown, /acme\/pki\.js retry 1: failed \(before: .*No space left.*\); acme\/pki\.js retry 2: failed/);
 });
 
 test('a recheck leaves permanent reasons alone: no manifest, a service, a Rust or C toolchain', () => {

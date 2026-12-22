@@ -58,6 +58,8 @@ export interface FixedBomb {
   files?: FileChange[];
   /** Which suite checks the gate ran, and why. */
   gatePath?: string;
+  /** The upstream commit it was decided at, when the ledger recorded one. */
+  commit?: string;
 }
 
 /** A SonarQube issue Tirion fixed in a solve round during the night, with its repo and group. */
@@ -80,6 +82,7 @@ export interface RefusedBomb {
   pr?: PullRequest;
   sonarProject?: string;
   gatePath?: string;
+  commit?: string;
 }
 
 export interface ReportData {
@@ -95,7 +98,7 @@ export interface ReportData {
     couldNotSetUp: Array<{ repo: string; reason: string }>;
   };
   /** Retries of infrastructure failures and once-per-build rechecks (src/retry.ts) and how each ended. */
-  retries: Array<{ repo: string; attempt: number; result: string; recheck?: string }>;
+  retries: Array<{ repo: string; attempt: number; result: string; recheck?: string; before?: string }>;
   found: FoundBomb[];
   fixed: FixedBomb[];
   refused: RefusedBomb[];
@@ -260,7 +263,7 @@ function readDismissed(item: unknown, repo: unknown = (item as Partial<Dismissed
 /** `{ suiteLevel: true }` for a record of an exit-code suite's group, else nothing. */
 const suiteLevel = (item: Record<string, unknown>) => (item.suiteLevel === true ? { suiteLevel: true } : {});
 
-type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'> & { detail?: string };
+type Decision = Omit<BombOutcome, 'testIds' | 'firstFailingDate' | 'daysOfWarning'> & { detail?: string; commit?: string };
 
 function readDecision(item: unknown): Decision | undefined {
   if (!isObject(item) || !isText(item.repo) || !isText(item.group) || (item.status !== 'fixed' && item.status !== 'refused')) return undefined;
@@ -279,6 +282,7 @@ function readDecision(item: unknown): Decision | undefined {
     sonarProject: optionalText(item.sonarProject),
     files: Array.isArray(item.files) ? item.files.flatMap(readFileChange) : undefined,
     gatePath: optionalText(item.gatePath),
+    ...(isText(item.commit) && { commit: item.commit }),
     sonarFixed: Array.isArray(item.sonarFixed) ? item.sonarFixed.flatMap((f) => readFinding(f) ?? []) : undefined,
     ...suiteLevel(item),
   };
@@ -303,17 +307,18 @@ function readFileChange(item: unknown): FileChange[] {
   return [{ path: item.path, added: amount(item.added), removed: amount(item.removed) }];
 }
 
-const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath, ...rest }: Decision): FixedBomb =>
-  ({ repo, group, ...suiteLevel(rest), attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }) });
+const atCommit = (commit?: string) => (commit ? { commit } : {});
+const toFixed = ({ repo, group, attempts, pr, qualityGate, sonarProject, files, gatePath, commit, ...rest }: Decision): FixedBomb =>
+  ({ repo, group, ...suiteLevel(rest), attempts, pr, qualityGate, sonarProject, ...(files && { files }), ...(gatePath && { gatePath }), ...atCommit(commit) });
 /** The short reason and, when it says more, the full one (a report.json written before keeps its detail). */
 const shortReason = (reason?: string, detail?: string) => (reason === undefined ? { reason } : withDetail(detail ?? reason));
 
-const toRefused = ({ repo, group, attempts, rule, reason, detail, pr, sonarProject, gatePath, ...rest }: Decision): RefusedBomb =>
-  ({ repo, group, ...suiteLevel(rest), attempts, rule, ...shortReason(reason, detail), ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }) });
+const toRefused = ({ repo, group, attempts, rule, reason, detail, pr, sonarProject, gatePath, commit, ...rest }: Decision): RefusedBomb =>
+  ({ repo, group, ...suiteLevel(rest), attempts, rule, ...shortReason(reason, detail), ...(pr && { pr }), ...(sonarProject && { sonarProject }), ...(gatePath && { gatePath }), ...atCommit(commit) });
 
 const readRetry = (item: unknown) =>
   isObject(item) && isText(item.repo) && typeof item.attempt === 'number' && isText(item.result)
-    ? { repo: item.repo, attempt: item.attempt, result: item.result, ...(isText(item.recheck) && { recheck: item.recheck }) }
+    ? { repo: item.repo, attempt: item.attempt, result: item.result, ...(isText(item.recheck) && { recheck: item.recheck }), ...(isText(item.before) && { before: item.before }) }
     : undefined;
 const readCannotRun = (item: unknown) =>
   isObject(item) && isText(item.repo) ? { repo: item.repo, ...withDetail(isText(item.detail) ? item.detail : String(item.reason ?? '')) } : undefined;
@@ -323,7 +328,25 @@ const readFlaky = (item: unknown) => (isObject(item) && isText(item.repo) && isT
 
 const perRepo = (ledger: Ledger, prefix: string) => ledger.entries(prefix).map(([key, value]) => [key.slice(prefix.length), value] as const);
 
-function reposSection(all: JobRecord[]): ReportData['repos'] {
+/** A failed or cannot-run job of a repo that later finished (a recheck or retry) counts as done. */
+const ENDED_EARLIER = new Set(['failed', 'cannot-run']);
+const laterDone = (job: JobRecord, finished: Set<string>): JobRecord =>
+  ENDED_EARLIER.has(job.status) && finished.has(job.repo) ? { ...job, status: 'done' } : job;
+
+const firstLine = (text: string) => text.split('\n')[0].slice(0, 200);
+
+/** The retries and rechecks from the events, with the failure before each; a repo shown done after a failure keeps it here. */
+function retriesOf(events: LogEvent[], jobs: JobRecord[], finished: Set<string>): ReportData['retries'] {
+  const logged = events.filter((e) => eventKind(e) === 'retry.done').flatMap((e) => {
+    const before = isText(e.data?.error) && e.data.error ? firstLine(e.data.error) : undefined;
+    return readRetry({ ...e.data, before }) ?? [];
+  });
+  const unlogged = jobs.filter((j) => laterDone(j, finished) !== j && !logged.some((r) => r.repo === j.repo));
+  return [...logged, ...unlogged.map((j) => ({ repo: j.repo, attempt: 1, result: 'done', before: firstLine(String(j.detail?.error ?? j.detail?.reason ?? j.status)) }))];
+}
+
+function reposSection(ended: JobRecord[], finished: Set<string>): ReportData['repos'] {
+  const all = ended.map((j) => laterDone(j, finished));
   const notSetUp = all.filter((j) => failureOf(j) === 'infrastructure');
   const jobs = all.filter((j) => !notSetUp.includes(j));
   return {
@@ -371,25 +394,87 @@ function watchSection(events: LogEvent[]): WatchSection {
   };
 }
 
+// ---------- decisions across every run and build ----------
+
+type History = Array<Record<string, unknown>>;
+const groupOf = (d: { repo: string; group: string }) => `${d.repo}\n${d.group}`;
+
+/** A gate decision from the night log's gatekeeper line, for a ledger that lost its records: "<group> fixed and merged (<url>, quality gate OK, ...)". */
+function loggedDecision(event: LogEvent): Decision | undefined {
+  const data = event.data ?? {};
+  if (event.role !== 'gatekeeper' || !isText(data.repo) || !isText(data.group)) return undefined;
+  const merged = /fixed and merged \((https:\/\/\S+\/pull\/(\d+)), quality gate (\w+)/.exec(event.message);
+  if (data.status === 'fixed' && merged) {
+    return readDecision({ repo: data.repo, group: data.group, status: 'fixed', attempts: 1, pr: { number: Number(merged[2]), url: merged[1] }, qualityGate: merged[3] });
+  }
+  return data.status === 'refused' ? readDecision({ repo: data.repo, group: data.group, status: 'refused', attempts: 1, rule: data.rule, reason: data.reason }) : undefined;
+}
+
+/**
+ * The latest decision of each group at each upstream commit: the ledger's history first (every run, regate and recheck;
+ * a dismissal drops the group's earlier ones), then for a group it does not hold the current outcome record, else the
+ * night log's line (a ledger written before the history). A run at a new commit never hides a merge at an earlier one.
+ */
+function latestDecisions(ledger: Ledger, history: History, events: LogEvent[], skipped: Skipped): Decision[] {
+  const latest = new Map<string, Decision>();
+  const dropped = new Set<string>();
+  for (const entry of history) {
+    const decision = entry.kind === 'decision' ? readDecision(entry) : undefined;
+    if (entry.kind === 'dropped' && isText(entry.repo) && isText(entry.group)) {
+      const group = groupOf({ repo: entry.repo, group: entry.group });
+      dropped.add(group);
+      for (const key of latest.keys()) if (key.startsWith(`${group}\n`)) latest.delete(key);
+    }
+    if (decision) latest.set(`${groupOf(decision)}\n${decision.commit ?? ''}`, decision);
+  }
+  const held = new Set([...latest.values()].map(groupOf));
+  const outcomes = skipped.keep(ledger.entries('outcome:').map(([, value]) => value), readDecision);
+  const logged = events.flatMap((e) => loggedDecision(e) ?? []).filter((d) => !dropped.has(groupOf(d)));
+  const fallback = new Map([...logged, ...outcomes].map((d) => [groupOf(d), d]));
+  return [...latest.values(), ...[...fallback.values()].filter((d) => !held.has(groupOf(d)))];
+}
+
+/** Every dismissal: the ledger's current list, its history and the night log's lines, one per repo, file and date. */
+function allDismissed(ledger: Ledger, history: History, events: LogEvent[], skipped: Skipped): DismissedBomb[] {
+  const current = perRepo(ledger, 'dismissed:').flatMap(([repo, items]) => skipped.keep(items, (item) => readDismissed(item, repo)));
+  const remembered = history.filter((e) => e.kind === 'dismissed').flatMap((e) => readDismissed(e) ?? []);
+  const logged = events.filter((e) => eventKind(e) === 'confirm.dismissed').flatMap((e) => {
+    const reason = /dismissed: (.*)$/.exec(e.message)?.[1] ?? 'dismissed';
+    return readDismissed({ ...e.data, nodeCommand: '', faketimeCommand: '', reason }) ?? [];
+  });
+  const key = (d: DismissedBomb) => `${d.repo}\n${d.file}\n${d.date}`;
+  const all = new Map<string, DismissedBomb>();
+  for (const d of [...logged, ...remembered, ...current]) all.set(key(d), d);
+  return [...all.values()];
+}
+
+/** The repos the history or the log says finished a run. */
+const finishedRepos = (history: History, events: LogEvent[]) => new Set([
+  ...history.filter((e) => e.kind === 'finished').map((e) => e.repo),
+  ...events.filter((e) => eventKind(e) === 'retry.done' && e.data?.result === 'done').map((e) => e.data?.repo),
+].filter(isText));
+
 /** Everything the report says, from the ledger and the events only; records it cannot read are skipped and counted. */
 export function collectReport(ledger: Ledger, events: LogEvent[], now: Date = new Date()): ReportData {
   const skipped = new Skipped();
   const jobs = skipped.keep(ledger.jobFiles(), (job) => (isJob(job) ? job : undefined)).sort((a, b) => a.repo.localeCompare(b.repo));
   const found = perRepo(ledger, 'found:').flatMap(([repo, groups]) => skipped.keep(groups, (group) => readFound(group, repo)));
-  const decisions = skipped.keep(ledger.entries('outcome:').map(([, value]) => value), readDecision);
+  const history = ledger.history();
+  const decisions = latestDecisions(ledger, history, events, skipped);
+  const finished = finishedRepos(history, events);
   const decided = new Set(decisions.map((o) => `${o.repo}\n${o.group}`));
   const flaky = perRepo(ledger, 'flaky:').flatMap(([repo, ids]) => skipped.keep(ids, (testId) => readFlaky({ repo, testId })));
   const { fallbacks, ...cost } = modelCost(events);
   return {
     generatedAt: now.toISOString(),
-    repos: reposSection(jobs),
-    retries: events.filter((e) => eventKind(e) === 'retry.done').flatMap((e) => readRetry(e.data) ?? []),
+    repos: reposSection(jobs, finished),
+    retries: retriesOf(events, jobs, finished),
     found,
     fixed: decisions.filter((o) => o.status === 'fixed').map(toFixed),
     refused: decisions.filter((o) => o.status === 'refused').map(toRefused),
     undecided: found.filter((b) => b.tonight && !decided.has(`${b.repo}\n${b.group}`)),
     notTonight: found.filter((b) => !b.tonight),
-    dismissed: perRepo(ledger, 'dismissed:').flatMap(([repo, items]) => skipped.keep(items, (item) => readDismissed(item, repo))),
+    dismissed: allDismissed(ledger, history, events, skipped),
     sonarFixed: fixedIssues(decisions),
     broke: { ...brokeCounts(events, fallbacks), flaky },
     cost,
@@ -492,7 +577,7 @@ function brokeSection(data: ReportData): string[] {
   const { broke, repos } = data;
   const flaky = broke.flaky.map((f) => `${f.testId} (${f.repo})`).join(', ') || 'none';
   const listed = (items: Array<{ repo: string; reason: string }>) => items.map((r) => `${r.repo} (${r.reason})`).join('; ') || 'none';
-  const retries = data.retries.map((r) => `${r.repo} ${r.recheck ? `recheck for build ${r.recheck}` : `retry ${r.attempt}`}: ${brief(r.result)}`).join('; ') || 'none';
+  const retries = data.retries.map((r) => `${r.repo} ${r.recheck ? `recheck for build ${r.recheck}` : `retry ${r.attempt}`}: ${brief(r.result)}${r.before ? ` (before: ${brief(r.before)})` : ''}`).join('; ') || 'none';
   return [
     '## What broke during the night',
     '',
@@ -535,7 +620,8 @@ const CLOCK_SECTION = [
 const filesChanged = (files?: FileChange[]) => (files ? files.map((f) => `${f.path} +${f.added} -${f.removed}`).join(', ') || 'none' : 'not recorded');
 
 /** The group's id, marked "(suite-level)" for an exit-code suite's group. */
-const groupCell = (b: { group: string; suiteLevel?: boolean }) => (b.suiteLevel ? `${b.group} (suite-level)` : b.group);
+const groupCell = (b: { group: string; suiteLevel?: boolean; commit?: string }) =>
+  `${b.suiteLevel ? `${b.group} (suite-level)` : b.group}${b.commit ? ` at ${b.commit.slice(0, 7)}` : ''}`;
 
 const foundRow = (b: FoundBomb) => [b.repo, groupCell(b), b.suiteLevel ? 'suite-level' : b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
 

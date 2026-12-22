@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { surviveDiskFull } from './disk-full.ts';
@@ -152,6 +152,35 @@ export class Ledger {
   /** Each unit gets its own file, so large per-test results never make keys.json slow to rewrite. */
   saveRecord(key: string, value: unknown): void {
     writeJsonAtomic(this.#recordPath(key), value);
+  }
+
+  /**
+   * Append one record to state/history.jsonl, stamped with the time: every decision, dismissal and finished run of
+   * every night, regate and recheck. Nothing ever removes one, so the report can always be rebuilt from it.
+   */
+  append(record: Record<string, unknown>): void {
+    const path = this.#historyPath();
+    mkdirSync(dirname(path), { recursive: true });
+    const line = `${JSON.stringify({ at: this.#now().toISOString(), ...record })}\n`;
+    surviveDiskFull(shownPath(path), () => appendFileSync(path, line));
+  }
+
+  /** The history records in the order they were written; a line cut short by a kill is skipped. */
+  history(): Array<Record<string, unknown>> {
+    const path = this.#historyPath();
+    if (!existsSync(path)) return [];
+    return readFileSync(path, 'utf8').split('\n').flatMap((line) => {
+      try {
+        const value: unknown = line.trim() ? JSON.parse(line) : undefined;
+        return typeof value === 'object' && value !== null && !Array.isArray(value) ? [value as Record<string, unknown>] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  #historyPath(): string {
+    return join(this.dir, 'history.jsonl');
   }
 
   #recordPath(key: string): string {

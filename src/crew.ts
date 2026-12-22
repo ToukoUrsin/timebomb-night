@@ -375,6 +375,15 @@ async function travellerStep(job: RepoJob, deps: CrewDeps): Promise<TravelReport
   return travel;
 }
 
+/** The upstream commit a repo's decisions are made at: the watch-mode run's, else the one its suite was last tested on. */
+const commitOf = (repo: string, deps: CrewDeps, job?: RepoJob) => job?.commit ?? (deps.ledger.get(testedKey(repo)) as string | undefined);
+
+/** One record in the ledger's history (never removed): with the commit and build it was made at. */
+function remember(kind: string, repo: string, record: object, deps: CrewDeps, job?: RepoJob): void {
+  const commit = commitOf(repo, deps, job);
+  deps.ledger.append({ kind, ...record, repo, ...(commit && { commit }), build: deps.build ?? 'dev' });
+}
+
 const suiteLevelOf = (group: Pick<BombGroup, 'suiteLevel'>) => (group.suiteLevel ? { suiteLevel: true } : {});
 
 const notNarrowedOf = (group: Pick<DatedGroup, 'notNarrowed'>) => (group.notNarrowed ? { notNarrowed: group.notNarrowed } : {});
@@ -394,6 +403,7 @@ function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps, role 
   const all = [...old, ...items.map((item) => ({ repo, ...item }))];
   deps.ledger.mark(dismissedKey(repo), [...new Map(all.map((d) => [`${d.file}@${d.date}`, d])).values()]);
   for (const item of items) {
+    remember('dismissed', repo, item, deps);
     const what = `${item.file || 'the suite'} at ${item.date.slice(0, 10)} dismissed: ${item.reason}`;
     deps.log.write(role, `${repo}: ${what}`, { repo, event: 'confirm.dismissed', file: item.file, date: item.date });
   }
@@ -401,6 +411,7 @@ function recordDismissed(repo: string, items: Dismissal[], deps: CrewDeps, role 
 
 /** A dismissed group is not a bomb: its fixes, verdicts and outcome (a refusal or a pending fix) go. */
 function dropDecisions(repo: string, group: string, deps: CrewDeps): void {
+  remember('dropped', repo, { group }, deps);
   deps.ledger.unmark(outcomeKey(repo, group));
   deps.ledger.unmark(reopenedKey(repo, group));
   // A regate may have added an attempt past MAX_ATTEMPTS: every recorded one goes.
@@ -554,7 +565,10 @@ async function gateStep(job: RepoJob, travel: TravelReport, groups: DatedGroup[]
     const key = outcomeKey(job.repo, group.id);
     const known = deps.ledger.has(key);
     const outcome = await once(deps.ledger, key, () => gateGroup(job, group, travel, diagnosis, deps));
-    if (!known) deps.log.write('gatekeeper', `${job.repo}: ${describeOutcome(outcome)}`, { repo: job.repo, group: group.id, status: outcome.status });
+    if (!known) {
+      remember('decision', job.repo, outcome, deps, job);
+      deps.log.write('gatekeeper', `${job.repo}: ${describeOutcome(outcome)}`, { repo: job.repo, group: group.id, status: outcome.status });
+    }
     outcomes.push(outcome);
   }
   const fixed = outcomes.filter((o) => o.status === 'fixed').length;
@@ -565,6 +579,7 @@ function recordStep(job: RepoJob, outcomes: BombOutcome[], deps: CrewDeps) {
   const fixed = outcomes.filter((o) => o.status === 'fixed').length;
   const detail = { groups: outcomes.length, fixed, refused: outcomes.length - fixed };
   deps.ledger.saveJob(job.repo, { status: 'done', step: CREW_STEPS.length, detail });
+  remember('finished', job.repo, detail, deps, job);
   return { ...detail, summary: `done: ${detail.groups} bomb group(s) worked on, ${fixed} fixed, ${detail.refused} refused` };
 }
 
@@ -1021,6 +1036,7 @@ async function regateGroup(outcome: BombOutcome, scope: RegateScope, deps: CrewD
     deps.ledger.mark(`verdict:${repo}:${id}:${attempts}`, verdict);
     const decided: BombOutcome = { ...outcomeOf(night.job, group, verdict, attempts), regated: true };
     deps.ledger.mark(outcomeKey(repo, id), decided);
+    remember('decision', repo, decided, deps);
     deps.ledger.unmark(reopenedKey(repo, id));
     const data = { repo, group: id, status: decided.status, rule: decided.rule, reason: decided.reason, regate: true, event: 'regate.decided' };
     deps.log.write('gatekeeper', `${repo}: ${describeOutcome(decided)}`, data);
