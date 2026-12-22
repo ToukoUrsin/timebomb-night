@@ -26,6 +26,8 @@ export interface SpeedCheck {
 export interface QualityGateLink {
   status: string;
   url: string;
+  /** The failed conditions, actual against threshold ("new_coverage 0.0 < 80"). */
+  conditions?: string[];
 }
 
 export interface PrBodyInput {
@@ -41,6 +43,8 @@ export interface PrBodyInput {
   qualityGate?: QualityGateLink;
   /** The SonarQube rounds Tirion had on this pull request (src/solve.ts). */
   sonarRounds?: SonarRound[];
+  /** Why the SonarQube rounds were skipped on a failing gate. */
+  sonarSkipped?: string;
 }
 
 /** "today" for TODAY, else the day (YYYY-MM-DD) of an ISO date. */
@@ -60,7 +64,9 @@ function speedLine(speed?: SpeedCheck): string {
 }
 
 function qualityGateLine(gate?: QualityGateLink): string {
-  return gate ? `**${gate.status}** ([analysis](${gate.url}))` : 'analysis pending';
+  if (!gate) return 'analysis pending';
+  const failed = gate.conditions?.length ? ` (failed: ${gate.conditions.join('; ')})` : '';
+  return `**${gate.status}**${failed} ([analysis](${gate.url}))`;
 }
 
 /** Tirion's kind-of-fix line first, then the rest of its summary. */
@@ -95,7 +101,7 @@ export function prBody(input: PrBodyInput): string {
     speedLine(input.speed),
     `- SonarQube quality gate of this pull request: ${qualityGateLine(input.qualityGate)}`,
     '',
-    ...roundsSection(input.sonarRounds ?? []),
+    ...roundsSection(input.sonarRounds ?? [], input.sonarSkipped),
     SIGNATURE,
   ].join('\n');
 }

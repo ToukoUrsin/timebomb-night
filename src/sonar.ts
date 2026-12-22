@@ -1,5 +1,7 @@
 // SonarQube Cloud Web API client (injectable fetch) and the sonar-scanner command for a pull request analysis.
 
+import type { CoverageReport } from './coverage.ts';
+
 export const SONAR_BASE_URL = 'https://sonarcloud.io';
 
 /**
@@ -206,9 +208,35 @@ export interface ScanTarget {
   pullRequest?: { key: string; branch: string; base: string };
   /** Analyse only these files (the fix's files and the group's test file); every file when absent. */
   inclusions?: string[];
+  /** Test files besides the usual names (TEST_GLOBS): the group's own and the fix's; counted as tests, not source. */
+  testFiles?: string[];
+  /** The coverage report of the suite run with the fix; none when it was not collected. */
+  coverage?: CoverageReport;
   baseUrl?: string;
   /** The JS/TS analyser's Node bridge heap in MB (scannerMaxSpace); 512 when absent. */
   maxSpaceMb?: number;
+}
+
+/** Test files by their usual names: analysed as tests, so a change to them has no new source lines to cover. */
+export const TEST_GLOBS = ['**/*.test.*', '**/*.spec.*', '**/test/**', '**/tests/**', '**/__tests__/**', '**/test_*.py', '**/*_test.py'];
+/** Dependencies and build or coverage output: neither source nor tests. */
+export const NOT_SCANNED = ['**/node_modules/**', '**/.venv/**', '**/dist/**', '**/build/**', '**/coverage/**'];
+
+/**
+ * Which files are source and which are tests: both from the checkout's root, tests by TEST_GLOBS and `testFiles`, and
+ * those taken out of the source so no file is indexed twice; with the coverage report when there is one.
+ */
+function fileProperties(scan: ScanTarget): Record<string, string> {
+  const tests = [...new Set([...TEST_GLOBS, ...(scan.testFiles ?? [])])];
+  return {
+    'sonar.sources': '.',
+    'sonar.tests': '.',
+    ...(scan.inclusions?.length ? { 'sonar.inclusions': scan.inclusions.join(',') } : {}),
+    'sonar.exclusions': [...NOT_SCANNED, ...tests].join(','),
+    'sonar.test.inclusions': tests.join(','),
+    'sonar.test.exclusions': NOT_SCANNED.join(','),
+    ...(scan.coverage ? { [scan.coverage.property]: scan.coverage.path } : {}),
+  };
 }
 
 /** The bridge heap never goes above this (MB), nor below SCANNER_MIN_SPACE_MB. */
@@ -243,7 +271,7 @@ export function scannerCommand(scan: ScanTarget): { command: string; args: strin
     'sonar.organization': scan.organization,
     'sonar.host.url': host,
     ...(pr ? { 'sonar.pullrequest.key': pr.key, 'sonar.pullrequest.branch': pr.branch, 'sonar.pullrequest.base': pr.base } : {}),
-    ...(scan.inclusions?.length ? { 'sonar.inclusions': scan.inclusions.join(',') } : {}),
+    ...fileProperties(scan),
     // The JS/TS analyser's Node bridge must fit beside the crew on a 1 GB machine.
     'sonar.javascript.node.maxspace': String(scan.maxSpaceMb ?? 512),
     'sonar.nodejs.executable': process.execPath,

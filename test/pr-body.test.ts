@@ -71,6 +71,15 @@ test('the SonarQube rounds are listed with the issues each round handed to Tirio
   ]);
 });
 
+test('a failed gate names its failed conditions, and skipped rounds say why', () => {
+  const url = 'https://sonarcloud.io/summary/new_code?id=k&pullRequest=1';
+  const skipped = 'the only failing condition is coverage and there are no issues (new_coverage 0.0 < 80)';
+  const lines = prBody({ ...INPUT, qualityGate: { status: 'ERROR', url, conditions: ['new_coverage 0.0 < 80'] }, sonarSkipped: skipped }).split('\n');
+  assert.ok(lines.includes(`- SonarQube quality gate of this pull request: **ERROR** (failed: new_coverage 0.0 < 80) ([analysis](${url}))`));
+  const at = lines.indexOf('## SonarQube rounds');
+  assert.equal(lines[at + 2], `- skipped: ${skipped}`);
+});
+
 test('firstLine keeps the first non-empty line, cut short', () => {
   assert.equal(firstLine('\n\n  boom  \nmore'), 'boom');
   assert.equal(firstLine('x'.repeat(250)), `${'x'.repeat(200)}...`);

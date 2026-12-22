@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DATE_RISK_RULES, SonarClient, SonarError, isBridgeFailure, scannerCommand, scannerMaxSpace, sonarConfigFromEnv } from '../src/sonar.ts';
+import { DATE_RISK_RULES, NOT_SCANNED, SonarClient, SonarError, TEST_GLOBS, isBridgeFailure, scannerCommand, scannerMaxSpace, sonarConfigFromEnv } from '../src/sonar.ts';
 
 interface Call {
   url: URL;
@@ -117,10 +117,33 @@ test('scannerCommand builds a pull request analysis without the token', () => {
     '-Dsonar.pullrequest.key=12',
     '-Dsonar.pullrequest.branch=timebomb/o_x/cert',
     '-Dsonar.pullrequest.base=main',
+    '-Dsonar.sources=.',
+    '-Dsonar.tests=.',
+    `-Dsonar.exclusions=${[...NOT_SCANNED, ...TEST_GLOBS].join(',')}`,
+    `-Dsonar.test.inclusions=${TEST_GLOBS.join(',')}`,
+    `-Dsonar.test.exclusions=${NOT_SCANNED.join(',')}`,
     '-Dsonar.javascript.node.maxspace=512',
     `-Dsonar.nodejs.executable=${process.execPath}`,
     '-Dsonar.scm.disabled=true',
   ]);
+});
+
+test('tests are classified apart from source, with the group\'s own test files and the coverage report', () => {
+  const { args } = scannerCommand({
+    projectKey: 'k',
+    organization: 'o',
+    inclusions: ['src/cron.js', 'spec/cron.js'],
+    testFiles: ['spec/cron.js'],
+    coverage: { property: 'sonar.javascript.lcov.reportPaths', path: '/w/x.coverage/lcov.info' },
+  });
+  const value = (name: string) => args.find((a) => a.startsWith(`-D${name}=`))?.slice(name.length + 3);
+  assert.equal(value('sonar.inclusions'), 'src/cron.js,spec/cron.js');
+  assert.equal(value('sonar.test.inclusions'), [...TEST_GLOBS, 'spec/cron.js'].join(','));
+  assert.ok(value('sonar.exclusions')?.split(',').includes('spec/cron.js'));
+  assert.ok(!value('sonar.exclusions')?.split(',').includes('src/cron.js'));
+  for (const dir of ['node_modules', '.venv', 'dist', 'build', 'coverage']) assert.ok(value('sonar.exclusions')?.includes(`**/${dir}/**`));
+  assert.equal(value('sonar.javascript.lcov.reportPaths'), '/w/x.coverage/lcov.info');
+  assert.ok(TEST_GLOBS.includes('**/test_*.py') && TEST_GLOBS.includes('**/__tests__/**'));
 });
 
 test('the bridge heap comes from free memory, at most 768 MB; a bridge that did not start is recognised', () => {

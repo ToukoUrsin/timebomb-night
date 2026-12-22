@@ -5,8 +5,9 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CLOCK_SENSITIVE, NEAR_MS, NoProbeResults, firstFailingDay, notNarrowed, type Bisected } from './bisect.ts';
-import { TODAY, clockCommandLine, dismissal, fileOf, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
+import { TODAY, clockCommandLine, dismissal, fileOf, inFiles, testFilePath, clockMode, failsUnderFaketime, faketimeCheck, faketimeMissing, installTimeoutMs, narrowSuite, runSuite, suiteTimeoutMs, timeTravel, type ClockOptions, type Dismissal, type FaketimeCheck, type SuiteOnce, type SuiteSpec, type TestResults } from './clock.ts';
 import { testedKey, type CrewTools, type DatedGroup, type FileChange, type GateVerdict, type RepoJob, type TravelReport } from './crew.ts';
+import { coverageRun, type CoverageReport, type CoverageRun } from './coverage.ts';
 import type { Disk } from './disk.ts';
 import { lastCommit } from './watch-mode.ts';
 import { detectSuite, installFallback, isNodeSuite, missingModule, nextFallback, pipInstall, type Detection, type SuitePlan } from './detect.ts';
@@ -129,8 +130,10 @@ interface Published {
   projectKey: string;
   pullRequest: { key: string; branch: string; base: string };
   inclusions: string[];
-  /** The pull request's body with a quality gate status and the SonarQube rounds. */
-  body: (qualityGate?: string, rounds?: SonarRound[]) => string;
+  /** The analysed files that are tests (the group's test file and the fix's test files). */
+  testFiles: string[];
+  /** The pull request's body with the quality gate's status and failed conditions and the SonarQube rounds. */
+  body: (findings?: SonarFindings, rounds?: SonarRound[], skipped?: string) => string;
   sonarProject: string;
   findings: SonarFindings;
 }
@@ -609,11 +612,11 @@ export function realTools(options: RealToolsOptions): CrewTools {
    * The baseline analysis of the default branch over the same files as the pull request's (a durable unit per commit
    * and file set), so the comparison is fair and small; the gate still judges the pull request's new code.
    */
-  async function sonarBaseline(job: RepoJob, projectKey: string, inclusions: string[]): Promise<void> {
+  async function sonarBaseline(job: RepoJob, projectKey: string, inclusions: string[], testFiles: string[]): Promise<void> {
     const dir = repoDir(job);
     const at = `${projectKey}@${shortHash(inclusions.join('\n'))}`;
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-baseline', commit: await commitOf(dir), at, label: 'the SonarQube baseline analysis' };
-    await once(unit, () => analyse(dir, { projectKey, organization: publishing().sonar.organization, inclusions }), { describe: describeTask });
+    await once(unit, () => analyse(dir, { projectKey, organization: publishing().sonar.organization, inclusions, testFiles }), { describe: describeTask });
   }
 
   /** The fork's project for Tirion's task; the fix goes on without SonarQube when it cannot be set up. */
@@ -634,13 +637,58 @@ export function realTools(options: RealToolsOptions): CrewTools {
     return publishing().github.pushBranch(cwd, fork, branch);
   }
 
-  /** The analysis of one pushed commit of the pull request (a durable unit), then its gate and new issues. */
-  async function analysePullRequest(job: RepoJob, cwd: string, pub: Published, sha: string): Promise<SonarFindings> {
+  /**
+   * The analysis of one pushed commit of the pull request (a durable unit), with the coverage of the fix's source
+   * changes when it could be collected; then its gate and new issues.
+   */
+  async function analysePullRequest(job: RepoJob, cwd: string, pub: Published, sha: string, diff: string): Promise<SonarFindings> {
     const { sonar } = publishing();
     const label = `the SonarQube analysis of pull request #${pub.pr.number}`;
     const unit: Unit = { role: 'gatekeeper', repo: job.repo, kind: 'sonar-pr', commit: sha, at: `${pub.projectKey}#${pub.pr.number}`, label };
-    await once(unit, () => analyse(cwd, { projectKey: pub.projectKey, organization: sonar.organization, pullRequest: pub.pullRequest, inclusions: pub.inclusions }), { describe: describeTask });
+    const target = { projectKey: pub.projectKey, organization: sonar.organization, pullRequest: pub.pullRequest, inclusions: pub.inclusions, testFiles: pub.testFiles };
+    const reports = `${cwd}.coverage`;
+    const work = async () => {
+      try {
+        const coverage = await coverageOf(job, cwd, diff, reports);
+        return await analyse(cwd, { ...target, ...(coverage && { coverage }) });
+      } finally {
+        rmSync(reports, { recursive: true, force: true });
+      }
+    };
+    await once(unit, work, { describe: describeTask });
     return readFindings(sonar, pub.projectKey, pub.pullRequest.key);
+  }
+
+  /**
+   * A fix that changes source files: the suite once more at today in `cwd` under a coverage tool (src/coverage.ts), its
+   * report in `dir` next to the worktree (never inside it: the gate diffs everything there). Undefined when the fix
+   * changes only test files, or when no report came out (logged; the scan goes on without coverage).
+   */
+  async function coverageOf(job: RepoJob, cwd: string, diff: string, dir: string): Promise<CoverageReport | undefined> {
+    if (!diffStat(diff).some((file) => !isTestPath(file.path))) return undefined;
+    rmSync(dir, { recursive: true, force: true });
+    const covered = coverageRun(suite(job, cwd), dir);
+    const why = covered ? await coverageFailure(covered, cwd) : 'no coverage tool fits the suite';
+    const note = say('gatekeeper', job);
+    if (covered && !why) {
+      note(`coverage for SonarQube collected: ${covered.report.path}`, { event: 'sonar.coverage', report: covered.report.path });
+      return covered.report;
+    }
+    note(`no coverage for SonarQube, the scan goes on without it: ${why}`, { event: 'sonar.coverage.missing', reason: why });
+    return undefined;
+  }
+
+  /** The suite under its coverage tool; why it left no report, or undefined when it did. */
+  async function coverageFailure(covered: CoverageRun, cwd: string): Promise<string | undefined> {
+    try {
+      const result = await runOthers({ command: covered.command, shell: true, cwd, timeoutMs: suiteTimeoutMs(env) });
+      if (existsSync(covered.report.path)) return undefined;
+      const how = result.timedOut ? `timed out after ${suiteTimeoutMs(env) / 1000}s` : `exit ${result.exitCode}`;
+      const tail = `${result.stdout}\n${result.stderr}`.trim().slice(-300);
+      return `the coverage run left no ${covered.report.path} (${how})${tail ? `: ${tail}` : ''}`;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   }
 
   /**
@@ -650,22 +698,25 @@ export function realTools(options: RealToolsOptions): CrewTools {
   async function publish(job: RepoJob, cwd: string, group: DatedGroup, diff: string, checked: Checked, explanation: string): Promise<Published> {
     const { github, sonar } = publishing();
     const { fork, projectKey } = await sonarFork(job);
-    const inclusions = scanFiles(diff, filesOf(job, group)?.[0] ?? '');
-    await sonarBaseline(job, projectKey, inclusions);
+    const testFile = filesOf(job, group)?.[0] ?? '';
+    const inclusions = scanFiles(diff, testFile);
+    const testFiles = inclusions.filter((file) => file === testFile || isTestPath(file));
+    await sonarBaseline(job, projectKey, inclusions, testFiles);
     const branch = fixBranch(job.repo, group.id);
     const name = groupLabel(group);
     const sha = await pushFix(cwd, fork, branch, `Fix time bomb in ${name}`);
     const base = (await sh('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)).trim().replace(/^origin\//, '');
     const { gatePath, runs, speed } = checked;
-    const body = (qualityGate?: string, sonarRounds: SonarRound[] = []) => {
-      const link: QualityGateLink | undefined = qualityGate ? { status: qualityGate, url: sonar.pullRequestUrl(projectKey, pullRequest.key) } : undefined;
-      return prBody({ group, explanation, files: diffStat(sonarRounds.at(-1)?.diff ?? diff), gatePath, runs, speed, qualityGate: link, sonarRounds });
+    const body = (findings?: SonarFindings, sonarRounds: SonarRound[] = [], sonarSkipped?: string) => {
+      const url = sonar.pullRequestUrl(projectKey, pullRequest.key);
+      const link: QualityGateLink | undefined = findings && { status: findings.gate, url, conditions: findings.conditions };
+      return prBody({ group, explanation, files: diffStat(sonarRounds.at(-1)?.diff ?? diff), gatePath, runs, speed, qualityGate: link, sonarRounds, sonarSkipped });
     };
     const pr = await github.ensurePullRequest(fork, branch, base, `Fix time bomb: ${name}`, body());
     const pullRequest = { key: String(pr.number), branch, base };
-    const pub: Published = { fork, pr, projectKey, pullRequest, inclusions, body, sonarProject: sonar.projectUrl(projectKey), findings: { gate: 'NONE', conditions: [], issues: [] } };
-    pub.findings = await analysePullRequest(job, cwd, pub, sha);
-    await github.updatePullRequestBody(fork, pr.number, body(pub.findings.gate));
+    const pub: Published = { fork, pr, projectKey, pullRequest, inclusions, testFiles, body, sonarProject: sonar.projectUrl(projectKey), findings: { gate: 'NONE', conditions: [], issues: [] } };
+    pub.findings = await analysePullRequest(job, cwd, pub, sha, diff);
+    await github.updatePullRequestBody(fork, pr.number, body(pub.findings));
     return pub;
   }
 
@@ -682,7 +733,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
     const checked = await checks(job, cwd, group, before, diff);
     if (checked.problems.length) return { problems: checked.problems, rule: checked.rule };
     const sha = await pushFix(cwd, pub.fork, pub.pullRequest.branch, `Fix SonarQube issues in ${groupLabel(group)} (round ${round})`);
-    return { commit: sha, diff, after: await analysePullRequest(job, cwd, pub, sha) };
+    return { commit: sha, diff, after: await analysePullRequest(job, cwd, pub, sha, diff) };
   }
 
   /**
@@ -704,7 +755,9 @@ export function realTools(options: RealToolsOptions): CrewTools {
       await reapply(job, group, last);
       await pushFix(cwd, pub.fork, pub.pullRequest.branch, `Fix SonarQube issues in ${groupLabel(group)}`);
     }
-    if (solved.rounds.length) await publishing().github.updatePullRequestBody(pub.fork, pub.pr.number, pub.body(solved.findings.gate, solved.rounds));
+    if (solved.rounds.length || solved.skipped) {
+      await publishing().github.updatePullRequestBody(pub.fork, pub.pr.number, pub.body(solved.findings, solved.rounds, solved.skipped));
+    }
     return solved;
   }
 
@@ -781,7 +834,7 @@ export function realTools(options: RealToolsOptions): CrewTools {
       const published = checked.problems.length ? undefined : await publish(job, dir, group, diff, checked, explanation);
       const solved = published && (await solve(job, dir, group, before, diff, published));
       const qualityGate = solved?.findings.gate ?? null;
-      const verdict = solved?.rounds.length ? solvedVerdict(solved) : undefined;
+      const verdict = solved && (solved.rounds.length || solved.skipped) ? solvedVerdict(solved) : undefined;
       const decision = verdict ?? decide({ problems: checked.problems, qualityGate, attempt });
       if (decision.action === 'merge' && published) await options.github?.mergePullRequest(published.fork, published.pr.number);
       const solvedRule = verdict?.action === 'refuse' ? verdict.rule : undefined;

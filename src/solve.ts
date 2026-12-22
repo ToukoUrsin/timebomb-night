@@ -62,6 +62,8 @@ export interface SolveResult {
   /** Set when a round stopped on a local check: the gate refuses for it. */
   problems?: string[];
   rule?: string;
+  /** Why the rounds were skipped on a failing gate (noRoundReason). */
+  skipped?: string;
 }
 
 const fileOf = (component: string) => component.slice(component.indexOf(':') + 1);
@@ -71,10 +73,15 @@ export function finding(issue: SonarIssue): SonarFinding {
   return { rule: issue.rule, ...(issue.severity && { severity: issue.severity }), file: fileOf(issue.component), ...(issue.line && { line: issue.line }), message: issue.message };
 }
 
-/** "new_coverage LT 80 (actual 41.2)": one failed condition of the gate. */
+const COMPARATORS: Record<string, string> = { LT: '<', GT: '>', EQ: '=', NE: '!=' };
+/** A failed condition on a coverage metric (new_coverage, new_line_coverage, new_branch_coverage, ...). */
+const COVERAGE_CONDITION = /^\S*coverage /;
+
+/** "new_coverage 41.2 < 80": one failed condition of the gate, its actual value against its threshold. */
 function conditionText(condition: Record<string, unknown>): string {
   const { metricKey, comparator, errorThreshold, actualValue } = condition;
-  return `${String(metricKey)} ${String(comparator ?? '')} ${String(errorThreshold ?? '')} (actual ${String(actualValue ?? '?')})`.replace(/\s+/g, ' ');
+  const op = COMPARATORS[String(comparator)] ?? String(comparator ?? '?');
+  return `${String(metricKey)} ${String(actualValue ?? '?')} ${op} ${String(errorThreshold ?? '?')}`;
 }
 
 /** The gate of the pull request, its failed conditions and its new open issues. */
@@ -87,6 +94,19 @@ export async function readFindings(sonar: Pick<SonarClient, 'qualityGateStatus' 
 
 /** A round is due when the gate did not pass or the analysis reported new issues. */
 export const needsSolving = (findings: SonarFindings) => findings.gate !== 'OK' || findings.issues.length > 0;
+
+/** "SonarQube quality gate failed: new_coverage 41.2 < 80" */
+export const gateFailed = (findings: SonarFindings) => `SonarQube quality gate failed: ${findings.conditions.join('; ') || findings.gate}`;
+
+/**
+ * Why no round runs on a gate that fails only on coverage with no issue: there is nothing for Tirion to fix, the
+ * tests' coverage of the new lines is what the gate measures. Undefined when a round can help.
+ */
+export function noRoundReason(findings: SonarFindings): string | undefined {
+  const { gate, conditions, issues } = findings;
+  if (gate === 'OK' || issues.length || !conditions.length || !conditions.every((c) => COVERAGE_CONDITION.test(c))) return undefined;
+  return `the only failing condition is coverage and there are no issues (${conditions.join('; ')})`;
+}
 
 /** "js:S1481 src/a.js:3 Remove this unused variable" */
 export const findingLine = (f: SonarFinding) => `${f.rule}${f.severity ? ` (${f.severity})` : ''} ${f.file}${f.line ? `:${f.line}` : ''} ${f.message}`;
@@ -105,7 +125,8 @@ export const solvedIssues = (rounds: SonarRound[]) => rounds.flatMap(fixedIn);
 export function findingsSummary(f: SonarFindings): string {
   const rules = f.issues.slice(0, LISTED_ISSUES).map((i) => i.rule);
   const more = f.issues.length > LISTED_ISSUES ? ` and ${f.issues.length - LISTED_ISSUES} more` : '';
-  return `gate ${f.gate === 'OK' ? 'passed' : `failed (${f.gate})`}, ${f.issues.length} issue(s)${rules.length ? `: ${rules.join(', ')}${more}` : ''}`;
+  const failed = f.conditions.length ? `failed (${f.gate}): ${f.conditions.join('; ')};` : `failed (${f.gate}),`;
+  return `gate ${f.gate === 'OK' ? 'passed,' : failed} ${f.issues.length} issue(s)${rules.length ? `: ${rules.join(', ')}${more}` : ''}`;
 }
 
 /** One line per round, for the night log and the pull request body. */
@@ -136,6 +157,11 @@ export async function solveLoop(input: SolveInput): Promise<SolveResult> {
   const rounds: SonarRound[] = [];
   let { findings, commit } = input;
   for (let round = 1; round <= (input.maxRounds ?? MAX_SOLVE_ROUNDS) && needsSolving(findings); round++) {
+    const skipped = noRoundReason(findings);
+    if (skipped) {
+      input.log(`SonarQube round ${round} skipped: ${skipped}`, { event: 'sonar.round.skipped', groupId: input.group, round, reason: skipped });
+      return { rounds, findings, skipped };
+    }
     const found = findings;
     const unit = { role: 'gatekeeper', repo: input.repo, kind: 'sonar-round', commit, at: `${input.group}#${round}`, label: `SonarQube round ${round} of ${input.group}` };
     const done = await input.once(unit, async () => {
@@ -155,13 +181,15 @@ export async function solveLoop(input: SolveInput): Promise<SolveResult> {
 export function solvedVerdict(solved: SolveResult): { action: 'merge' } | { action: 'refuse'; rule: string; reason: string } {
   if (solved.problems) return { action: 'refuse', rule: solved.rule ?? 'c quality gate', reason: solved.problems.join('; ') };
   if (solved.findings.gate === 'OK') return { action: 'merge' };
+  if (!solved.rounds.length) return { action: 'refuse', rule: 'c quality gate', reason: gateFailed(solved.findings) };
   const left = remaining(solved.findings).join('; ') || 'no details';
   return { action: 'refuse', rule: 'c quality gate', reason: `quality gate ${solved.findings.gate} after ${solved.rounds.length} SonarQube round(s): ${left}` };
 }
 
-/** The pull request body's "SonarQube rounds" section; empty when no round ran. */
-export function roundsSection(rounds: SonarRound[]): string[] {
-  if (!rounds.length) return [];
+/** The pull request body's "SonarQube rounds" section; empty when no round ran and none was skipped. */
+export function roundsSection(rounds: SonarRound[], skipped?: string): string[] {
+  if (!rounds.length && !skipped) return [];
+  const skip = skipped ? [`- skipped: ${skipped}`] : [];
   const listed = (r: SonarRound) => r.found.issues.map((f) => `  - \`${f.rule}\` ${f.file}${f.line ? `:${f.line}` : ''}: ${f.message}`);
-  return ['## SonarQube rounds', '', ...rounds.flatMap((r) => [`- ${roundLine(r)}`, ...listed(r)]), ''];
+  return ['## SonarQube rounds', '', ...rounds.flatMap((r) => [`- ${roundLine(r)}`, ...listed(r)]), ...skip, ''];
 }

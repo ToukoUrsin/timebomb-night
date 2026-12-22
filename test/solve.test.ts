@@ -9,7 +9,8 @@ import { unitsOnce } from '../src/units.ts';
 
 const UNUSED = { rule: 'javascript:S1481', severity: 'MINOR', file: 'src/a.js', line: 3, message: 'Remove the unused local variable' };
 const COMMENTED = { rule: 'javascript:S125', file: 'src/a.js', message: 'Remove this commented out code' };
-const failing = (issues = [UNUSED, COMMENTED]): SonarFindings => ({ gate: 'ERROR', conditions: ['new_violations GT 0 (actual 2)'], issues });
+const failing = (issues = [UNUSED, COMMENTED]): SonarFindings => ({ gate: 'ERROR', conditions: ['new_violations 2 > 0'], issues });
+const COVERAGE_ONLY: SonarFindings = { gate: 'ERROR', conditions: ['new_coverage 41.2 < 80'], issues: [] };
 const PASSED: SonarFindings = { gate: 'OK', conditions: [], issues: [] };
 
 function setup() {
@@ -42,7 +43,7 @@ test('readFindings keeps the failed conditions and the new issues, with the file
     qualityGateStatus: async () => ({ status: 'ERROR', conditions: [{ status: 'ERROR', metricKey: 'new_coverage', comparator: 'LT', errorThreshold: '80', actualValue: '41.2' }, { status: 'OK', metricKey: 'x' }] }),
     searchIssues: async () => [{ key: 'k', rule: UNUSED.rule, severity: 'MINOR', component: 'us_pki.js:src/a.js', line: 3, message: UNUSED.message }],
   };
-  assert.deepEqual(await readFindings(sonar, 'us_pki.js', '4'), { gate: 'ERROR', conditions: ['new_coverage LT 80 (actual 41.2)'], issues: [UNUSED] });
+  assert.deepEqual(await readFindings(sonar, 'us_pki.js', '4'), { gate: 'ERROR', conditions: ['new_coverage 41.2 < 80'], issues: [UNUSED] });
 });
 
 test('a gate fixed in the second round merges, and the issues Tirion fixed are listed', async () => {
@@ -56,7 +57,7 @@ test('a gate fixed in the second round merges, and the issues Tirion fixed are l
   assert.deepEqual(solvedVerdict(solved), { action: 'merge' });
   assert.deepEqual(solvedIssues(solved.rounds), [UNUSED, COMMENTED]);
   assert.equal(logged.length, 2);
-  assert.match(logged[0], /^SonarQube round 1: gate failed \(ERROR\), 2 issue\(s\)/);
+  assert.match(logged[0], /^SonarQube round 1: gate failed \(ERROR\): new_violations 2 > 0; 2 issue\(s\)/);
 });
 
 test('a gate still failing after the last round is refused with what remains; a round stopped by a local check refuses for it', async () => {
@@ -68,11 +69,30 @@ test('a gate still failing after the last round is refused with what remains; a 
   assert.equal(still.rounds.length, 2);
   const verdict = solvedVerdict(still);
   assert.equal(verdict.action, 'refuse');
-  assert.match(verdict.action === 'refuse' ? verdict.reason : '', /^quality gate ERROR after 2 SonarQube round\(s\): failed condition new_violations GT 0 \(actual 2\); javascript:S125 src\/a\.js Remove this commented out code$/);
+  assert.match(verdict.action === 'refuse' ? verdict.reason : '', /^quality gate ERROR after 2 SonarQube round\(s\): failed condition new_violations 2 > 0; javascript:S125 src\/a\.js Remove this commented out code$/);
 
   const stopped = await loop(setup().ledger, [], [{ problems: ['policy sonar-suppression at src/a.js:3'], rule: 'b policy sonar-suppression' }]).run();
   assert.equal(stopped.rounds.length, 1);
   assert.deepEqual(solvedVerdict(stopped), { action: 'refuse', rule: 'b policy sonar-suppression', reason: 'policy sonar-suppression at src/a.js:3' });
+});
+
+test('a gate failing only on coverage with no issue skips the rounds and refuses with the condition', async () => {
+  const { ledger, logged } = setup();
+  const { run, calls } = loop(ledger, logged, [], COVERAGE_ONLY);
+  const solved = await run();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(solved.rounds, []);
+  assert.match(solved.skipped ?? '', /only failing condition is coverage and there are no issues \(new_coverage 41\.2 < 80\)/);
+  assert.match(logged[0], /^SonarQube round 1 skipped: the only failing condition is coverage/);
+  assert.deepEqual(solvedVerdict(solved), { action: 'refuse', rule: 'c quality gate', reason: 'SonarQube quality gate failed: new_coverage 41.2 < 80' });
+});
+
+test('a coverage condition beside issues or another failed condition still gets a round', async () => {
+  for (const findings of [{ ...COVERAGE_ONLY, issues: [UNUSED] }, { ...COVERAGE_ONLY, conditions: ['new_coverage 41.2 < 80', 'new_violations 2 > 0'] }]) {
+    const { calls, run } = loop(setup().ledger, [], [{ commit: 'c1', diff: 'd1', after: PASSED }], findings);
+    assert.deepEqual(solvedVerdict(await run()), { action: 'merge' });
+    assert.deepEqual(calls, [1]);
+  }
 });
 
 test('no round runs when the first analysis passed with no new issues', async () => {
@@ -99,7 +119,7 @@ test('a resume after a stop mid-loop reads the finished round back and runs only
 
 test('the round task lists every condition and issue and forbids suppressing rules', () => {
   const task = solveTask('acme/pki.js', failing(), 'POLICY');
-  assert.match(task, /- failed condition: new_violations GT 0 \(actual 2\)/);
+  assert.match(task, /- failed condition: new_violations 2 > 0/);
   assert.match(task, /- javascript:S1481 \(MINOR\) src\/a\.js:3 Remove the unused local variable/);
   assert.match(task, /no NOSONAR/);
   assert.ok(task.endsWith('POLICY'));
