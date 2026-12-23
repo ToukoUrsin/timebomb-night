@@ -12,7 +12,6 @@ import {
   nightPath,
   regate,
   regateSummary,
-  reporterOpening,
   resumePoint,
   runRepo,
   scoutQueue,
@@ -394,10 +393,4 @@ test('scoutQueue puts repos with more date-risk signals first and keeps the flee
   const ranBefore = (repo: string) => repo === 'a/a';
   const ordered = scoutQueue([entry('a/a'), entry('b/b'), entry('c/c')], { 'c/c': ['x', 'y'], 'b/b': ['z'] }, [], ranBefore);
   assert.deepEqual(ordered.map((j) => j.repo), ['a/a', 'c/c', 'b/b'], 'a repo whose suite ran before goes first');
-});
-
-test('reporterOpening uses the Reporter agent and falls back to the code-written opening', async () => {
-  const callsFile = join(mkdtempSync(join(tmpdir(), 'tbn-rep-')), 'calls.txt');
-  assert.equal(await reporterOpening('1 found', 'Fallback.', { model: fakeModel(callsFile) }), 'notes from reporter');
-  assert.equal(await reporterOpening('1 found', 'Fallback.'), 'Fallback.');
 });

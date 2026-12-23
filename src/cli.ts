@@ -253,7 +253,7 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
   const deps: CrewDeps = { ledger, log, tools, model, now: ctx.now, disk, build: buildId(ctx.env) };
   const watch = { upstream: ctx.upstream ?? ((job: RepoJob) => upstreamHead(job)), intervalMs: watchIntervalMs(ctx.env), sleep: ctx.sleep ?? sleep };
   const result = await runNight({ fleet, until, dates, deps, signals, watch });
-  const report = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  const report = writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), log, now: ctx.now });
   ledger.mark(RUNNING, false);
   ctx.out(`night ${result.deadline ? 'stopped at the deadline' : 'finished'}; report: ${shownPath(report.markdownPath)}`);
   return 0;
@@ -262,7 +262,7 @@ async function night(values: Values, ctx: CliContext): Promise<number> {
 async function report(_values: Values, ctx: CliContext): Promise<number> {
   const ledger = new Ledger({ dir: stateDir(ctx) });
   const log = createRunLog({ dir: runsDir(ctx), now: ctx.now });
-  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model: ctx.model ?? crewModel(ctx.env), log, now: ctx.now });
+  const written = writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), log, now: ctx.now });
   ctx.out(`report: ${shownPath(written.markdownPath)} and ${shownPath(written.jsonPath)}`);
   return 0;
 }
@@ -300,7 +300,7 @@ async function regateCommand(values: Values, ctx: CliContext): Promise<number> {
   const scope = values.repo ?? 'every repo';
   log.write('crew', `regate starts: refusals of rules ${REGATE_RULE} in ${scope}`, { event: 'regate.start', repo: values.repo });
   const result = await regatePass({ ledger, log, tools, model, now: ctx.now, disk, build: buildId(ctx.env) }, { repo: values.repo }, 'regate');
-  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  const written = writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), log, now: ctx.now });
   ctx.out(`regate: ${regateSummary(result)}; report: ${shownPath(written.markdownPath)}`);
   return 0;
 }
@@ -318,7 +318,7 @@ async function retryFailedCommand(values: Values, ctx: CliContext): Promise<numb
   const retried = await retryFailed(jobs, { ledger, log, tools, model, now: ctx.now, disk });
   const summary = `retry-failed: ${retried.length} retried${retried.map((r) => `, ${r.repo} ${r.result}`).join('')}`;
   log.write('crew', summary, { event: 'retry.end', retried: retried.length });
-  const written = await writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), model, log, now: ctx.now });
+  const written = writeReport({ ledger, eventsPath: log.eventsPath, dir: runsDir(ctx), log, now: ctx.now });
   ctx.out(`${summary}; report: ${shownPath(written.markdownPath)}`);
   return 0;
 }

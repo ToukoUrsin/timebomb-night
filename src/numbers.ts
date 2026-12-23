@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { writeJsonAtomic } from './ledger.ts';
 import type { LogEvent } from './log.ts';
 import { shownPath } from './paths.ts';
-import { readEvents, reportData, type ReportData } from './report.ts';
+import { count, readEvents, reportData, type FoundBomb, type ReportData } from './report.ts';
+import { dismissedFiles } from '../web/dismissed.js';
+import { confirmedBombs, glance } from '../web/summary.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -33,8 +35,10 @@ export interface Numbers {
   timeBombs: NumberedBomb[];
   /** Node-offset groups kept but not confirmed, because libfaketime was missing. */
   unconfirmed: number;
-  /** Node-offset failures that passed under libfaketime: dismissed as clock-shim artifacts, never counted as bombs. */
-  dismissed: Array<{ repo: string; file: string; date: string; faketimeCommand: string }>;
+  /** False alarms by kind, counted as "At a glance" counts them: one per repo, test file and reason. */
+  dismissedKinds: { shimArtifacts: number; clockSensitive: number };
+  /** The dismissed false alarms, never counted as bombs: one per repo, test file and reason, with the dates checked. */
+  dismissed: Array<{ repo: string; file: string; reason: string; dates: string[]; faketimeCommand: string }>;
   /** Fixes merged with the pull request's quality gate OK. */
   merged: Array<{ repo: string; group: string; pullRequest: string | null }>;
   refused: Array<{ repo: string; group: string; rule: string; reason: string }>;
@@ -61,7 +65,7 @@ function foundAt(events: LogEvent[], repo: string): string | null {
 }
 
 function timeBombs(report: ReportData, events: LogEvent[]): NumberedBomb[] {
-  return report.found.filter((b) => !b.unconfirmed).map(({ repo, group, firstFailingDate, daysOfWarning, reproduce }) => {
+  return (confirmedBombs(report) as FoundBomb[]).map(({ repo, group, firstFailingDate, daysOfWarning, reproduce }) => {
     const at = foundAt(events, repo);
     const days = at ? Math.floor((Date.parse(firstFailingDate) - Date.parse(at)) / DAY_MS) : daysOfWarning;
     return { repo, group, firstFailingDate, foundAt: at, daysOfWarning: days, reproduce: reproduce ?? null };
@@ -74,12 +78,14 @@ const stoppedBy = (events: LogEvent[], by: string) => events.filter((e) => kind(
 export function collectNumbers(report: ReportData, events: LogEvent[]): Numbers {
   const { broke, cost } = report;
   const bombs = timeBombs(report, events);
+  const kinds = glance(report).dismissed;
   return {
     night: nightSpan(events),
     repos: { checked: report.repos.checked, cannotRun: report.repos.cannotRun.length, withBombs: new Set(bombs.map((b) => b.repo)).size, couldNotSetUp: report.repos.couldNotSetUp },
     timeBombs: bombs,
     unconfirmed: report.found.filter((b) => b.unconfirmed).length,
-    dismissed: report.dismissed.map(({ repo, file, date, faketimeCommand }) => ({ repo, file, date, faketimeCommand })),
+    dismissedKinds: { shimArtifacts: kinds.shimArtifacts, clockSensitive: kinds.clockSensitive },
+    dismissed: dismissedFiles(report.dismissed).map(({ repo, file, reason, dates, faketimeCommand }) => ({ repo, file, reason, dates, faketimeCommand })),
     merged: report.fixed.filter((f) => f.qualityGate === 'OK').map((f) => ({ repo: f.repo, group: f.group, pullRequest: f.pr?.url ?? null })),
     refused: report.refused.map((r) => ({ repo: r.repo, group: r.group, rule: r.rule ?? 'gate', reason: r.reason ?? '' })),
     sonarFixed: report.sonarFixed.map(({ repo, group, rule, file }) => ({ repo, group, rule, file })),
@@ -120,6 +126,11 @@ function nightLine({ night }: Numbers): string {
   return `- The night ran from ${night.start.slice(0, 16)} to ${night.end.slice(0, 16)} UTC: ${night.hoursUnattended} hours unattended.`;
 }
 
+/** "- False alarms dismissed (not time bombs): 3 (1 clock-shim artifact, 2 clock-sensitive)." */
+function dismissedLine({ dismissed, dismissedKinds: kinds }: Numbers): string {
+  return `- False alarms dismissed (not time bombs): ${dismissed.length} (${count(kinds.shimArtifacts, 'clock-shim artifact')}, ${kinds.clockSensitive} clock-sensitive).`;
+}
+
 /** The README's results section, in plain words, from numbers.json alone. */
 export function renderNumbers(numbers: Numbers): string {
   const { repos, process: p, model } = numbers;
@@ -132,10 +143,10 @@ export function renderNumbers(numbers: Numbers): string {
     ...table(['Repo', 'Group', 'First failing date', 'Days of warning', 'Reproduce under libfaketime'],
       numbers.timeBombs.map((b) => [b.repo, b.group, b.firstFailingDate.slice(0, 10), String(b.daysOfWarning), b.reproduce ? `\`${b.reproduce}\`` : 'found under libfaketime'])),
     '',
-    `- Checked and dismissed as clock-shim artifacts: ${numbers.dismissed.length} (failed under the Node Date offset, passed under libfaketime).`,
+    dismissedLine(numbers),
     ...(numbers.unconfirmed ? [`- Found under the Node Date offset but not confirmed (libfaketime missing), not counted as time bombs: ${numbers.unconfirmed}.`] : []),
-    ...table(['Repo', 'Test file', 'Date', 'libfaketime command'],
-      numbers.dismissed.map((d) => [d.repo, d.file || 'the suite', d.date.slice(0, 10), `\`${d.faketimeCommand}\``])),
+    ...table(['Repo', 'Test file', 'Dates checked', 'Why', 'libfaketime command'],
+      numbers.dismissed.map((d) => [d.repo, d.file || 'the suite', d.dates.map((date) => date.slice(0, 10)).join(', '), d.reason, `\`${d.faketimeCommand}\``])),
     '',
     `- Fixes merged with the SonarQube quality gate OK: ${numbers.merged.length}. Fixes refused: ${numbers.refused.length}.`,
     ...table(['Repo', 'Group', 'Pull request'], numbers.merged.map((m) => [m.repo, m.group, m.pullRequest ?? 'none'])),

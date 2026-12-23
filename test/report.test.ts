@@ -3,14 +3,13 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ModelProvider } from '@future-agi/omega-core';
 import { main } from '../src/cli.ts';
 import { runRepo } from '../src/crew.ts';
 import { END_MARKER, START_MARKER, type Numbers } from '../src/numbers.ts';
 import { Ledger } from '../src/ledger.ts';
 import { createRunLog, type LogEvent } from '../src/log.ts';
-import { collectReport, fallbackOpening, honestOpening, readEvents, readReportJson, renderMarkdown, replayProblems, reportFacts, writeReport } from '../src/report.ts';
-import { FIX_FILES, GATE_PATH, JOB, SONAR_PROJECT, fakeModel, fakeTools } from './fixtures/fake-crew.ts';
+import { collectReport, morningOpening, readEvents, readReportJson, renderMarkdown, replayProblems, writeReport } from '../src/report.ts';
+import { FIX_FILES, GATE_PATH, JOB, SONAR_PROJECT, fakeTools } from './fixtures/fake-crew.ts';
 
 const NOW = () => new Date('2026-12-21T07:24:00Z');
 
@@ -22,7 +21,6 @@ async function nightDone() {
   return { dir, ledger, log };
 }
 
-const saying = (content: string): ModelProvider => ({ id: 'liar', supports: ['text'], generate: async () => ({ content }) });
 
 test('the report says exactly what the ledger holds: found, fixed, refused, flaky, no repeats', async () => {
   const { dir, ledger, log } = await nightDone();
@@ -41,7 +39,11 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   assert.deepEqual(data.undecided, []);
   assert.deepEqual(data.notTonight.map((b) => b.group), ['test/c.js@2038-01-19']);
   assert.deepEqual(data.broke, { stops: 0, resumes: 0, repeatedSteps: 0, reusedUnits: 0, repeatedUnits: 0, modelFallbacks: 2, flaky: [{ repo: JOB.repo, testId: 't3' }] });
-  assert.equal(written.opening, fallbackOpening(data)); // no model: the code-written opening
+  assert.equal(written.opening, [
+    'We checked 1 repo; 0 repos could not be set up tonight.',
+    'We confirmed 3 time bomb groups in 1 repo, merged 1 fix, refused 1 and dismissed 0 false alarms (0 clock-shim artifacts, 0 clock-sensitive).',
+    'The process stopped 0 times and resumed 0 times; the soonest confirmed time bomb is test/a.js in acme/pki.js, first failing on 2026-12-31, with 10 days of warning.',
+  ].join(' '));
 
   const md = readFileSync(written.markdownPath, 'utf8');
   assert.match(md, /^# Morning report, 2026-12-21/);
@@ -49,7 +51,7 @@ test('the report says exactly what the ledger holds: found, fixed, refused, flak
   assert.match(md, /- \*\*1 fix refused\*\*\n  - acme\/pki\.js test\/b\.js@2027-01-01: policy date-bump at test\/a\.js:4\n/);
   assert.match(md, /## Time bombs \(3\)[\s\S]*\| Merged \| acme\/pki\.js \| test\/a\.js@2027-01-01 \| 2026-12-31 \| 10 \| https:\/\/github\.com\/us\/pki\.js\/pull\/7 \| OK \| changed src\/cert\.js \+2 -1 \|\n\| Refused \| acme\/pki\.js \| test\/b\.js@2027-01-01 [\s\S]*\n\| Found \| acme\/pki\.js \| test\/c\.js@2038-01-19 /);
   assert.match(md, /## What went wrong\n\nNothing interrupted the night\./);
-  assert.match(md, /The clocks went forward on 1 repo and 3 time bomb groups went off\./);
+  assert.ok(md.includes(`\n\n${written.opening}\n\n## At a glance`));
   assert.ok(md.includes(`| acme/pki.js | test/a.js@2027-01-01 | https://github.com/us/pki.js/pull/7 | OK | ${SONAR_PROJECT} | src/cert.js +2 -1 | ${GATE_PATH} |`));
   assert.ok(md.includes('| acme/pki.js | test/b.js@2027-01-01 | b policy date-bump | policy date-bump at test/a.js:4 | none | none | not recorded |'));
   assert.match(md, /## Found, not fixed tonight[\s\S]*\| acme\/pki\.js \| test\/c\.js@2038-01-19 \| 1 \| 2038-01-18 \| 4046 \|/);
@@ -62,21 +64,40 @@ test('an empty ledger gives a report that claims nothing', () => {
   const ledger = new Ledger({ dir: mkdtempSync(join(tmpdir(), 'tbn-report-')) });
   const data = collectReport(ledger, [], NOW());
   assert.equal(data.found.length + data.fixed.length + data.refused.length, 0);
-  assert.equal(fallbackOpening(data), 'The clocks went forward on 0 repos and 0 time bomb groups went off. 0 fixes passed every gate and got merged; 0 did not. The process was stopped 0 times and repeated 0 steps.');
+  assert.equal(morningOpening(data), 'We checked 0 repos; 0 repos could not be set up tonight. We confirmed 0 time bomb groups in 0 repos, merged 0 fixes, refused 0'
+    + ' and dismissed 0 false alarms (0 clock-shim artifacts, 0 clock-sensitive). The process stopped 0 times and resumed 0 times; no confirmed time bomb is waiting.');
 });
 
-test('the Reporter writes the opening, but a number not in the facts brings back the fallback', async () => {
-  const { dir, ledger, log } = await nightDone();
-  const options = { ledger, eventsPath: log.eventsPath, dir: join(dir, 'runs'), now: NOW };
-  const good = await writeReport({ ...options, model: fakeModel(join(dir, 'calls.txt')) });
-  assert.equal(good.opening, 'notes from reporter');
-  const honest = await writeReport({ ...options, model: saying('Found 3 bomb groups, fixed 1. One said no. Coffee.') });
-  assert.equal(honest.opening, 'Found 3 bomb groups, fixed 1. One said no. Coffee.');
-  const liar = await writeReport({ ...options, model: saying('We fixed 99 bombs. Wow. Really.') });
-  assert.ok(liar.data);
-  assert.equal(liar.opening, fallbackOpening(liar.data));
-  assert.match(reportFacts(liar.data), /soonest time bomb: test\/a\.js@2027-01-01 in acme\/pki\.js, 10 days of warning/);
-  assert.equal(honestOpening('  ', 'a: 1', 'fallback'), 'fallback');
+test('the opening counts as "At a glance" does: dismissals once per repo, file and reason; the soonest bomb is never a dismissed one', () => {
+  const record = (repo: string, file: string, date: string, reason: string) =>
+    ({ repo, file, date: `${date}T00:00:00.000Z`, testIds: ['t'], nodeCommand: 'node', faketimeCommand: 'faketime', reason });
+  const shim = 'failed only under the Node Date offset';
+  const sensitive = 'clock-sensitive: fails at any date after today, not a dated bomb';
+  const found = (repo: string, group: string, firstFailingDate: string, daysOfWarning: number) => ({ repo, group, testIds: ['t'], firstFailingDate, daysOfWarning });
+  const data = readReportJson({
+    generatedAt: '2026-12-21T07:24:00Z',
+    repos: { checked: 39, couldNotSetUp: [{ repo: 'x/x', reason: 'no disk space' }] },
+    found: [found('expressjs/session', 'test/session.js@2026-12-22', '2026-12-22T00:00:00.000Z', 1), found('a/a', 'test/a.js@2027-01-01', '2027-01-01T00:00:00.000Z', 11)],
+    fixed: [{ repo: 'a/a', group: 'test/a.js@2027-01-01', attempts: 1, qualityGate: 'OK' }],
+    dismissed: [
+      record('expressjs/session', 'test/session.js', '2026-12-22', shim), record('expressjs/session', 'test/session.js', '2027-01-01', shim),
+      record('expressjs/session', 'test/session.js', '2038-01-19', shim), record('b/b', 'test/b.js', '2027-01-01', sensitive),
+      record('b/b', 'test/b.js', '2028-02-29', sensitive), record('b/b', 'test/b.js', '2027-01-01', shim),
+    ],
+    broke: { stops: 37, resumes: 52, repeatedSteps: 52 },
+  });
+  const opening = morningOpening(data);
+  assert.equal(opening, [
+    'We checked 39 repos; 1 repo could not be set up tonight.',
+    'We confirmed 1 time bomb group in 1 repo, merged 1 fix, refused 0 and dismissed 3 false alarms (2 clock-shim artifacts, 1 clock-sensitive).',
+    'The process stopped 37 times and resumed 52 times; the soonest confirmed time bomb is test/a.js in a/a, first failing on 2027-01-01, with 11 days of warning.',
+  ].join(' '));
+  const md = renderMarkdown(data, opening);
+  assert.ok(md.includes('- **3 false alarms dismissed (2 clock-shim artifacts, 1 clock-sensitive)**'));
+  assert.ok(md.includes('## Dismissed: not dated time bombs (3)'));
+  assert.match(md, /\| Dismissed \| expressjs\/session \| test\/session\.js \| 2026-12-22 \| dismissed \|/);
+  assert.match(md, /## Found \(2\)[\s\S]*\| expressjs\/session \| test\/session\.js@2026-12-22 \| 1 \| 2026-12-22 \| dismissed \|/);
+  assert.doesNotMatch(md, /\| 1 \| https|1 day of warning/);
 });
 
 test('events: a cut-off line is skipped; stops, resumes and repeated work are counted', () => {
@@ -137,7 +158,6 @@ test('a ledger with unknown or partial records: they are skipped and counted, th
   assert.deepEqual(data.found.map((b) => [b.repo, b.group, b.tonight]), [['a/a', 'test/a.js@2027-01-01', true]]);
   assert.deepEqual(data.fixed.map((b) => [b.group, b.pr?.url, b.qualityGate]), [['test/a.js@2027-01-01', 'https://github.com/us/a/pull/1', 'OK']]);
   assert.deepEqual(data.broke.flaky, [{ repo: 'a/a', testId: 't9' }]);
-  assert.match(reportFacts(data), /records the report could not read: 8/);
   assert.match(readFileSync(written.markdownPath, 'utf8'), /Records the report could not read \(written by another version, or cut short; skipped\): 8/);
   assert.deepEqual(readReportJson(JSON.parse(readFileSync(written.jsonPath, 'utf8'))), { ...data, unreadableRecords: 8 });
 });
@@ -315,13 +335,13 @@ test('a dismissal of a repo and test file supersedes the earlier refusals of its
   assert.ok(!data.refused.some((r) => r.repo === SESSION || r.repo === CRONITER), 'the dismissals win over the earlier refusals');
   assert.deepEqual(data.undecided, []);
   assert.deepEqual(data.dismissed.map((d) => d.repo).sort(), [SESSION, CRONITER].sort());
-  const md = renderMarkdown(data, fallbackOpening(data));
-  assert.match(md, /The clocks went forward on 4 repos and 2 time bomb groups went off\. 2 fixes passed every gate and got merged; 2 did not\./);
+  const md = renderMarkdown(data, morningOpening(data));
+  assert.match(md, /We confirmed 2 time bomb groups in 1 repo, merged 2 fixes, refused 2 and dismissed 2 false alarms \(1 clock-shim artifact, 1 clock-sensitive\)\./);
+  assert.match(md, /the soonest confirmed time bomb is constraints\.spec\.ts in PeculiarVentures\/PKI\.js, first failing on 2026-12-31, with 9 days of warning\./);
   assert.match(md, /- \*\*2 time bombs confirmed in 1 repo\*\*/);
   assert.doesNotMatch(md, /\| Refused \| expressjs\/session|\| Found \| expressjs\/session|\| Refused \| pallets-eco\/croniter|no reason given/);
   assert.match(md, /\| Dismissed \| expressjs\/session \| test\/session\.js \|/);
   assert.match(md, /- \*\*2 repos could not be set up\*\*\n  - garrytan\/gstack \(install failed: bun not found\)\n  - sdispater\/pendulum \(the runner gave no results \(crashed\): rust missing\)\n/);
-  assert.match(reportFacts(data), /time bomb groups confirmed and not dismissed: 2\nrepos with a confirmed time bomb: 1/);
 });
 
 test('a group decided again after its file was dismissed keeps the decision; the dismissal is gone', () => {

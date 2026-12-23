@@ -289,11 +289,6 @@ export const DIAGNOSER = agentSpec(
   'Diagnoser',
   'You diagnose time bombs: tests that pass today and fail at a future date. For each test, write a short plain diagnosis: the likely cause, the file/line if the output shows it, and what a real fix looks like (never freezing the clock or moving a date further out). Say whether the test bakes in an assumption about "now" (a hard-coded year or date, an expiring certificate or token, a fixture with a fixed validity window) or the code is wrong for every date (overflow, leap years, DST). When the library\'s date-dependent behaviour is intended or documented (two-digit-year windows, "relative to today" defaults, expiry checks), the fix belongs in the test: compute the expectation from the same rule or pass the API an explicit reference date.',
 );
-export const REPORTER = agentSpec(
-  'reporter',
-  'Reporter',
-  'You write the opening of a morning report: exactly three short plain sentences, honest and a little funny. Use only the facts given; add no numbers that are not in them.',
-);
 const SCOUT_FALLBACK = 'No scout notes: the Time Traveller checks every test.';
 const DIAGNOSER_FALLBACK = NO_DIAGNOSIS;
 
@@ -313,18 +308,6 @@ function crewProviders(job: RepoJob, deps: CrewDeps): ProviderRegistry {
   const options = { log: deps.log, timeoutMs: deps.modelTimeoutMs };
   const scout = job.signals.length ? withFallback('scout', deps.model, SCOUT_FALLBACK, options) : quietScout(job, deps.log);
   return new ProviderRegistry().register(scout).register(withFallback('diagnoser', deps.model, DIAGNOSER_FALLBACK, options));
-}
-
-/** The Reporter's opening: the model's three sentences, or `fallback` when the model cannot answer. */
-export async function reporterOpening(facts: string, fallback: string, options: FallbackOptions & { model?: ModelProvider } = {}): Promise<string> {
-  const providers = new ProviderRegistry().register(withFallback('reporter', options.model, fallback, options));
-  const runtime = new OmegaRuntime({ providers, tools: new ToolRegistry() });
-  try {
-    const output = await runtime.run(REPORTER, { input: `Facts from the ledger:\n${facts}` });
-    return typeof output.content === 'string' && output.content.trim() ? output.content.trim() : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 // ---------- the Scout's queue (code) ----------

@@ -1,12 +1,11 @@
 // The morning report: runs/morning-report.md and runs/report.json, built only from the ledger and the
-// night's events. The Reporter agent writes a three-sentence opening; code fills in every number.
+// night's events. Code writes everything, the opening included, from the same counts as "At a glance".
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ModelProvider } from '@future-agi/omega-core';
-import { dismissedFiles, groupFile } from '../web/dismissed.js';
-import { bombList, fixLine, glance, glanceLines } from '../web/summary.js';
+import { dismissedFiles, groupFile, isDismissedGroup } from '../web/dismissed.js';
+import { bombList, fixLine, glance, glanceLines, soonestBomb } from '../web/summary.js';
 import { brief, withDetail } from './brief.ts';
-import { reporterOpening, type BombOutcome, type FileChange } from './crew.ts';
+import type { BombOutcome, FileChange } from './crew.ts';
 import { failureOf, failureReason } from './failures.ts';
 import type { PullRequest } from './github.ts';
 import { groupInterruptions, type WrongGroup } from './interruptions.ts';
@@ -564,47 +563,27 @@ function brokeFrom(broke: Record<string, unknown>): Omit<ReportData['broke'], 'f
 
 // ---------- the opening ----------
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "1 fix", "2 fixes". */
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The facts the Reporter may use, one per line. */
-export function reportFacts(data: ReportData): string {
-  const soonest = [...data.found].sort((a, b) => a.daysOfWarning - b.daysOfWarning)[0];
+/** "the soonest confirmed time bomb is <file> in <repo>, first failing on <date>, with <n> days of warning", or that there is none. */
+function soonestLine(data: ReportData): string {
+  const soonest: FoundBomb | undefined = soonestBomb(data);
+  if (!soonest) return 'no confirmed time bomb is waiting';
+  const { repo, group, firstFailingDate, daysOfWarning } = soonest;
+  return `the soonest confirmed time bomb is ${groupFile(group)} in ${repo}, first failing on ${firstFailingDate.slice(0, 10)}, with ${count(daysOfWarning, 'day')} of warning`;
+}
+
+/** The opening: three plain sentences, every number the same as "At a glance" (web/summary.js glance) and the ledger's. */
+export function morningOpening(data: ReportData): string {
   const top = glance(data);
+  const { total, shimArtifacts, clockSensitive } = top.dismissed;
   return [
-    `repos checked: ${data.repos.checked}`,
-    `repos that could not be set up tonight: ${top.couldNotSetUp.length}`,
-    `time bomb groups confirmed and not dismissed: ${top.confirmed}`,
-    `repos with a confirmed time bomb: ${top.confirmedRepos}`,
-    `found, not fixed tonight: ${data.notTonight.length}`,
-    `fixed and merged: ${data.fixed.length}`,
-    `refused: ${data.refused.length}`,
-    `checked and dismissed as clock-shim artifacts: ${data.dismissed.length}`,
-    `SonarQube issues Tirion fixed during the night: ${data.sonarFixed.length}`,
-    `process stops: ${data.broke.stops}`,
-    `repeated steps: ${data.broke.repeatedSteps}`,
-    `units of work reused after a stop: ${data.broke.reusedUnits}`,
-    `units of work repeated: ${data.broke.repeatedUnits}`,
-    `records the report could not read: ${data.unreadableRecords}`,
-    ...(soonest ? [`soonest time bomb: ${soonest.group} in ${soonest.repo}, ${soonest.daysOfWarning} days of warning`] : []),
-  ].join('\n');
-}
-
-/** The code-written opening, used when the Reporter cannot answer or says too much. */
-export function fallbackOpening(data: ReportData): string {
-  return [
-    `The clocks went forward on ${count(data.repos.checked, 'repo')} and ${count(glance(data).confirmed, 'time bomb group')} went off.`,
-    `${count(data.fixed.length, 'fix', 'fixes')} passed every gate and got merged; ${data.refused.length} did not.`,
-    `The process was stopped ${count(data.broke.stops, 'time')} and repeated ${count(data.broke.repeatedSteps, 'step')}.`,
+    `We checked ${count(data.repos.checked, 'repo')}; ${count(top.couldNotSetUp.length, 'repo')} could not be set up tonight.`,
+    `We confirmed ${count(top.confirmed, 'time bomb group')} in ${count(top.confirmedRepos, 'repo')}, merged ${count(top.merged.length, 'fix', 'fixes')}, refused ${top.refused.length}`
+      + ` and dismissed ${count(total, 'false alarm')} (${count(shimArtifacts, 'clock-shim artifact')}, ${clockSensitive} clock-sensitive).`,
+    `The process stopped ${count(data.broke.stops, 'time')} and resumed ${count(data.broke.resumes, 'time')}; ${soonestLine(data)}.`,
   ].join(' ');
-}
-
-const numbers = (text: string) => new Set(text.match(/\d+(?:\.\d+)?/g) ?? []);
-
-/** The Reporter's text only when every number in it is one of the facts; else the fallback. */
-export function honestOpening(text: string, facts: string, fallback: string): string {
-  const allowed = numbers(facts);
-  const claimed = [...numbers(text)];
-  return text.trim() && claimed.every((n) => allowed.has(n)) ? text.trim() : fallback;
 }
 
 // ---------- markdown ----------
@@ -668,7 +647,9 @@ const filesChanged = (files?: FileChange[]) => (files ? files.map((f) => `${f.pa
 const groupCell = (b: { group: string; suiteLevel?: boolean; commit?: string }) =>
   `${b.suiteLevel ? `${b.group} (suite-level)` : b.group}${b.commit ? ` at ${b.commit.slice(0, 7)}` : ''}`;
 
-const foundRow = (b: FoundBomb) => [b.repo, groupCell(b), b.suiteLevel ? 'suite-level' : b.testIds.length, b.firstFailingDate.slice(0, 10), b.daysOfWarning];
+/** A found group's row; a dismissed group is no bomb, so it shows "dismissed" instead of days of warning. */
+const foundRow = (dismissed: DismissedBomb[]) => (b: FoundBomb) =>
+  [b.repo, groupCell(b), b.suiteLevel ? 'suite-level' : b.testIds.length, b.firstFailingDate.slice(0, 10), isDismissedGroup(dismissed, b) ? 'dismissed' : b.daysOfWarning];
 
 /** How the group was confirmed: libfaketime and its command, unconfirmed and why, or found under libfaketime itself. */
 const confirmedCell = (b: FoundBomb) => (b.confirmedBy ? `libfaketime: \`${b.reproduce ?? ''}\`` : b.unconfirmed ? `unconfirmed (${b.unconfirmed})` : 'libfaketime run');
@@ -706,7 +687,7 @@ const STATUS: Record<string, string> = { merged: 'Merged', fixed: 'Fixed, gate n
 function bombRow(item: ReturnType<typeof bombList>[number]): unknown[] {
   const d = item.decision ?? {};
   const what = item.kind === 'dismissed' ? item.dismissed.reason : item.kind === 'refused' ? d.reason ?? d.rule ?? '' : fixLine(d);
-  return [STATUS[item.kind], item.repo, item.group, item.firstFailingDate.slice(0, 10), item.daysOfWarning, d.pr?.url ?? '', d.qualityGate ?? '', what];
+  return [STATUS[item.kind], item.repo, item.group, item.firstFailingDate.slice(0, 10), item.daysOfWarning ?? 'dismissed', d.pr?.url ?? '', d.qualityGate ?? '', what];
 }
 
 /** The night's interruptions grouped by cause; every stop's time under a collapsed toggle. */
@@ -729,7 +710,7 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     ...wrongSection(data),
     `Repos checked: ${data.repos.checked} (${data.repos.done} finished).`,
     '',
-    ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning', 'Confirmed'], data.found.map((b) => [...foundRow(b), confirmedCell(b)]), 'No time bombs found.'),
+    ...table('Found', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning', 'Confirmed'], data.found.map((b) => [...foundRow(data.dismissed)(b), confirmedCell(b)]), 'No time bombs found.'),
     ...dismissedSection(data),
     ...table('Fixed', ['Repo', 'Group', 'Pull request', 'Quality gate', 'SonarQube project', 'Files changed', 'Gate path'],
       data.fixed.map((b) => [b.repo, groupCell(b), b.pr?.url ?? 'none', b.qualityGate ?? 'unknown', b.sonarProject ?? 'none', filesChanged(b.files), b.gatePath ?? 'not recorded']), 'Nothing was merged.'),
@@ -738,9 +719,9 @@ export function renderMarkdown(data: ReportData, opening: string): string {
     ...table('SonarQube issues Tirion fixed during the night', ['Repo', 'Group', 'Rule', 'Severity', 'File', 'Message'],
       data.sonarFixed.map((f) => [f.repo, f.group, f.rule, f.severity ?? '', `${f.file}${f.line ? `:${f.line}` : ''}`, f.message]), 'No SonarQube round fixed an issue.'),
     ...table('Found, not fixed tonight', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
-      data.notTonight.map(foundRow), 'Every group found was worked on tonight.'),
+      data.notTonight.map(foundRow(data.dismissed)), 'Every group found was worked on tonight.'),
     ...table('Not decided yet', ['Repo', 'Group', 'Tests', 'First failing date', 'Days of warning'],
-      data.undecided.map(foundRow), 'Every group worked on got a decision.'),
+      data.undecided.map(foundRow(data.dismissed)), 'Every group worked on got a decision.'),
     ...brokeSection(data),
     ...watchLines(data),
     ...CLOCK_SECTION,
@@ -759,7 +740,6 @@ export interface ReportOptions {
   eventsPath: string;
   /** Where morning-report.md and report.json go ("runs"). */
   dir: string;
-  model?: ModelProvider;
   log?: RunLog;
   now?: () => Date;
 }
@@ -774,12 +754,9 @@ export interface WrittenReport {
 
 const paths = (dir: string) => ({ markdownPath: join(dir, 'morning-report.md'), jsonPath: join(dir, 'report.json') });
 
-async function writeFullReport(options: ReportOptions, now: Date): Promise<WrittenReport> {
+function writeFullReport(options: ReportOptions, now: Date): WrittenReport {
   const data = collectReport(options.ledger, readEvents(options.eventsPath), now);
-  const facts = reportFacts(data);
-  const fallback = fallbackOpening(data);
-  const said = await reporterOpening(facts, fallback, { model: options.model, log: options.log });
-  const opening = honestOpening(said, facts, fallback);
+  const opening = morningOpening(data);
   const { markdownPath, jsonPath } = paths(options.dir);
   writeJsonAtomic(jsonPath, { ...data, opening });
   writeFileSync(markdownPath, renderMarkdown(data, opening));
@@ -800,10 +777,10 @@ function writeMinimalReport(options: ReportOptions, now: Date, error: unknown): 
 }
 
 /** The morning report; an error while writing it is logged and leaves a minimal report, never a failed night. */
-export async function writeReport(options: ReportOptions): Promise<WrittenReport> {
+export function writeReport(options: ReportOptions): WrittenReport {
   const now = (options.now ?? (() => new Date()))();
   try {
-    return await writeFullReport(options, now);
+    return writeFullReport(options, now);
   } catch (error) {
     return writeMinimalReport(options, now, error);
   }
