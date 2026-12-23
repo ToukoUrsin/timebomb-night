@@ -1,6 +1,6 @@
 // What web/index.html shows, as HTML strings from a report (GET /api/report); no DOM here, so tests can render it.
 import { withDetail } from './brief.js';
-import { bombList, fixLine, glanceLines, mergedFixes } from './summary.js';
+import { bombList, fixLine, glance, glanceLines, mergedFixes, soonestBomb } from './summary.js';
 
 // Helsinki is UTC+2 in December: sunset 15:13 is 13:13 UTC, sunrise 09:24 is 07:24 UTC.
 export const SUNSET = Date.parse('2026-12-21T13:13:00Z');
@@ -40,8 +40,6 @@ function longDate(iso) {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
-function daysFromNow(iso) { return Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / DAY)); }
-
 function share(time) {
   var part = (time - SUNSET) / (SUNRISE - SUNSET);
   return part < 0 || part > 1 ? null : (part * 100).toFixed(2) + '%';
@@ -50,47 +48,66 @@ function share(time) {
 // ---------- the data, read defensively ----------
 
 export var merged = mergedFixes;
-function bombs(r) {
-  return (r.found || []).slice().sort(function (a, b) { return Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate); });
-}
-function testCount(found) {
-  return found.reduce(function (sum, b) { return sum + Math.max(1, (b.testIds || []).length); }, 0);
-}
-function distinct(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
+
+/** The time bombs counted as "At a glance" counts them: confirmed and not dismissed. */
+export function bombCount(r) { return glance(r).confirmed; }
 
 // ---------- the sentence ----------
 
-function morningSentence(r) {
-  var found = bombs(r);
-  if (!found.length) return 'Overnight the crew checked ' + plural((r.repos || {}).checked || 0, 'repo') + ' and found no time bombs.';
-  var repos = distinct(found.map(function (b) { return b.repo; }));
-  var where = repos.length === 1 ? 'in ' + repos[0] : 'across ' + repos.length + ' repos';
-  var first = found[0].firstFailingDate;
-  var oneDate = found.every(function (b) { return b.firstFailingDate.slice(0, 10) === first.slice(0, 10); });
-  var tests = testCount(found);
-  var when = (oneDate ? (tests === 1 ? ' that breaks on ' : ' that break on ') : ', the first breaking on ') +
-    longDate(first) + ', ' + plural(daysFromNow(first), 'day') + ' from now';
-  var fixed = r.fixed || [];
-  var fixes = !fixed.length ? '. None were fixed tonight.'
-    : fixed.length >= found.length ? ', and fixed ' + (tests === 1 ? 'it.' : 'them.')
-    : ', and fixed ' + fixed.length + ' of the ' + found.length + ' groups.';
-  var gate = !fixed.length ? '' : merged(r).length === fixed.length ? " SonarQube's gate passed." : " SonarQube's gate did not pass on every fix.";
-  return 'Overnight the crew found ' + plural(tests, 'test') + ' ' + where + when + fixes + gate;
+var NIGHT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven'];
+
+// The nights the run spanned: one per sunset from the first night's to the report.
+function nightsRun(r) {
+  var end = Date.parse(r.generatedAt);
+  return end > SUNSET ? Math.floor((end - SUNSET) / DAY) + 1 : 1;
 }
 
+function overNights(r) {
+  var n = nightsRun(r);
+  return n === 1 ? 'Overnight' : 'Over ' + (NIGHT_WORDS[n - 2] || n) + ' nights';
+}
+
+// Whole days of warning, never negative: from when the group was found, as the crew recorded it; for a group with no
+// such record, from the report's time once the run is over, else from now.
+function warningDays(r, bomb) {
+  if (typeof bomb.daysOfWarning === 'number') return Math.max(0, bomb.daysOfWarning);
+  var from = (r.final && Date.parse(r.generatedAt)) || Date.now();
+  return Math.max(0, Math.floor((Date.parse(bomb.firstFailingDate) - from) / DAY));
+}
+
+// The confirmed, not dismissed group that fails first, or nothing when there is none.
+function soonestSentence(r) {
+  var bomb = soonestBomb(r);
+  if (!bomb) return '';
+  return ' The soonest, in ' + bomb.repo + ', breaks on ' + longDate(bomb.firstFailingDate) + ', with ' + plural(warningDays(r, bomb), 'day') + ' of warning.';
+}
+
+function mergedPart(g) {
+  return g.merged.length ? 'merged ' + plural(g.merged.length, 'fix', 'fixes') + " through SonarQube's quality gate" : 'merged no fixes';
+}
+
+// After the run: the same counts as "At a glance", in the past tense.
+function morningSentence(r) {
+  var g = glance(r);
+  var over = overNights(r) + ' the crew ';
+  if (!g.confirmed) return over + 'checked ' + plural((r.repos || {}).checked || 0, 'repo') + ' and confirmed no time bombs.';
+  return over + 'confirmed ' + plural(g.confirmed, 'time bomb') + ' in ' + plural(g.confirmedRepos, 'repo') + ' and ' + mergedPart(g) + '.' + soonestSentence(r);
+}
+
+// While the run goes on, through the night and the day after: what it is doing and the counts so far.
 function nightSentence(r) {
-  var soFar = 'so far it has found ' + plural((r.found || []).length, 'time bomb') + ' and merged ' + plural(merged(r).length, 'fix', 'fixes') + '.';
-  if (r.current) return 'Right now the crew is on step ' + r.current.step + ' of ' + r.current.of + ' in ' + r.current.repo + '; ' + soFar;
-  return 'The night shift is working through the repos; ' + soFar;
+  var g = glance(r);
+  var soFar = 'so far it has confirmed ' + plural(g.confirmed, 'time bomb') + ' and merged ' + plural(g.merged.length, 'fix', 'fixes') + '.';
+  var doing = r.current ? 'Right now the crew is on step ' + r.current.step + ' of ' + r.current.of + ' in ' + r.current.repo : 'The crew is working through the repos';
+  return doing + '; ' + soFar + soonestSentence(r);
 }
 
 export function beforeNight(r) { return !r.final && Date.now() < SUNSET && !(r.log || []).length; }
 
+/** The headline: before sunset, while the run goes on, or once it is over (the report is final). */
 export function sentence(r) {
-  var now = Date.now();
   if (beforeNight(r)) return 'The night shift starts at sunset, 15:13 Helsinki time.';
-  if (!r.final && now < SUNRISE) return nightSentence(r);
-  return morningSentence(r);
+  return r.final ? morningSentence(r) : nightSentence(r);
 }
 
 // ---------- the night bar ----------

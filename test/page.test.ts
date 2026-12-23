@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bombsHtml, glanceHtml, shortened, wrongHtml } from '../web/page.js';
+import { bombCount, bombsHtml, glanceHtml, sentence, shortened, wrongHtml } from '../web/page.js';
 import { bombList, glance } from '../web/summary.js';
 
 const trace = [
@@ -97,6 +97,64 @@ test('the top section counts from the report: confirmed bombs and repos, merged 
   assert.match(html, /<b>2 fixes merged<\/b><div class="muted small"><a href="https:\/\/github.com\/us\/x\/pull\/1">merged test\/merged\.js@2027-05-01<\/a>/);
   assert.match(html, /3 false alarms dismissed \(2 clock-shim artifacts, 1 clock-sensitive\)/);
   assert.match(html, /1 repo could not be set up/);
+});
+
+/** The final report of the real run, cut down: 7 groups found over two nights, one of them in a dismissed file. */
+function twoNights() {
+  const bomb = (repo: string, file: string, date: string, days?: number) =>
+    ({ repo, group: `${file}@${date.slice(0, 10)}`, testIds: ['t'], firstFailingDate: date, ...(days !== undefined && { daysOfWarning: days }) });
+  const found = [
+    bomb('PeculiarVentures/PKI.js', 'src/constraints.spec.ts', '2027-01-01T00:00:05.000Z', 10),
+    bomb('PeculiarVentures/PKI.js', 'src/pkits.spec.ts', '2030-12-31T12:00:00.000Z', 1470),
+    bomb('Hexagon/croner', 'npm test', '2027-01-01T00:00:05.000Z', 10),
+    bomb('expressjs/session', 'test/session.js', '2026-12-22T21:20:12.882Z', 1),
+    bomb('dateutil/dateutil', 'tests.test_parser', '2027-01-01T00:00:05.000Z', 10),
+    bomb('salesforce/tough-cookie', 'lib/ietf.spec.ts', '2027-04-19T01:00:05.000Z', 117),
+    bomb('workalendar/workalendar', 'tests.SingaporeTest', '2031-01-01T12:00:00.000Z', 1470),
+  ];
+  const shim = (repo: string, file: string, date: string) => ({ ...dismissedAt(date), repo, file, reason: 'failed only under the Node Date offset; passed under libfaketime' });
+  const sensitive = (repo: string, file: string) => ({ ...dismissedAt('2026-12-23'), repo, file, reason: 'clock-sensitive: fails at any date after today, not a dated bomb' });
+  return {
+    generatedAt: '2026-12-23T10:31:32.792Z',
+    final: true,
+    repos: { checked: 39 },
+    found,
+    fixed: [0, 1, 2, 4, 5].map((i) => ({ ...found[i], qualityGate: 'OK' })),
+    refused: [{ ...found[6], rule: 'no-change', reason: 'Tirion changed no file' }],
+    dismissed: [
+      sensitive('pallets-eco/croniter', 'CroniterTest'), sensitive('commenthol/date-holidays', ''),
+      ...['2027-01-01', '2027-03-28', '2028-02-29', '2038-01-19'].map((d) => shim('expressjs/session', 'test/session.js', d)),
+      shim('PeculiarVentures/x509', 'src/parse_options.spec.ts', '2038-01-19'),
+    ],
+  };
+}
+
+test('after the run the headline counts as "At a glance" does, in the past tense, with the soonest confirmed bomb', () => {
+  const report = twoNights();
+  assert.equal(glance(report).dismissed.total, 4);
+  assert.equal(bombCount(report), 6);
+  assert.equal(sentence(report), "Over two nights the crew confirmed 6 time bombs in 5 repos and merged 5 fixes through SonarQube's quality gate."
+    + ' The soonest, in PeculiarVentures/PKI.js, breaks on 1 January 2027, with 10 days of warning.');
+  const night = { ...JSON.parse(readFileSync(new URL('fixtures/night/report.json', import.meta.url), 'utf8')), final: true };
+  assert.equal(sentence(night), "Overnight the crew confirmed 2 time bombs in 2 repos and merged 1 fix through SonarQube's quality gate."
+    + ' The soonest, in acme/clock.py, breaks on 28 December 2026, with 6 days of warning.');
+});
+
+test('days of warning come from when the group was found, else from the end of the run, and are never negative', () => {
+  const report = twoNights();
+  const unrecorded = report.found.map(({ daysOfWarning: _, ...b }) => b);
+  assert.match(sentence({ ...report, found: unrecorded }), /breaks on 1 January 2027, with 8 days of warning\.$/);
+  const late = { ...report.found[0], firstFailingDate: '2026-12-22T00:00:00.000Z', daysOfWarning: -1 };
+  assert.match(sentence({ ...report, found: [late] }), /breaks on 22 December 2026, with 0 days of warning\.$/);
+  const none = { ...report, found: [], fixed: [], refused: [] };
+  assert.equal(sentence(none), 'Over two nights the crew checked 39 repos and confirmed no time bombs.');
+  assert.match(sentence({ ...report, fixed: [] }), /confirmed 6 time bombs in 5 repos and merged no fixes\. /);
+});
+
+test('while the run goes on the headline says what the crew is doing and counts only confirmed bombs', () => {
+  const report = { ...twoNights(), final: false, log: ['night starts'], current: { repo: 'acme/x', step: 3, of: 7 } };
+  assert.equal(sentence(report), 'Right now the crew is on step 3 of 7 in acme/x; so far it has confirmed 6 time bombs and merged 5 fixes.'
+    + ' The soonest, in PeculiarVentures/PKI.js, breaks on 1 January 2027, with 10 days of warning.');
 });
 
 test('what went wrong shows the grouped lines; every raw stop and pick-up is behind a collapsed toggle', () => {

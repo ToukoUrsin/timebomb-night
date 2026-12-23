@@ -130,7 +130,7 @@
 </main>
 <script type="module">
   // What to show comes from web/page.js; this script only puts it on the page and refreshes it.
-  import { SUNSET, beforeNight, bombsHtml, glanceHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
+  import { SUNSET, beforeNight, bombCount, bombsHtml, glanceHtml, merged, nightHtml, sentence, wrongHtml } from '/page.js';
 
   var LOG_LINES = 30;
   var expanded = false;
@@ -174,7 +174,7 @@
     drawBombs(r);
     drawWrong(r);
     $('n-repos').textContent = (r.repos || {}).checked || 0;
-    $('n-bombs').textContent = (r.found || []).length;
+    $('n-bombs').textContent = bombCount(r);
     $('n-merged').textContent = merged(r).length;
     $('n-repeated').textContent = (r.broke || {}).repeatedSteps || 0;
     var log = (r.log || []).slice(-LOG_LINES);
