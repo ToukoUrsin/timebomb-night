@@ -1,0 +1,4717 @@
+{
+  "generatedAt": "2026-12-23T10:31:32.792Z",
+  "repos": {
+    "checked": 39,
+    "done": 28,
+    "failed": [
+      "garrytan/gstack",
+      "hustcc/timeago.js",
+      "OpenWhispr/openwhispr",
+      "python-pendulum/pendulum",
+      "tdurieux/anonymous_github"
+    ],
+    "failedReasons": [
+      {
+        "repo": "garrytan/gstack",
+        "reason": "traveller failed: install failed (exit 1): npm error code EOVERRIDE: Override for sharp@^0.35.6 conflicts with direct dependency",
+        "detail": "traveller failed: install failed (exit 1): npm error code EOVERRIDE\nnpm error Override for sharp@^0.35.6 conflicts with direct dependency\nnpm error A complete log of this run can be found in: /data/cache/npm/_logs/2026-12-22T16_33_58_729Z-debug-0.log (after the install fallbacks: legacy peer deps)"
+      },
+      {
+        "repo": "hustcc/timeago.js",
+        "reason": "traveller failed: install failed (exit 1)",
+        "detail": "traveller failed: install failed (exit 1): npm error Cannot read properties of null (reading 'edgesOut')\nnpm error A complete log of this run can be found in: /data/cache/npm/_logs/2026-12-22T13_56_34_487Z-debug-0.log (after the install fallbacks: no package lock)"
+      },
+      {
+        "repo": "OpenWhispr/openwhispr",
+        "reason": "traveller failed: install failed (exit 1): npm error code 1: command failed",
+        "detail": "traveller failed: install failed (exit 1): ,\n  output: [ null, null, null ],\n  pid: 30057,\n  stdout: null,\n  stderr: null\n}\n\nNode.js v22.24.0\nnpm error code 1\nnpm error path /data/work/OpenWhispr_openwhispr\nnpm error command failed\nnpm error command sh -c npm run apply:patches && node -e \"if (process.env.SKIP_INSTALL_APP_DEPS !== '1') require('child_process').execSync('electron-builder install-app-deps', { stdio: 'inherit' })\"\nnpm error A complete log of this run can be found in: /data/cache/npm/_logs/2026-12-22T16_38_25_088Z-debug-0.log (after the install fallbacks: engine strict off)"
+      },
+      {
+        "repo": "python-pendulum/pendulum",
+        "reason": "traveller failed: install failed (exit 1): ip-build-env-m97o3mv3/overlay/bin/maturin', 'pep517', 'build-wheel', '-i', '/data/work/venvs/python-pendulum_pendulu…",
+        "detail": "traveller failed: install failed (exit 1): ip-build-env-m97o3mv3/overlay/bin/maturin', 'pep517', 'build-wheel', '-i', '/data/work/venvs/python-pendulum_pendulum/bin/python', '--out', '/tmp/pip-wheel-kqjaocsx', '--compatibility', 'off', '--editable'] returned non-zero exit status 1\n      [end of output]\n  \n  note: This error originates from a subprocess, and is likely not a problem with pip.\n  ERROR: Failed building editable for pendulum\nERROR: Could not build wheels for pendulum, which is required to install pyproject.toml-based projects (after the install fallbacks: fresh venv)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "reason": "step stopped after 120 min (STEP_TIMEOUT_MIN)"
+      }
+    ],
+    "couldNotSetUp": [],
+    "unfinished": [],
+    "cannotRun": [
+      {
+        "repo": "eshaham/israeli-bank-scrapers",
+        "reason": "no test passes today (0 passed, 21 failed): ● Test suite failed to run / Missing test environment configuration. To troubleshoot this issue open CONTRIBUTING.m…",
+        "detail": "no test passes today (0 passed, 21 failed): ● Test suite failed to run / Missing test environment configuration. To troubleshoot this issue open CONTRIBUTING.md file and read the \"F.A.Q regarding the tests\" section. / 37 |     return testsConfig;"
+      },
+      {
+        "repo": "RamezIssac/django-slick-reporting",
+        "reason": "no test passes today (0 passed, 14 failed): collection failure: django.core.exceptions.ImproperlyConfigured: Requested setting SLICK_REPORTING_DEFAULT_CHARTS_E…",
+        "detail": "no test passes today (0 passed, 14 failed): collection failure: django.core.exceptions.ImproperlyConfigured: Requested setting SLICK_REPORTING_DEFAULT_CHARTS_ENGINE, but settings are not configured. You must either define the environment variable DJANGO_SETTINGS_MODULE or call settings.configure() before accessing settings."
+      },
+      {
+        "repo": "rcsb/py-rcsb_db",
+        "reason": "the runner gave no results (no test results in the junit output): no tests ran in 0.01s"
+      },
+      {
+        "repo": "sassanix/Warracker",
+        "reason": "no package.json, pyproject.toml, setup.py, setup.cfg or requirements*.txt"
+      },
+      {
+        "repo": "wanasit/chrono",
+        "reason": "no test passes today (0 passed, 1 failed): > chrono-node@2.10.3 test / > jest --coverage / sh: 1: jest: Permission denied"
+      },
+      {
+        "repo": "zone-eu/wildduck",
+        "reason": "no test passes today (0 passed, 1 failed): > @zone-eu/wildduck@1.56.1 test / > mongosh --eval 'db.dropDatabase()' wildduck-test && redis-cli -n 13 flushdb && n…",
+        "detail": "no test passes today (0 passed, 1 failed): > @zone-eu/wildduck@1.56.1 test / > mongosh --eval 'db.dropDatabase()' wildduck-test && redis-cli -n 13 flushdb && npm run runtest / sh: 1: mongosh: Permission denied"
+      }
+    ]
+  },
+  "retries": [
+    {
+      "repo": "hustcc/timeago.js",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "salesforce/tough-cookie",
+      "attempt": 1,
+      "result": "done",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "commenthol/date-holidays",
+      "attempt": 1,
+      "result": "done",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 1 failed): > date-holidays@4.0.1 test / > mocha / Exception during run: Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/data/work/commenthol_date-holidays/src/data.j"
+    },
+    {
+      "repo": "python-pendulum/pendulum",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "PyCalendar/icalendar",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "vacanza/holidays",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 1 failed): collection failure"
+    },
+    {
+      "repo": "workalendar/workalendar",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 1 failed): collection failure"
+    },
+    {
+      "repo": "eshaham/israeli-bank-scrapers",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 21 failed): ● Test suite failed to run / Missing test environment configuration. To troubleshoot this issue open CONTRIBUTING.md file and read the \"F.A.Q regarding the "
+    },
+    {
+      "repo": "rcsb/py-rcsb_db",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "the runner gave no results (no test results in the junit output): no tests ran in 0.16s"
+    },
+    {
+      "repo": "tdurieux/anonymous_github",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 1 failed): ✔ still rejects plan purchases or locked changes / ✔ still rejects dates purchases or locked changes / bounded ZIP central directory"
+    },
+    {
+      "repo": "RamezIssac/django-slick-reporting",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "no test passes today (0 passed, 14 failed): collection failure"
+    },
+    {
+      "repo": "garrytan/gstack",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "OpenWhispr/openwhispr",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAEQ7AGN99XD5Q08S3HQ9FSR",
+      "before": "workflow failed"
+    },
+    {
+      "repo": "hustcc/timeago.js",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "traveller failed: install failed (exit 1): npm error Cannot read properties of null (reading 'edgesOut')"
+    },
+    {
+      "repo": "PyCalendar/icalendar",
+      "attempt": 1,
+      "result": "done",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "traveller failed: install failed (exit 127): /bin/sh: 1: uv: Permission denied (after the install fallbacks: fresh venv)"
+    },
+    {
+      "repo": "workalendar/workalendar",
+      "attempt": 1,
+      "result": "done",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "no test passes today (0 passed, 1 failed): collection failure: ModuleNotFoundError: No module named 'pandas'"
+    },
+    {
+      "repo": "eshaham/israeli-bank-scrapers",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "no test passes today (0 passed, 21 failed): ● Test suite failed to run / Missing test environment configuration. To troubleshoot this issue open CONTRIBUTING.md file and read the \"F.A.Q regarding the "
+    },
+    {
+      "repo": "rcsb/py-rcsb_db",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "the runner gave no results (no test results in the junit output): no tests ran in 0.08s"
+    },
+    {
+      "repo": "tdurieux/anonymous_github",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "no test passes today (0 passed, 1 failed): at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1045:22) / at Function._load (node:internal/modules/cjs/loader:1216:25) / at wrapModuleLoad (node"
+    },
+    {
+      "repo": "RamezIssac/django-slick-reporting",
+      "attempt": 1,
+      "result": "cannot-run",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "no test passes today (0 passed, 14 failed): collection failure: django.core.exceptions.ImproperlyConfigured: Requested setting SLICK_REPORTING_DEFAULT_CHARTS_ENGINE, but settings are not configured. Y"
+    },
+    {
+      "repo": "garrytan/gstack",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "traveller failed: install failed (exit 1): npm error code EOVERRIDE"
+    },
+    {
+      "repo": "OpenWhispr/openwhispr",
+      "attempt": 1,
+      "result": "failed",
+      "recheck": "registry.fly.io/hk-night-shift-2026:deployment-01MAF0CG1T10JTJYSBRNB2AQ6N",
+      "before": "traveller failed: install failed (exit 1): ,"
+    },
+    {
+      "repo": "OpenWhispr/openwhispr",
+      "attempt": 1,
+      "result": "failed",
+      "before": "traveller failed: install failed (exit 1): s:107:5) {"
+    }
+  ],
+  "found": [
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01",
+      "testIds": [
+        "src/CertificateChainValidationEngine.constraints.spec.ts::CertificateChainValidationEngine validation policy of other APIs BasicOCSPResponse: the limit of the trust anchor is applied only when the policy says so",
+        "src/CertificateChainValidationEngine.constraints.spec.ts::CertificateChainValidationEngine validation policy of other APIs BasicOCSPResponse: a critical extension is accepted only by the handler of the policy",
+        "src/CertificateChainValidationEngine.constraints.spec.ts::CertificateChainValidationEngine validation policy of other APIs OCSPResponse: the limit of the trust anchor is applied only when the policy says so",
+        "src/CertificateChainValidationEngine.constraints.spec.ts::CertificateChainValidationEngine validation policy of other APIs OCSPResponse: a critical extension is accepted only by the handler of the policy"
+      ],
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "daysOfWarning": 10,
+      "tonight": true,
+      "confirmedBy": "libfaketime",
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts'"
+    },
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19",
+      "testIds": [
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.1 Signature Verification 4.1.1 Valid Signatures Test1",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.1 Signature Verification 4.1.7 Valid Signatures Trusted Intermediate",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.2 Validity Periods 4.2.3 Valid pre2000 UTC notBefore Date Test3",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.2 Validity Periods 4.2.4 Valid GeneralizedTime notBefore Date Test4",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.2 Validity Periods 4.2.8 Valid GeneralizedTime notAfter Date Test8",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.3 Valid Name Chaining Whitespace Test3",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.4 Valid Name Chaining Whitespace Test4",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.5 Valid Name Chaining Capitalization Test5",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.6 Valid Name Chaining UIDs Test6",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.7 Valid RFC3280 Mandatory Attribute Types Test7",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.8 Valid RFC3280 Optional Attribute Types Test8",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.9 Valid UTF8String Encoded Names Test9",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.3 Verifying Name Chaining 4.3.11 Valid UTF8String Case Insensitive Match Test11",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.4 Basic Certificate Revocation Tests 4.4.7 Valid Two CRLs Test7",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.4 Basic Certificate Revocation Tests 4.4.13 Valid GeneralizedTime CRL nextUpdate Test13",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.4 Basic Certificate Revocation Tests 4.4.14 Valid Negative Serial Number Test14",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.4 Basic Certificate Revocation Tests 4.4.16 Valid Long Serial Number Test16",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.4 Basic Certificate Revocation Tests 4.4.17 Valid Long Serial Number Test17",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.5 Verifying Paths with Self-Issued Certificates 4.5.1 Valid Basic Self-Issued Old With New Test1",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.5 Verifying Paths with Self-Issued Certificates 4.5.3 Valid Basic Self-Issued New With Old Test3",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.5 Verifying Paths with Self-Issued Certificates 4.5.4 Valid Basic Self-Issued New With Old Test4",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.4 Valid basicConstraints Not Critical Test4",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.7 Valid pathLenConstraint Test7",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.8 Valid pathLenConstraint Test8",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.13 Valid pathLenConstraint Test13",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.14 Valid pathLenConstraint Test14",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.15 Valid Self-Issued pathLenConstraint Test15",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.6 Verifying Basic Constraints 4.6.17 Valid Self-Issued pathLenConstraint Test17",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.7 Key Usage 4.7.3 Valid keyUsage Not Critical Test3",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.1 All Certificates Same Policy Test1 with initial-explicit-policy set",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.1 All Certificates Same Policy Test1 with initial-explicit-policy set and initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.1 All Certificates Same Policy Test1 with initial-explicit-policy set and initial-policy-set = {NIST-test-policy-1, NIST-test-policy-2}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.2 All Certificates No Policies Test2 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.3 Different Policies Test3 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.10 All Certificates Same Policies Test10 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.10 All Certificates Same Policies Test10 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.10 All Certificates Same Policies Test10 with initial-policy-set = {NIST-test-policy-2}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.13 All Certificates Same Policies Test13 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.13 All Certificates Same Policies Test13 with initial-policy-set = {NIST-test-policy-2}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.13 All Certificates Same Policies Test13 with initial-policy-set = {NIST-test-policy-3}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.14 AnyPolicy Test14 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.15 User Notice Qualifier Test15 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.16 User Notice Qualifier Test16 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.17 User Notice Qualifier Test17 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.18 User Notice Qualifier Test18 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.19 User Notice Qualifier Test19 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.20 CPS Pointer Qualifier Test20 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.8 Certificate Policies 4.8.20 CPS Pointer Qualifier Test20 with initial-explicit-policy indicator set",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.9 Require Explicit Policy 4.9.1 Valid RequireExplicitPolicy Test1",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.9 Require Explicit Policy 4.9.2 Valid RequireExplicitPolicy Test2",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.1 Valid Policy Mapping Test1 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.3 Valid Policy Mapping Test3 with initial-policy-set = {NIST-test-policy-2}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.5 Valid Policy Mapping Test5 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.6 Valid Policy Mapping Test6 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.11 Valid Policy Mapping Test11 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.12 Valid Policy Mapping Test12 with initial-policy-set = {NIST-test-policy-1}",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.10 Policy Mappings 4.10.13 Valid Policy Mapping Test13 with default settings",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.11 Inhibit Policy Mapping 4.11.2 Valid inhibitPolicyMapping Test2",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.1 Valid DN nameConstraints Test1",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.4 Valid DN nameConstraints Test4",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.5 Valid DN nameConstraints Test5",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.6 Valid DN nameConstraints Test6",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.11 Valid DN nameConstraints Test11",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.14 Valid DN nameConstraints Test14",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.18 Valid DN nameConstraints Test18",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.21 Valid RFC822 nameConstraints Test21",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.23 Valid RFC822 nameConstraints Test23",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.25 Valid RFC822 nameConstraints Test25",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.27 Valid DN and RFC822 nameConstraints Test27",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.30 Valid DNS nameConstraints Test30",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.32 Valid DNS nameConstraints Test32",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.34 Valid URI nameConstraints Test34",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.13 Name Constraints 4.13.36 Valid URI nameConstraints Test36",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.1 Valid distributionPoint Test1",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.10 Valid No issuingDistributionPoint Test10",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.13 Valid onlyContainsCACerts CRL Test13",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.18 Valid onlySomeReasons Test18",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.19 Valid onlySomeReasons Test19",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.22 Valid IDP with indirectCRL Test22",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.14 Distribution Points 4.14.28 Valid cRLIssuer Test28",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.15 Delta-CRLs 4.15.2 Valid delta-CRL Test2",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.15 Delta-CRLs 4.15.8 Valid delta-CRL Test8",
+        "src/CertificateChainValidationEngine.pkits.spec.ts::NIST PKITS tests 4.16 Private Certificate Extensions 4.16.1 Valid Unknown Not Critical Certificate Extension Test1"
+      ],
+      "firstFailingDate": "2030-12-31T12:00:00.000Z",
+      "daysOfWarning": 1470,
+      "tonight": true,
+      "confirmedBy": "libfaketime",
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2038-01-19 03:14:10\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts' 'src/CertificateChainValidationEngine.pkits.spec.ts'"
+    },
+    {
+      "repo": "Hexagon/croner",
+      "group": "npm test@2027-01-01",
+      "testIds": [
+        "npm test"
+      ],
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "daysOfWarning": 10,
+      "tonight": true,
+      "suiteLevel": true,
+      "confirmedBy": "libfaketime",
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test"
+    },
+    {
+      "repo": "expressjs/session",
+      "group": "test/session.js@2027-01-01",
+      "testIds": [
+        "test/session.js::session() req.session .cookie .maxAge should set cookie expires relative to maxAge",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed to large value"
+      ],
+      "firstFailingDate": "2026-12-22T21:20:12.882Z",
+      "daysOfWarning": 1,
+      "tonight": true,
+      "confirmedBy": "libfaketime",
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2026-12-22 21:20:12\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "group": "tests.test_parser@2027-01-01",
+      "testIds": [
+        "tests.test_parser::test_parser[7-4-76-expected_datetime42-random format]"
+      ],
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "daysOfWarning": 10,
+      "tonight": true
+    },
+    {
+      "repo": "salesforce/tough-cookie",
+      "group": "lib/__tests__/ietf.spec.ts@2028-02-29",
+      "testIds": [
+        "lib/__tests__/ietf.spec.ts::IETF http state tests Set/get cookie tests CHROMIUM0016",
+        "lib/__tests__/ietf.spec.ts::IETF http state tests Set/get cookie tests CHROMIUM0017"
+      ],
+      "firstFailingDate": "2027-04-19T01:00:05.000Z",
+      "daysOfWarning": 117,
+      "tonight": true,
+      "confirmedBy": "libfaketime",
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2028-02-29 12:00:00\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'lib/__tests__/ietf.spec.ts'"
+    },
+    {
+      "repo": "workalendar/workalendar",
+      "group": "workalendar.tests.test_asia.SingaporeTest@2038-01-19",
+      "testIds": [
+        "workalendar.tests.test_asia.SingaporeTest::test_deepavali_current_year",
+        "workalendar.tests.test_asia.SingaporeTest::test_january_1st"
+      ],
+      "firstFailingDate": "2031-01-01T12:00:00.000Z",
+      "daysOfWarning": 1470,
+      "tonight": true
+    }
+  ],
+  "fixed": [
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01",
+      "attempts": 3,
+      "pr": {
+        "number": 2,
+        "url": "https://github.com/ToukoUrsin/PKI.js/pull/2"
+      },
+      "qualityGate": "OK",
+      "sonarProject": "https://sonarcloud.io/project/overview?id=toukoursin_ToukoUrsin_PKI.js",
+      "files": [
+        {
+          "path": "src/CertificateChainValidationEngine.constraints.spec.ts",
+          "added": 5,
+          "removed": 3
+        }
+      ],
+      "gatePath": "test files only: the fix changes only test files (src/CertificateChainValidationEngine.constraints.spec.ts), so those run at every date"
+    },
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19",
+      "attempts": 2,
+      "pr": {
+        "number": 3,
+        "url": "https://github.com/ToukoUrsin/PKI.js/pull/3"
+      },
+      "qualityGate": "OK",
+      "sonarProject": "https://sonarcloud.io/project/overview?id=toukoursin_ToukoUrsin_PKI.js",
+      "files": [
+        {
+          "path": "src/CertificateChainValidationEngine.pkits.spec.ts",
+          "added": 3,
+          "removed": 0
+        }
+      ],
+      "gatePath": "test files only: the fix changes only test files (src/CertificateChainValidationEngine.pkits.spec.ts), so those run at every date"
+    },
+    {
+      "repo": "Hexagon/croner",
+      "group": "npm test@2027-01-01",
+      "suiteLevel": true,
+      "attempts": 2,
+      "pr": {
+        "number": 1,
+        "url": "https://github.com/ToukoUrsin/croner/pull/1"
+      },
+      "qualityGate": "OK",
+      "sonarProject": "https://sonarcloud.io/project/overview?id=toukoursin_ToukoUrsin_croner",
+      "files": [
+        {
+          "path": "test/croner.test.ts",
+          "added": 24,
+          "removed": 33
+        }
+      ],
+      "gatePath": "full suite: the group is suite-level (only the exit code is known), so the whole suite runs at every date"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "group": "tests.test_parser@2027-01-01",
+      "attempts": 4,
+      "pr": {
+        "number": 1,
+        "url": "https://github.com/ToukoUrsin/dateutil/pull/1"
+      },
+      "qualityGate": "OK",
+      "sonarProject": "https://sonarcloud.io/project/overview?id=toukoursin_ToukoUrsin_dateutil",
+      "files": [
+        {
+          "path": "tests/test_parser.py",
+          "added": 8,
+          "removed": 1
+        }
+      ],
+      "gatePath": "test files only: the fix changes only test files (tests/test_parser.py), so those run at every date"
+    },
+    {
+      "repo": "salesforce/tough-cookie",
+      "group": "lib/__tests__/ietf.spec.ts@2028-02-29",
+      "attempts": 1,
+      "pr": {
+        "number": 1,
+        "url": "https://github.com/ToukoUrsin/tough-cookie/pull/1"
+      },
+      "qualityGate": "OK",
+      "sonarProject": "https://sonarcloud.io/project/overview?id=toukoursin_ToukoUrsin_tough-cookie",
+      "files": [
+        {
+          "path": "lib/__tests__/data/parser.ts",
+          "added": 2,
+          "removed": 2
+        },
+        {
+          "path": "lib/__tests__/ietf.spec.ts",
+          "added": 4,
+          "removed": 1
+        }
+      ],
+      "gatePath": "test files only: the fix changes only test files (lib/__tests__/data/parser.ts, lib/__tests__/ietf.spec.ts), so those run at every date"
+    }
+  ],
+  "refused": [
+    {
+      "repo": "workalendar/workalendar",
+      "group": "workalendar.tests.test_asia.SingaporeTest@2038-01-19",
+      "attempts": 3,
+      "rule": "a suite",
+      "reason": "2 test(s) fail at 2031-01-01T12:00:00.000Z: workalendar.tests.test_asia.SingaporeTest::test_deepavali_current_year, workalendar.tests.test_asia.SingaporeTest::…",
+      "detail": "2 test(s) fail at 2031-01-01T12:00:00.000Z: workalendar.tests.test_asia.SingaporeTest::test_deepavali_current_year, workalendar.tests.test_asia.SingaporeTest::test_january_1st",
+      "gatePath": "test files only: the fix changes only test files (workalendar/tests/test_asia.py), so those run at every date",
+      "commit": "b131f2b64377e951654652a9a32e72a34f34e88f"
+    }
+  ],
+  "undecided": [],
+  "notTonight": [],
+  "dismissed": [
+    {
+      "repo": "pallets-eco/croniter",
+      "file": "src.croniter.tests.test_croniter.CroniterTest",
+      "date": "2026-12-23T07:41:39.722Z",
+      "testIds": [
+        "src.croniter.tests.test_croniter.CroniterTest::test_init_no_start_time"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"86390407\" TZ=\"UTC\" PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/pallets-eco_croniter/bin/python' -m pytest -p no:cacheprovider -q --junitxml=../.timebomb-results.xml 'src/croniter/tests/test_croniter.py'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2026-12-23 07:41:39\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/pallets-eco_croniter/bin/python' -m pytest -p no:cacheprovider -q --junitxml=../.timebomb-results.xml 'src/croniter/tests/test_croniter.py'",
+      "reason": "clock-sensitive: fails at any date after today, not a dated bomb"
+    },
+    {
+      "repo": "expressjs/session",
+      "file": "test/session.js",
+      "date": "2027-01-01T00:00:05.000Z",
+      "testIds": [
+        "test/session.js::session() req.session .cookie .maxAge should set cookie expires relative to maxAge",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed to large value"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"831889772\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "reason": "failed only under the Node Date offset; passed under libfaketime"
+    },
+    {
+      "repo": "expressjs/session",
+      "file": "test/session.js",
+      "date": "2027-03-28T01:00:05.000Z",
+      "testIds": [
+        "test/session.js::session() req.session .cookie .maxAge should set cookie expires relative to maxAge",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed to large value"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"8265885044\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-03-28 01:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "reason": "failed only under the Node Date offset; passed under libfaketime"
+    },
+    {
+      "repo": "expressjs/session",
+      "file": "test/session.js",
+      "date": "2028-02-29T12:00:00.000Z",
+      "testIds": [
+        "test/session.js::session() req.session .cookie .maxAge should set cookie expires relative to maxAge",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed to large value"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"37508676316\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2028-02-29 12:00:00\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "reason": "failed only under the Node Date offset; passed under libfaketime"
+    },
+    {
+      "repo": "expressjs/session",
+      "file": "test/session.js",
+      "date": "2038-01-19T03:14:10.000Z",
+      "testIds": [
+        "test/session.js::session() req.session .cookie .maxAge should set cookie expires relative to maxAge",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed",
+        "test/session.js::session() req.session .cookie .maxAge should modify cookie expires when changed to large value"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"349553922586\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2038-01-19 03:14:10\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'",
+      "reason": "failed only under the Node Date offset; passed under libfaketime"
+    },
+    {
+      "repo": "commenthol/date-holidays",
+      "file": "",
+      "date": "2026-12-23T11:36:25.088Z",
+      "testIds": [
+        "npm test"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"85982733\" TZ=\"UTC\" npm test",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2026-12-23 11:36:25\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test",
+      "reason": "clock-sensitive: fails at any date after today, not a dated bomb"
+    },
+    {
+      "repo": "PeculiarVentures/x509",
+      "file": "src/parse_options.spec.ts",
+      "date": "2038-01-19T03:14:10.000Z",
+      "testIds": [
+        "src/parse_options.spec.ts::parse options (berOptions) CSR extensions build regardless of their order"
+      ],
+      "nodeCommand": "NODE_OPTIONS=\"--import \\\"/app/src/clock-shim/date-offset.mjs\\\"\" TIMEBOMB_OFFSET_MS=\"349536066521\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/parse_options.spec.ts'",
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2038-01-19 03:14:10\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/parse_options.spec.ts'",
+      "reason": "failed only under the Node Date offset; passed under libfaketime"
+    }
+  ],
+  "sonarFixed": [],
+  "broke": {
+    "stops": 37,
+    "resumes": 109,
+    "repeatedSteps": 52,
+    "reusedUnits": 42,
+    "repeatedUnits": 5,
+    "modelFallbacks": 0,
+    "flaky": [
+      {
+        "repo": "PeculiarVentures/x509",
+        "testId": "src/parse_options.spec.ts::parse options (berOptions) creation is not limited AuthorityKeyIdentifierExtension builds from a large GeneralNames"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "testId": "src/parse_options.spec.ts::parse options (berOptions) creation is not limited ExtensionsAttribute builds and reads back its extensions"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "testId": "src/parse_options.spec.ts::parse options (berOptions) creation is not limited Pkcs10CertificateRequestGenerator builds a subject past the default limit"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "testId": "src/parse_options.spec.ts::parse options (berOptions) creation is not limited X509CertificateGenerator builds and reads back a large extension"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "testId": "src/parse_options.spec.ts::parse options (berOptions) CSR extensions build regardless of their order"
+      },
+      {
+        "repo": "kelektiv/node-cron",
+        "testId": "tests/cron.test.ts::cron should not fire if time was adjusted back"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rrule.test.ts::RRule testDailyByWeekNoAndWeekDay53 [every day on Monday for 3 times] [DTSTART:19970902T090000Z\nRRULE:FREQ=DAILY;COUNT=3;BYWEEKNO=53;BYDAY=MO]"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rrule.test.ts::RRule testWeeklyByMonthAndYearDayNeg [every week in January and July for 4 times] [DTSTART:19970902T090000Z\nRRULE:FREQ=WEEKLY;COUNT=4;BYMONTH=1,7;BYYEARDAY=-365,-266,-166,-1]"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rrule.test.ts::RRule testYearlyBetweenIncLargeSpan [every year] [DTSTART:19200101T000000Z\nRRULE:FREQ=YEARLY]"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rruleset.test.ts::RRuleSet testSet [every year] [DTSTART:19970902T090000Z\nRRULE:FREQ=YEARLY;COUNT=2;BYDAY=TU\nDTSTART:19970902T090000Z\nRRULE:FREQ=YEARLY;COUNT=1;BYDAY=TH]"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rruleset.test.ts::RRuleSet testSetInfiniteAll [every year] [DTSTART:19970902T090000Z\nRRULE:FREQ=YEARLY\nEXRULE:FREQ=YEARLY;COUNT=10]"
+      },
+      {
+        "repo": "jkbrzt/rrule",
+        "testId": "test/rruleset.test.ts::RRuleSet testSetInfiniteBefore [every year] [DTSTART:19970902T090000Z\nRRULE:FREQ=YEARLY\nEXRULE:FREQ=YEARLY;COUNT=10]"
+      },
+      {
+        "repo": "auth0/node-jsonwebtoken",
+        "testId": "signing a token asynchronously when signing a token should return the same result as singing synchronously"
+      },
+      {
+        "repo": "jfromaniello/selfsigned",
+        "testId": "test/tests.js::generate clientCertificate options should take precedence over deprecated options"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "aborts before migration starts if a legacy writer remains running"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "aborts the response when an entry cannot be anonymized"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "aborts the ZIP if a child exceeds the per-file limit"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "accepts a numeric-looking repoId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "accepts a valid pullRequestId string"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "accepts a valid repoId string"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "accepts one mailbox and rejects recipient lists and header injection"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "accepts weak and multiple validators without transferring file content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "adds $or when status filters are present"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "advances to the intended page after retrying a failed Next"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "aggregates the whole filtered dataset independently of state and cursor with bounded database time"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "alerts the owner on gist app-access failure and preserves the error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "alerts the owner on gist oauth failure and preserves the error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "alerts the owner on pull-request app-access failure and preserves the error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "alerts the owner on pull-request oauth failure and preserves the error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows admins and disables HTTP caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows anonymous opaque-origin font requests"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows App-disabled deployments without a key"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows creation when duplicate lookup fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows only the selected repository and explicit maintenance operations"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows raw/LFS redirects and legitimate HTML file bodies"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "allows reconnect only for stale pull-request downloads: 0"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "always ends with a forward slash"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "always includes 'original' subdirectory"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "anchors a leading slash at the root, like .gitignore"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "anchors patterns containing a slash at the repository root"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "anonymizes text files and names, passes image bytes through, and never serves other binaries"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "answers OPTIONS * before sessions while preserving route OPTIONS and authentication"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "appends today's live totals when no snapshot exists"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "applies !patterns as exclusions, last match wins"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "applies all overrides correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "applies defaults when selecting a different conference"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "applies folder rules to everything inside, like .gitignore"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "applies the submodule budget across separate tree pages"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "archives nested matches and excludes ignored files with the patched matcher"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "attempts server admission with reported full quota (accepted)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "attempts server admission with reported full quota (quota_exceeded)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "attempts server admission with reported full quota (quota_repository_limit)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "attempts server admission with reported full quota (quota_storage_limit)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "backend error codes use consistent snake_case format"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "backs off on network failures while leaving the current token intact"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "blocks active content through HTML, TeX, images and generated-content spoofing"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "blocks downloads, previews, source replacement, token minting, and other repos"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "blocks resolved LFS bytes before they reach the source cache when capacity is full"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds an unresponsive Redis command and disconnects its socket"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds diagram input size and keeps rejected source readable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds failure caches and expires entries so repaired content can be retried"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds module count and rejects oversized or truncated child trees"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds nested causes and frames, tolerates cycles/getters and rejects forged diagnostics"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds repeated TopoJSON arc expansion before allocating coordinates"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "bounds validators and tracked in-flight requests"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "browses redacted preview paths with the explorer tree and Ace renderer"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "caches confirmed file misses by credential and commit, without caching permission failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cancels status polling on destroy, including late responses"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cancels the current child archive when the reader disconnects"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cannot clear another owner's recipient guard"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cannot exchange a maintenance token in a body for an unrestricted session"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "carries normalized method/route through route errors and safe Redis projection"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "casts gist.files correctly in an updateOne $set (updateIfNeeded flow)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "centers a lone GeoJSON feature at its real coordinates"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "changes cache keys when the pattern list changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "changes when an anonymization toggle changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "changes when the anonymization terms change"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "changes when the file path changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "changes when the upstream sha changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "charges failed authentication before MongoDB and never reaches a route"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks alert-email before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks both replacement services before stopping working instances"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks eligible before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks email before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks later before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks mounted key contents and accepts inline key precedence"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks never before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks no-key before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks no-sender before showing the form"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "checks website permissions before honoring an old validator"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies failures while traversing a truncated tree too"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 404/repo_not_found and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 429/github_rate_limit_exceeded and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 429/repo_not_accessible and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 500/repo_not_found and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 502/github_unavailable and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies source failure 503/internal_error and recovers on retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 401 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 403 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 404 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 409 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 422 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 500 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure 503 without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "classifies tree failure undefined without calling it a missing repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "clears rows on filter changes and ignores stale responses"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "clears the previous owner's claim atomically when a repository is claimed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "clips overflowing conference text instead of letting it bleed into other cells"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Autolinks example 19"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Autolinks example 20"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Autolinks example 21"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Strikethroughs example 17"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Strikethroughs example 18"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 1"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 10"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 11"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 12"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 13"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 14"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 15"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 16"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 2"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 3"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 4"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 5"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 6"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 7"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 8"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Tables example 9"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Task lists example 22"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Task lists example 23"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "cmark-gfm Task lists example 24"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coalesces cache misses, caches zero, bounds keys, and retries failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coalesces concurrent current/history calculations and caches zero across day ranges"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coalesces content-miss probes across paths and expires them so restored access is retried"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coalesces token refreshes and backs off on permanent 404 responses without replacing credentials"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "compares stable stack functions across line shifts, retaining unknown for missing/partial baselines"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "compiles gist.files as a sub-document array, not a string array"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "continues truncated metadata reads after recovery lookup failure: success"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "continues truncated metadata reads after recovery lookup failure: upstream failure"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "continues uncached file reads after recovery lookup failure: success"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "continues uncached file reads after recovery lookup failure: upstream failure"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1 GiB correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1 MB correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1 MiB correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1.5 MiB correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 10 MiB correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1000 bytes to 1.0kB"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "converts 1024 bytes to 1.0KiB"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coordinates when requested explicitly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coordinates when shared cache settings change"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coordinates when the cache index code changed since the running release"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "coordinates when the running release is unknown"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "copies the anonymous URL and reports a clipboard failure without claiming success"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "copies the current view as Markdown"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "correctly compares parsed numbers (no string comparison bug)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "counts affected request UUIDs once without inventing identities for historical records"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "counts native and structured connection reset lines once each"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "creates a new gist with auto-update disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "creates a new pr with auto-update disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "debounces model updates and flushes them on blur"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "decodes Chinese file names from encoded URL segments"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "decodes reserved characters inside a filename without treating them as URL syntax"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "denies reads and writes after membership removal"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "destroys the upstream and removes listeners on response close"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "destroys the upstream and removes listeners on response error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "destroys the upstream and removes listeners on response finish"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "discards a restored draft and cancels pending textarea edits"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "discovers submodules through scoped public-read contexts without authorizing child or write requests"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "dismisses the email popup with later without requiring an address"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "dismisses the email popup with never without requiring an address"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "distinguishes a missing truncated file from lost repository access: false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "distinguishes a missing truncated file from lost repository access: true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "distinguishes empty server-filtered pages from an empty account"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "distinguishes source, settings and readiness dates in the explorer"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does no physical expiration work while reading 100 expired projects"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not accept content served from github.com itself"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not activate a paid conference from a submitted form or an edit"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not apply a completed progress write to a locally advanced status"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not cache a content-probe 401 failure as a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not cache a content-probe 403 failure as a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not cache a content-probe 422 failure as a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not cache a content-probe 503 failure as a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not cache a storage 404 as a missing upstream file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not claim an alert without configuration, an active owner, and an address"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not classify binary files as text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not divide bytes by 8 (regression test for bytes/8 bug)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not enable CORS for unrelated assets"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not expose upstream repository coordinates in the public tree"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not fetch child trees before the consumer advances past the parent page"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not leak references, slug counts, macros or base URLs between documents"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not let content sniffing override a known binary extension"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not overwrite progress for a newer download state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not overwrite progress for a newer ready state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not overwrite progress for a newer removed state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not persist transient failures as permanently missing dependencies"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not reopen on background success without owner action"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not report an unavailable public child as lost parent access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not restore another account's draft"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not retry operation exceeded time limit"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not retry unrelated bad value"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not reuse validation across credentials or retain failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not route an empty file path"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not serve a fragmented unresolved LFS pointer as file content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not serve a long unresolved LFS pointer as file content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not serve a short unresolved LFS pointer as file content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not show the email popup for {\"emailNotificationsEnabled\":false,\"showEmailPrompt\":true}"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not show the email popup for {\"emailNotificationsEnabled\":true,\"showEmailPrompt\":false}"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not show the email popup for {\"emailNotificationsEnabled\":true,\"showEmailPrompt\":true,\"notificationEmail\":\"owner@example.com\"}"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not start a private download after cancellation during the contents lookup"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not start new cache writers when an old writer fails to stop"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not suppress invalid-object errors from parent metadata"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not treat a directory suffix as the file's extension"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not turn nested quotes into alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "does not turn unavailable summary data into zero counts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "doesn't false-positive on binary headers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "doesn't false-positive on plain text starting with 'version'"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "downloads public files through raw URLs without sending a bearer token"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "drops expected outcomes to debug when another service logs the end state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "empty $or array would fail in MongoDB"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "encodes Chinese file names for GitHub raw URLs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "encodes reserved characters without escaping path separators"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "enforces strict Mermaid mode even when source HTML supplies an initialization flag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "enhances Mermaid inserted while another diagram is rendering"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "escapes dots so they match literally"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "every backend error code has a frontend translation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "every frontend translation corresponds to a backend error code"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains a file over the size limit instead of a server error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains a terminal status without a status message"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains github_app_reconnect_required without exposing the source and retries after access recovers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains outcomes without inventing delivery evidence"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains repo_not_found without exposing the source and retries after access recovers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "explains token_expired without exposing the source and retries after access recovers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "exposes the full conference value via a title attribute for truncated text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "exposes whether filters are active and clears them in one action"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "extension does not rearm for an admin"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "extension rearms for its owner"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fails a missing mount without disclosing the path"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fails closed on corrupt ciphertext even with legacy reads enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fails closed when authentication storage is unavailable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "falls back to content sniffing for unknown extensions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "falls back to normal admission for larger billed LFS payloads"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "falls back to one OAuth sign-in when the App is disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "falls back to shallow trees when GitHub truncates recursive results"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "falls through for a missing hashed asset"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fetches a complete root tree in one recursive request"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fetches child content from hydrated metadata and caches under its parent mount"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "fetches child content from plain metadata and caches under its parent mount"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "filters a bounded raw snapshot for thousands of search terms and expires it"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "filters loaded dashboard rows through search and status controls"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "filters rows, groups them and stores the view in the link"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "finds errors and stalled downloads without treating fresh queued projects as failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "finishes failed searches without letting canceled requests reset the next search"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "flags markup the browser renders as a document"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "flags native unhandled stream errors and restarts without reporting private log fields"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "focuses and scrolls the history heading only on explicit paging"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "follows a renamed repository's github.com redirect but only reads from a content host"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "forwards the request hooks to the upstream"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status archived"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status download"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status expired"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status expiring"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status preparing"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status queue"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status ready"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status removed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gates App access repair for repository status removing"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gives 5xx route errors route, method, errorType and errorStack"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "gives a picker row a tooltip only when its name is cut short"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles deeply nested paths"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles empty chart date endpoints"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles entry that is just a slash"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles entry with no slash (file at root level)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles files directly under root"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles install installation completion without premature resets"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles local file download failure 403"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles local file download failure 404"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles local file download failure 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles negative numbers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles remote streamer error 403"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles remote streamer error 404"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles remote streamer error 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles repoId with hyphens"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles repoId with underscores"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles request installation completion without premature resets"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles short streams below the prefix length"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles unverified installation completion without premature resets"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "handles zero correctly"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides App repair controls when migrations are disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on archived resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on download resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on expiring resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on preparing resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on queue resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides connection changes on removing resources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides original gist content after a preview failure and supports retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides original pr content after a preview failure and supports retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "hides original repo content after a preview failure and supports retry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "holds the dashboard tab row with placeholders on the first load"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "identifies an unknown legacy publication date"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores a previous repository's delayed counts after navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores an old preview response while new redactions are waiting for the debounce"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores defaults arriving after a conference is deselected"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores delayed duplicate suggestions after switching to an invalid URL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores environment variables not in defaults"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores files with no extension"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores late gist metadata after switching sources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores late pr metadata after switching sources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores NaN values and keeps the default"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores old branches and source errors after changing repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores responses after disposal"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores stale successes and failures after selecting another file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores stale summary responses and applies search only on submit"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ignores transient failures and contains database failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "includes pinned child archives with anonymized names and content, omitting manifests and disabled images"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "includes PR comment authors and bodies in the preview batch"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "initializes strict security through the extension fallback too"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "initializes the same CSRF token for parallel session snapshots"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when blob changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when cache changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when commit changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when source name changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when terms changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "invalidates the website validator when tree changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "is case insensitive on the extension"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "is stable for the same inputs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "issues only hashed, bounded, scoped credentials from a session"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "joins with path separator"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps a captured publication fence valid when a queue progress tick runs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps a code for undici socket errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps a newer login when the refresh compare-and-swap loses"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps a single fault record from the streamer"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps access repair available for editing github-app, changed source false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps access repair available for editing github-app, changed source true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps access repair available for editing oauth, changed source false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps all settings and the live preview visible in the split workspace"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps an enabled PR preview selected and supports arrow-key navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps bounded anonymous request context without queries or unsafe paths"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps browsing without count badges or retries after counts return 413"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps browsing without count badges or retries after counts return 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps browsing without count badges or retries after counts return 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps checkout failures and pending payment in the editor without losing input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps custom redactions, identifiers and commits when correcting the same source URL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps date values as local Dates and rejects out-of-range input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps defaults across settings tabs and preserves the hidden fetch preference"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps delivery independent of audit write failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps every schema event in the collector allowlist"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps explicit downloads as attachments"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps file objects when passed to the constructor"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps file objects when set via sub-paths (download() flow)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps file_too_big when got rewraps the refusal as a RequestError"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps focus during partial URL entry and transfers it after a valid URL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps folder rules as patterns and counts them like the server (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps footnote navigation and accessibility targets within each document"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps formatting syntax literal inside code and escaped text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps free, conference and coauthor work out of author checkout"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps fresh long-running downloads busy without changing statusDate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps identity fields through the Redis mirror projection"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps invalid geojson readable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps invalid stl readable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps invalid topojson readable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps malformed percent sequences as literal filename text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps muted text at or above 4.5:1 in dark mode"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps muted text at or above 4.5:1 in light mode"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps name/folder search semantics and stops at 500 matches"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps old containers running if the image build fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps old containers running if the replacement lacks migration support"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps old web replicas when the new ones are unhealthy"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps only fixed endpoint labels in the logger and the collector"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps parent files when a child gitlink points to an invalid Git object"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps public raw misses off the contents API"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps rendered HTML in an opaque sandbox when scripts are enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps repository-specific managed renewal independent for every call"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps status colours at or above 4.5:1 on both canvases"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the conference end date after the start across December"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the current project name visible when saving a replacement fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the current repository when earlier metadata and README responses arrive late"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the dashboard tabs and counts rendered while a tab reloads"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the fix in the stacked mobile layout too"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the full options for re-evaluation downstream"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the last copy of a repeated rule so the result does not change"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the order of saved rules when the picker opens and saves (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the plain date picker when no plan limit applies"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the popup open and shows an error if saving fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the recipient suppressed after owner action and successful access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the reviewer header to the essentials and shows when the link expires"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the same identity fields and route classes as the logger"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the task summary through repository error without a premature ready link"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the task summary through repository preparing without a premature ready link"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps the task summary through repository ready without a premature ready link"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps TRUST_PROXY as a string (legacy hop counts included)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps visible history when a refresh fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps working containers when anonymous_github key preflight fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps working containers when streamer key preflight fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "keeps zero-byte files and repository HTML downloadable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "labels GitHub endpoints without owners, repositories, paths or identifiers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "labels hidden statuses as hidden, not as active filters"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "labels in-progress statuses as verbs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "labels viewers from the session and the project owner"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "lazy-loads with strict security and rejects diagram overrides and click links"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leads a ready status page with the copyable anonymous link"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves a nonlegacy URL unchanged: /#!//example.com/r/test/"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves a nonlegacy URL unchanged: /#ordinary-anchor"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves a nonlegacy URL unchanged: /r/test/#L12"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves a relayed failure to the service that logged it"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves everything else alone"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves free text alone"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves matching files unredacted"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves Mermaid sources and Prism code blocks for their renderers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves private, missing and external children unsupported without blocking parent files"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "leaves server routes and external links to the browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "lets a later !pattern exclude a picked file, and keeps braces literal (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "lets an in-flight request finish, then closes the server"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "lets coauthors patch individual options without replacing the source"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "lists purchases in plain words, grouped as active and ended"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads and saves account email separately from defaults with CSRF"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads bounded pages and fetches older history only at the loaded boundary"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads dashboard summaries once initially and reloads when search or status changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads document libraries on demand and reuses them across navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads PDF pages, changes documents and releases the previous document"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads repository details when Pages settings return 403"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads repository details when Pages settings return 404"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads scoped folder counts lazily without delaying content and does not refetch on reopen"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads the account email and persists its save token (no address)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "loads the account email and persists its save token (primary@example.com)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "locale error messages are non-empty strings"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "locale file is valid JSON with an ERRORS object"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "locks edit identifiers and reactively displays the anonymized PR preview"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs a connection failure with its code and no status"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs a fetch request (the Octokit transport)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs a got request to GitHub with its status and the caller's requestId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs a missing source repository once, at info"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs expected client outcomes at info and faults at warn or error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "logs our own cancellation as ABORT_ERR, not a reset by GitHub"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "makes the paper palette win over Bootstrap's !important bg utilities"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "maps an empty repository consistently after its failure is persisted"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "marks a highlighted code block when Prism hands it over, using the configured mask"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "marks redactions in text without touching attributes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "marks the tabs up as tabs and keeps links out of the buttons"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches a bare name or glob in any folder"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches dotfiles and ignores empty input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches picked paths escaped with backslashes, braces included"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches RE2 boundaries and case folding for nearby literal candidates"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches the mask with and without a counter"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "matches the server renderer across the feature matrix"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "mounts a pinned child tree without forwarding parent credentials or exposing .gitmodules"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "mounts history behind authentication and administrator checks"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "moves between tabs with the arrow keys, wrapping and moving focus"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "names the conference when its end date sets the expiry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "normalizes only confirmed discovery 401 (401)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "normalizes only confirmed discovery 401 (403)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "normalizes only confirmed discovery 401 (429)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "normalizes only confirmed discovery 401 (503)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "normalizes preserveFiles patterns (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "notifies on branches access errors during refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "notifies on commit access errors during refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "notifies the saved owner when a repository refresh cannot read GitHub"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "notifies the saved owner when an App repository token cannot be resolved"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "notifies the saved owner when reading the repository tree fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers a new anonymization when the server reports an empty account"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers a paid review package per venue size for a new conference"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers a safe retry for an unrecognized gateway response"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers account reconnection when source loading returns github_app_reconnect_required"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers account reconnection when source loading returns token_expired"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers App recovery when gist credentials are rejected"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers installation access to App-only users for private pr sources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers installation access to App-only users for private repo sources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers OAuth recovery when gist credentials are rejected"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers one App sign-in for new and existing accounts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "offers payment for a pending conference without activating it in the browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "only offers the paid review package when billing is enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens a file of the preview tree, redacted like the README unless it is left unredacted"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens a legacy hashbang repository link at /r/submission-artifact-604F"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens a legacy hashbang repository link at /r/submission-artifact-604F/"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens a legacy hashbang repository link at /r/submission-artifact-604F/src/hello%20world.js?raw=1&value=a%2Fb#L12"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens a shared link on the grouped chart, with a tooltip on hover"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens account settings without leaving the profile page"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens Checkout for the subscription cycle the hosting option shows"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens FAQ fragments on direct load and subsequent navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens the existing configuration from the suggestion without creating a repository"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "opens the plan comparison from the global header on another page"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "outlines a gist's files on the files tab"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "outlines Markdown h1-h3 with redaction slots and hides short outlines"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "overwrites APP_HOSTNAME"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "overwrites STORAGE"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "overwrites string config with env string"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses \"0\" to boolean false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses \"1\" to boolean true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses \"false\" to boolean false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses \"true\" to boolean true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses arbitrary string to boolean false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses MAX_FILE_SIZE from string to number"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses PORT from string to number"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses RATE_LIMIT from string to number"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "parses REDIS_PORT from string to number"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "performs one cache fill for ten callers and gives each its own stream"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "persists later at the right scope"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "persists never at the right scope"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preselects known repositories without defaulting to all repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves alphanumeric characters"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves an inconclusive repository probe during commit refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves and restores edits made while defaults are saving"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves anonymous endpoints at all outcomes through both API projections"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves App-specific reconnect errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves archive bytes, compression, Unicode names, modes, and empty files"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves blockquotes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves bold and italic"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child failure 422:"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child failure 422: Validation Failed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child failure 429: rate limited"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child failure 500: server error"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child origin through anonymizedContent and the real streamer route"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves child origin through send and the real streamer route"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves code blocks"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves content gates for HEAD"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves currency prose: Budget: $100-$200."
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves currency prose: Costs $5 and $10 per run."
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves dotted allowlisted source files and anonymous/named async frames"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves file_not_accessible/403 for failed downloads (file_not_accessible)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves file_not_accessible/403 for failed downloads (forbidden)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves file_not_found/404 for failed downloads (missing)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves file_too_big/422 for failed downloads (large)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves github_rate_limit_exceeded/429 for failed downloads (github_rate_limit_delay:60s)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves headings"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves horizontal rules"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves images"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves inline code"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves legacy unrestricted admin tokens"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves links"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves non-authentication GitHub errors: 403"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves non-authentication GitHub errors: 404"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves non-authentication GitHub errors: 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves non-authentication GitHub errors: 500"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves omitted fields and accepts explicit false and empty terms"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves ordered lists"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves paragraphs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves query receiver, result and failure while measuring execution once"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves quota errors from both the gate and tree request"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves redactions, identifiers and pinned commits when switching connections"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves saved options when reopening a conference-linked gistId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves saved options when reopening a conference-linked pullRequestId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves saved options when reopening a conference-linked repoId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves tables"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves the Pages source when settings are accessible"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves the rest of the path structure"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves the same diagnostics in correlated central events and rejects unsafe fields"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves truncated recovery error 403 before file content is read"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves truncated recovery error 503 before file content is read"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves unordered lists"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves upstream_error/502 for failed downloads (reset)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "preserves ZIP64 size and offset encoding beyond 4 GiB"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "prevents duplicate conference saves and keeps a visible failure message"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "previews a gist with only an App login"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "previews and saves github-app access with CSRF protection"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "previews and saves oauth access with CSRF protection"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "projects dashboard summaries before combining types, and validates cursors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "prompts owners without email and saves their alert address with CSRF"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive id probe 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive id probe 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive id probe undefined"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive name probe 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive name probe 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates inconclusive name probe undefined"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates Pages failures with status 401"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates Pages failures with status 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates Pages failures with status 500"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates token-check failure 403"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates token-check failure 429"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates token-check failure 500"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates token-check failure 503"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "propagates token-check failure undefined"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "puts identity set by a handler after next() on the request-completed record"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "puts the destructive action after a divider"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reads legacy users only when explicitly enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reads two million entries within a 256 MiB V8 heap"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes conventional no-extension plaintext filenames"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes gitlinks from the parent tree and leaves ordinary repositories at one request"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes jsonl-family dataset extensions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes raw authentication and missing-resource errors without alerting for outages"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes the GitHub invalid-commit response without retrying with HEAD"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes the standard pointer prefix"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recognizes Windows batch scripts as text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reconnecting leaves the recipient blocked across all resource types"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reconnects a recreated source without saving until the owner submits"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records failure when API or streamers fail health checks"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records finite deployment start, restart and rollback outcome"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records recipient and outcome without retaining credentials or the message"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records rejection separately from an unknown outcome"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records repoId and the owner's userId on job records"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records SIGHUP termination as failed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records SIGINT termination as failed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "records SIGTERM termination as failed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recovers an accessible private file from the API download URL without forwarding the owner token"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "recovers edit source validity after a failed branch refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "redacts nested credentials, authorization and tokens in URLs/errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "redacts preview paths in the same directory and basename contexts as production"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "redacts the root README when only docs/ is left unredacted, and finds the README GitHub shows"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "redirects the web view root without a trailing slash"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refreshes only the credential whose token still matches"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refreshes the conference in place after checkout confirmation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refreshes the quota panel when checkout confirmation changes the allowance"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refreshes the selected performance window after an old request completes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refreshes the selected performance window after an old request fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refuses a short upload before committing the object"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refuses an LFS payload over the size limit before sending any of it"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refuses an oversized payload from the private contents download URL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refuses missing, malformed, and short keys"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "refuses to deploy while TRUST_PROXY is a hop count"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects a cached .gitmodules file even when its public name was anonymized"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects a non-RSA key that cannot produce GitHub RS256 JWTs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects a pre-action failure paused during owner lookup"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects a successful web-page response before emitting any bytes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 1 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 10 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 11 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 12 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 13 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 14 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 15 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 16 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 2 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 3 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 4 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 5 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 6 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 7 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 8 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects active content payload 9 on server and browser"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects altered envelopes and a different owner/provider"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects an oversized pending-folder queue before fetching its children"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects an unsafe contents download URL attacker.test"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects an unsafe contents download URL raw.githubusercontent.com"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects anonymous requests"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects array-like objects before TopoJSON loops over their forged length"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects deeply nested geometry before recursive library calls"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects empty string"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects encoded scope bypasses and unexpected methods"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects expired, revoked, banned, and malformed scoped tokens despite a session"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects folder metadata with size null before any cached or upstream content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects folder metadata with size undefined before any cached or upstream content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects GET, HEAD and conditional folder requests without trailing slash"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope \"../private\""
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope \"/src\""
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope \"a/../b\""
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope \"src/\""
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope []"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope {}"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects invalid scope 1"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects malformed authorization instead of falling back to a cookie"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects malformed input without a database write"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects new free conferences when billing is enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects non-admin users"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects nonnumeric coordinate objects without invoking D3"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects null pullRequestId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects null repoId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects oversized file HEAD without downloading"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects retired cache producers before download and removes late output"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects retired cache producers during publication and removes late output"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects settings changes while removal is underway"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects source changes, arbitrary option paths, invalid types and oversized terms"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects the legacy session object"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects the string \"undefined\""
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects token issuance without session, with bearer, or for unrelated repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects token lifetimes above 90 days"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/../../private"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/../../public-other/private"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/..%2f..%2fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/..%2F..%2Fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/..%5c..%5cprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /css/%2e%2e%2f%2e%2e%2fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/../../private"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/../../public-other/private"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/..%2f..%2fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/..%2F..%2Fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/..%5c..%5cprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects traversal through /script/%2e%2e%2f%2e%2e%2fprivate"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects undefined pullRequestId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects undefined repoId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects unknown preference actions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects unsafe configured redirect origins"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects unsolicited 304s and removes validators when absent in a new success"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rejects upstream lookups for repositories named files at every logging boundary"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads a source when the default GitHub connection arrives after source loading begins"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads later status transitions after a repository leaves the loaded page"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads pagination after a polled status change under a status filter"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads PR and Gist controllers for new resource IDs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads summary pagination after renaming a project in a search"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads summary pagination after renaming a project sorted by label"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reloads the repository when only its ID changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "removes a spooled input when its subscriber cancels"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "removes its spool when aborted while waiting for a slow consumer"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "removes legacy S3 keys in bounded batches while retaining managed caches and other repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders admin users with missing email entries and links to their repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders aligned HTML"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders ASCII STL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders autolink email"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders backtick math"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders CAUTION alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders current emoji shortcodes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders custom anchors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders disclosures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders display math"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders each gist format with the explorer's viewers and toggles a file's source"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders emoji"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders every public and administrative route"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders GeoJSON"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders GeoJSON polygons rather than their spherical complement"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders Go process samples without inventing event-loop or initial CPU measurements"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders hard line breaks"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders hostile filenames as text and updates the explorer without losing the tree"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders image dimensions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders IMPORTANT alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders inline math"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders keyboard text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders Markdown again after a transient failure served the raw fallback"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders math fences"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders Mermaid long fences"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders Mermaid tilde fences"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders nested emphasis"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders nested lists"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders NOTE alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders ordered list starts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders picture sources"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders reference links"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders same-line display math"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders setext headings"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders subscript and superscript"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders syntax highlighting"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders table spans"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders the admin billing tab with per-currency revenue, a stacked chart and linked grants"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders the pull request header, threaded conversation, commits and collapsible files"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders theme images"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders TIP alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders TopoJSON"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders video links"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renders WARNING alerts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "renews a rejected installation token once without using OAuth"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "repairs App access without replacing the source or snapshot (failure)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "repairs App access without replacing the source or snapshot (renamed)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "repairs App access without replacing the source or snapshot (success)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "replaces today's stored snapshot with live totals"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports a body cut after its headers as a failure, not a 200"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports a missing commit instead of a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports a missing repository instead of a missing file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports a polling network failure"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports an invalid tree revision as a missing commit without changing the pinned snapshot"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports an uncoded 4xx from in front of the streamer as a fault"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports error as a failed refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports expired as a failed refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports invalid summary filters and aggregate failures without exposing database errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports removed as a failed refresh"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports spool write failures through the stream error handler"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reports success after preparation reaches ready"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requests App reconnection when an App user token is rejected"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requests OAuth reconnection when GitHub rejects comments"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requests OAuth reconnection when GitHub rejects metadata"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requests OAuth reconnection when GitHub rejects raw file"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requires a finite dated expiration when billing is enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requires paid time and rejects revoked, unpaid, cancelled and expired grants"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requires the account name before submitting account deletion"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requires the anonymous action method and omits ambiguous GET source metadata"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "requires the session's CSRF token before changing email"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "resets a failed page target on filter changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "resolves a long blob LFS pointer with fragmented delivery instead of forwarding its text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "resolves a long blob LFS pointer with single delivery instead of forwarding its text"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "resolves all repeated footnote references and backrefs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "resolves Markdown and HTML links/images without rewriting code or fragment links"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores a paid checkout task without submitting it and rechecks the allowance"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores unsaved anonymize redactions after navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores unsaved gist edits after granting GitHub access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores unsaved pr edits after granting GitHub access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores unsaved profile redactions after navigation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores unsaved repo edits after granting GitHub access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restores valid URL filters and preserves unrelated URL state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restricts cache telemetry to admins and disables response caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "restricts callback destinations and expires state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains legacy and App state when checking an anonymous user"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains only recognized source frames and types, never messages, URLs or roots"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains summary totals and the current page when requests fail"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains the claim after rejected including confirmed recovery"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains the claim after timeout including confirmed recovery"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains the existing single-node connection fallback"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retains the guard when access recovery fails"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retries a failed calculation without retaining a rejected promise"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retries a failed performance request and shows explicit empty metrics"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retries email loading and keeps failed edits while preventing duplicate saves"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "retries the failed older page without discarding previous rows"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns ___IGNORE___ for root directory entry (trailing /)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns {repoId}/original/ for a simple repoId"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns 0B for zero"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns a cache miss without credentials, downloads, or GitHub calls"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns a client error from the real options route for an inaccessible source"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns a quoted opaque tag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns a structured 429 and the actual store retry time"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns an explicit error for malformed queries and database failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns bounded pages with a cursor and no browser caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns bytes for values below 1000"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns bytes for values below 1024"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns false only for a confirmed invalid token"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "returns saved state without credentials and marks it uncacheable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reuses clients and serves a warm file with one HEAD and one GET"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reuses query-only routes but reloads PR and gist data when their IDs change"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "revalidates a Markdown website before fetching or rendering it again"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "reveals and focuses a hidden invalid date on submit"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "revokes only the signed-in account's maintenance token"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rewrites HTML, cookies and redirects for localhost"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "right-aligns the Views column and marks it sortable"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "rolls web replicas behind Traefik, then restarts the worker"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "round trips with independent nonces and no plaintext in the envelope"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes conference POST /"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes conference POST /conference-id"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes nested web view files"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes repository file docs/%E4%B8%AD%20a%3Fb.md"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes repository file docs/nested/file.md"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "routes repository file README.md"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sandboxes drawing.svgz on GET, HEAD, and revalidation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sandboxes MIME aliases even when anonymization changes their extension"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sandboxes page.shtml on GET, HEAD, and revalidation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sandboxes schema.xsd on GET, HEAD, and revalidation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sanitizes mutation payloads with the shipped DOMPurify"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sanitizes Org output before trusting it"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "saves existing settings without an advertised price"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "saves picked files as anchored, escaped paths and folders as patterns (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "saves private project names and can search them after returning to the dashboard"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "saves the repository draft before contextual checkout and preserves a failed checkout"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "searches literal recipient text and exact IDs without losing the cursor or period"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "selects the connected GitHub App by default beside the source URL"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "selects the files tab after asynchronous PR loading when there is no conversation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "selects the first feature and switches on click"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sends once per recipient across resources and concurrent readers, with no time expiry"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sends signed-out visitors to sign in instead of the dashboard"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serializes HTTP errors without invoking a deprecated code getter"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serializes only the owner ID"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves /css/all.aaaaaaaaaa.min.css with immutable caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves /script/core.aaaaaaaaaa.min.js with immutable caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves /script/plain.aaaaaaaaaa.js with immutable caching"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves a hit through the real streamer and anonymizes it without GitHub"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves file HEAD metadata without reading content"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves the local UI with resolved asset names"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves the shared renderer through the project-page route"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves the web view root with a trailing slash"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves TypeScript website HEAD with the same text MIME policy as GET"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "serves website HEAD without reading or rendering Markdown"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for author_annual customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for author_monthly customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for author_pass customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for canceled subscriptions with remaining access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for conference customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for expired customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for free accounts with billing disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for free accounts with billing enabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for past-due subscriptions with remaining access"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for revoked customers"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets header donation visibility for signed-out visitors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sets validated repoId, userId and viewer on the context and drops invalid IDs"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shares only overlapping checks, and revalidates subsequent calls"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shares physical headroom reservations across separate producer processes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shares refresh cooldown across tokens, casing and trailing slashes; allows polling"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ships the audited DOMPurify version without an outdated vendored copy"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ships the audited KaTeX CSS version without an outdated vendored copy"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ships the audited KaTeX version without an outdated vendored copy"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "ships the audited Mermaid version without an outdated vendored copy"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows a keyboard focus ring instead of removing outlines"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows admin placeholder rows instead of an empty state until the list arrives"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows an unlimited quota without a full bar"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows cache budgets and filters monitoring traffic without confusing unavailable data with zero"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows conference load failures and retries without a false empty state"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows failed reconnection after previously loading source metadata"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows full project details as text and restores keyboard focus when closed"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows latency bounds, interruptions and resource samples on the admin overview"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows missing monitoring as unavailable on the admin overview"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows paid-through access and billing management without offering a duplicate subscription"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows previous-connection verification only for a pending recovery"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows quota limits accessibly and dismisses usage with Escape or an outside click"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows repository commit badges and details from dashboard summaries"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows subscription cadence and sends a protected checkout request"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the access chooser only for two connections: false/false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the access chooser only for two connections: false/true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the access chooser only for two connections: true/false"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the access chooser only for two connections: true/true"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the amount received while a slow file loads (Git LFS pointer size)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the API error from getError"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the API error from postError"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the README unredacted in the preview when it is an unredacted file (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the repo_not_found explorer error in a card without file actions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows the untranslated_failure explorer error in a card without file actions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows unavailable cache telemetry with a retry action"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "shows years for older dates and all-time history"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "signs a short-lived App JWT with clock skew"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "skips internal hops such as the streamer"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "skips PAT and GitHub App tokens and disabled OAuth"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sorts a Markdown table, adds a summary row and opens it as a table"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sorts by a header, shows the summary row and keeps redaction slots"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "spells the month for dates older than two days"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "starts delivery without waiting for audit storage"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "starts folders collapsed and opens the selected file's ancestors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "starts no application instance if rollback reconciliation cannot be prepared"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "states the redaction status beside the preview title and leads to the Terms field"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still downloads a gist when the credential is accepted"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still logs out an invalid authenticated identity"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still recognizes well-known text extensions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still redacts files that do not match"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still rejects a missing commit for a repository with auto-update disabled"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still rejects dates purchases or locked changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still rejects new purchases or locked changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still rejects plan purchases or locked changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "still serves unhashed static assets"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "stops a preview whose client went away"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "stops and verifies every legacy writer before starting any migration-capable instance"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "stops downloading when the client disconnects"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "stores images only, within the per-gist budget, and skips unreadable ones"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips data:text/html href"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips embed tag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips event handlers from otherwise-safe tags"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips form tag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips iframe"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips inline <script> tags"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips javascript: href in anchor"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips javascript: href in markdown link syntax"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips malicious parts while keeping safe parts"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips object tag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips onerror handler on img"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips onfocus handler on input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips onload handler on img"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips only the first path component"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips onmouseover handler on a tag"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips script tags embedded in markdown"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips script tags with src attribute"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips style tags with expressions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips svg with embedded script"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips svg with onload"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "strips the root folder prefix from zip entries"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "submits billing details for a new paid conference"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "suggests opening existing configurations for the same repository URL without copying settings"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "summarizes purchases without internal IDs or the no-end sentinel"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "sums billing admission sizes using the streaming interface"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "supports 0 decimal places"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "supports 2 decimal places"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "supports key rotation while retaining reads of old credentials"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "supports keyboard-activated diagram zoom and model rotation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "supports relative and SSH GitHub URLs and rejects other hosts and unsafe paths"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "suppresses primary and secondary rate limits including wrapped streaming errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "swaps streamers without stopping the site when shared cache settings and code are unchanged"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "switches from the published API to Traefik by starting replacements first"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "title-cases unknown statuses"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "translates profile save failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "treats a real SQLite write lock as a miss and preserves the cached bytes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "treats missing version like an empty string"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "treats owner access and quota failures as expected, bugs and outages as errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "trims, drops blanks and duplicates"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "turns known machine codes into sentences"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "turns unknown snake_case codes into a sentence"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "unchecking a folder overrides broader rules (#941)"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "updates only the signed-in owner's address"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "updates the global attention badge after polling a repository in download"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses 1 decimal place by default"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses a complete replica-set URI when configured"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses a different authenticated purpose for refresh ciphertext"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses a readable fallback for unknown settings errors"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses a unique owner/provider index and hides envelopes by default"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for data.csv"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.applescript"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.csp"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.logtalk"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.redshift"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.sparql"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for file.turtle"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for hello.js"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for LICENSE"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses an available editor mode for model.idp"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses authenticated conditional requests through Octokit and detects revocation"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses buttons, not href=\"#\" anchors, for row actions"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses displayed chart activity independently of all-time totals"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses representation-safe validators for shared-cache HEAD and revalidation without reading bytes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses unique GitHub heading slugs including suffixed collisions and Unicode"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "uses UTC calendar periods and rejects malformed period or search input"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "validates a claim, binds input values and renders server validation failures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "validates filters and uses a stable cursor for equal timestamps"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "validates installation credentials against their own endpoint"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "validates raw webhook bytes and rejects malformed signatures"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "waits for billing before showing donation links and reacts to paid access changes"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "withholds images unless images are displayed, as for repositories"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "withholds userId from a visitor on an anonymized route and keeps it for the owner"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "writes only ciphertext and resolves the token by owner/provider"
+      },
+      {
+        "repo": "tdurieux/anonymous_github",
+        "testId": "zero fills UTC daily series and keeps all-time totals independent of the chart"
+      }
+    ]
+  },
+  "cost": {
+    "modelCalls": 38,
+    "inputTokens": 26086,
+    "outputTokens": 2771,
+    "costUsd": 0
+  },
+  "watch": {
+    "rounds": 50,
+    "reran": [
+      {
+        "repo": "PeculiarVentures/PKI.js",
+        "commit": "89f2de96dee4a0862490fd50ac93cee674f91511",
+        "result": "done"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "commit": "d25df37a6337f543c96adab1b2db659512737c30",
+        "result": "done"
+      },
+      {
+        "repo": "PeculiarVentures/PKI.js",
+        "commit": "e33db682c18c6566edb72ad137b0465e02cf8e25",
+        "result": "done"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "commit": "c5f85d6a870063d79be28b8a9820b0564e031389",
+        "result": "done"
+      },
+      {
+        "repo": "PeculiarVentures/PKI.js",
+        "commit": "6b5745f61ffa0b6abc64dbbeeff6ad08ce44e29b",
+        "result": "done"
+      },
+      {
+        "repo": "PeculiarVentures/x509",
+        "commit": "73213de74dfa5f1d10d09a1ac2e2cffdc9efd87a",
+        "result": "done"
+      },
+      {
+        "repo": "vacanza/holidays",
+        "commit": "ed12215184bb66425b6bc0220e9e61b96d11adc4",
+        "result": "cannot-run"
+      },
+      {
+        "repo": "sebbo2002/ical-generator",
+        "commit": "2546a037897e7bff1429029c17fc47b5660d3608",
+        "result": "done"
+      }
+    ],
+    "reopened": 7,
+    "regated": [
+      {
+        "repo": "PeculiarVentures/PKI.js",
+        "group": "src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01",
+        "status": "fixed"
+      },
+      {
+        "repo": "dateutil/dateutil",
+        "group": "tests.test_parser@2027-01-01",
+        "status": "fixed"
+      },
+      {
+        "repo": "PeculiarVentures/PKI.js",
+        "group": "src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19",
+        "status": "fixed"
+      },
+      {
+        "repo": "Hexagon/croner",
+        "group": "npm test@2027-01-01",
+        "status": "fixed"
+      },
+      {
+        "repo": "workalendar/workalendar",
+        "group": "workalendar.tests.test_asia.SingaporeTest@2038-01-19",
+        "status": "refused",
+        "rule": "a suite"
+      }
+    ]
+  },
+  "wrong": [
+    {
+      "cause": "disk-full",
+      "count": 4,
+      "times": [
+        "2026-12-21T17:13:52.805Z",
+        "2026-12-21T17:14:05.835Z",
+        "2026-12-21T17:14:21.604Z",
+        "2026-12-21T17:14:35.442Z"
+      ],
+      "text": "Disk full (ENOSPC) 17:13-17:14: 4 crashes, then the watchman stopped the night; restarted 18:43"
+    },
+    {
+      "cause": "out-of-memory",
+      "count": 7,
+      "times": [
+        "2026-12-21T19:34:19.972Z",
+        "2026-12-21T19:36:28.443Z",
+        "2026-12-21T19:39:37.195Z",
+        "2026-12-21T19:42:06.035Z",
+        "2026-12-21T19:44:07.759Z",
+        "2026-12-21T19:46:39.014Z",
+        "2026-12-21T21:17:49.915Z"
+      ],
+      "text": "Out of memory (jshttp/cookie, 63,752 tests) 19:34-19:46 and at 21:17: 7 crashes (19:34-19:46: 6 crashes, then the watchman stopped the night; restarted 20:47 / at 21:17: 1 crash, picked up again)"
+    },
+    {
+      "cause": "watchman",
+      "count": 15,
+      "times": [
+        "2026-12-21T14:33:00.234Z",
+        "2026-12-21T15:04:59.122Z",
+        "2026-12-21T19:31:32.214Z",
+        "2026-12-21T23:12:40.541Z",
+        "2026-12-22T00:14:00.381Z",
+        "2026-12-22T01:46:21.180Z",
+        "2026-12-22T02:40:28.520Z",
+        "2026-12-22T06:44:04.251Z",
+        "2026-12-22T07:13:30.278Z",
+        "2026-12-22T14:15:40.249Z",
+        "2026-12-22T22:30:37.406Z",
+        "2026-12-23T01:38:25.295Z",
+        "2026-12-23T02:00:37.819Z",
+        "2026-12-23T04:49:50.530Z",
+        "2026-12-23T05:47:30.253Z"
+      ],
+      "text": "Planned kills by the watchman (chaos): 15, every one resumed (14:33, 15:04, 19:31, 23:12, 00:14, 01:46, 02:40, 06:44, 07:13, 14:15, 22:30, 01:38, 02:00, 04:49, 05:47)"
+    },
+    {
+      "cause": "redeploy",
+      "count": 7,
+      "times": [
+        "2026-12-21T18:44:19.421Z",
+        "2026-12-21T20:47:52.471Z",
+        "2026-12-22T07:26:48.809Z",
+        "2026-12-22T08:11:25.455Z",
+        "2026-12-22T08:36:51.866Z",
+        "2026-12-22T11:12:51.270Z",
+        "2026-12-22T13:55:51.164Z"
+      ],
+      "text": "Redeploys by the developer: 7 (18:44, 20:47, 07:26, 08:11, 08:36, 11:12, 13:55)"
+    }
+  ],
+  "unreadableRecords": 0,
+  "opening": "We checked 39 repos; 11 repos could not be set up tonight. We confirmed 6 time bomb groups in 5 repos, merged 5 fixes, refused 1 and dismissed 4 false alarms (2 clock-shim artifacts, 2 clock-sensitive). The process stopped 37 times and resumed 109 times; the soonest confirmed time bomb is src/CertificateChainValidationEngine.constraints.spec.ts in PeculiarVentures/PKI.js, first failing on 2027-01-01, with 10 days of warning."
+}

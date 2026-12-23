@@ -53,8 +53,8 @@ test('numbers come from the report and the events: night span, bombs, merges, re
   assert.deepEqual(numbers.sonarFixed, [{ repo: 'acme/pki.js', group: 'cert > is valid', rule: 'typescript:S1481', file: 'test/cert.test.js' }]);
 
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
-  assert.ok(readme.startsWith(`# Title\n\n## Results\n\n${START_MARKER}\n- The night ran from 2026-12-21T13:13 to 2026-12-22T07:24 UTC: 18.2 hours unattended.`));
-  assert.ok(readme.endsWith(`cost $0.12.\n${END_MARKER}\n\n## The crew\n`));
+  assert.ok(readme.startsWith(`# Title\n\n## Results\n\n${START_MARKER}\n- The runs covered 2026-12-21T13:13 to 2026-12-22T07:24 UTC in two runs with developer redeploys between segments; the longest stretch nobody touched is listed under Run logs below.`));
+  assert.ok(readme.endsWith(`through the relay.\n${END_MARKER}\n\n## The crew\n`));
   assert.ok(readme.includes("| acme/clock.py | test_week53 | 2026-12-28 | 7 | `FAKETIME='@2026-12-28 13:40:00' pytest tests/test_week.py` |"));
   assert.ok(readme.includes('| acme/pki.js | cert > is valid | 2027-03-01 | 68 | found under libfaketime |'));
   assert.ok(readme.includes('- Time bombs found: 2, in 2 repos (confirmed under libfaketime or found under it).'));

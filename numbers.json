@@ -1,0 +1,161 @@
+{
+  "night": {
+    "start": "2026-12-21T13:13:01.684Z",
+    "end": "2026-12-23T06:15:05.394Z",
+    "hoursUnattended": 41
+  },
+  "repos": {
+    "checked": 39,
+    "cannotRun": 6,
+    "withBombs": 5,
+    "couldNotSetUp": []
+  },
+  "timeBombs": [
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01",
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "foundAt": "2026-12-21T13:16:54.502Z",
+      "daysOfWarning": 10,
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts'"
+    },
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19",
+      "firstFailingDate": "2030-12-31T12:00:00.000Z",
+      "foundAt": "2026-12-21T13:16:54.502Z",
+      "daysOfWarning": 1470,
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2038-01-19 03:14:10\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts' 'src/CertificateChainValidationEngine.pkits.spec.ts'"
+    },
+    {
+      "repo": "Hexagon/croner",
+      "group": "npm test@2027-01-01",
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "foundAt": "2026-12-21T15:35:12.235Z",
+      "daysOfWarning": 10,
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "group": "tests.test_parser@2027-01-01",
+      "firstFailingDate": "2027-01-01T00:00:05.000Z",
+      "foundAt": "2026-12-21T21:57:13.581Z",
+      "daysOfWarning": 10,
+      "reproduce": null
+    },
+    {
+      "repo": "salesforce/tough-cookie",
+      "group": "lib/__tests__/ietf.spec.ts@2028-02-29",
+      "firstFailingDate": "2027-04-19T01:00:05.000Z",
+      "foundAt": "2026-12-22T11:14:09.629Z",
+      "daysOfWarning": 117,
+      "reproduce": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2028-02-29 12:00:00\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'lib/__tests__/ietf.spec.ts'"
+    },
+    {
+      "repo": "workalendar/workalendar",
+      "group": "workalendar.tests.test_asia.SingaporeTest@2038-01-19",
+      "firstFailingDate": "2031-01-01T12:00:00.000Z",
+      "foundAt": "2026-12-22T14:24:17.848Z",
+      "daysOfWarning": 1470,
+      "reproduce": null
+    }
+  ],
+  "unconfirmed": 0,
+  "dismissedKinds": {
+    "shimArtifacts": 2,
+    "clockSensitive": 2
+  },
+  "dismissed": [
+    {
+      "repo": "pallets-eco/croniter",
+      "file": "src.croniter.tests.test_croniter.CroniterTest",
+      "reason": "clock-sensitive: fails at any date after today, not a dated bomb",
+      "dates": [
+        "2026-12-23T07:41:39.722Z"
+      ],
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2026-12-23 07:41:39\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/pallets-eco_croniter/bin/python' -m pytest -p no:cacheprovider -q --junitxml=../.timebomb-results.xml 'src/croniter/tests/test_croniter.py'"
+    },
+    {
+      "repo": "commenthol/date-holidays",
+      "file": "",
+      "reason": "clock-sensitive: fails at any date after today, not a dated bomb",
+      "dates": [
+        "2026-12-23T11:36:25.088Z"
+      ],
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2026-12-23 11:36:25\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test"
+    },
+    {
+      "repo": "expressjs/session",
+      "file": "test/session.js",
+      "reason": "failed only under the Node Date offset; passed under libfaketime",
+      "dates": [
+        "2027-01-01T00:00:05.000Z",
+        "2027-03-28T01:00:05.000Z",
+        "2028-02-29T12:00:00.000Z",
+        "2038-01-19T03:14:10.000Z"
+      ],
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2027-01-01 00:00:05\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'"
+    },
+    {
+      "repo": "PeculiarVentures/x509",
+      "file": "src/parse_options.spec.ts",
+      "reason": "failed only under the Node Date offset; passed under libfaketime",
+      "dates": [
+        "2038-01-19T03:14:10.000Z"
+      ],
+      "faketimeCommand": "LD_PRELOAD=\"/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1\" FAKETIME=\"@2038-01-19 03:14:10\" DONT_FAKE_MONOTONIC=\"1\" FAKETIME_DONT_RESET=\"1\" TZ=\"UTC\" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/parse_options.spec.ts'"
+    }
+  ],
+  "merged": [
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01",
+      "pullRequest": "https://github.com/ToukoUrsin/PKI.js/pull/2"
+    },
+    {
+      "repo": "PeculiarVentures/PKI.js",
+      "group": "src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19",
+      "pullRequest": "https://github.com/ToukoUrsin/PKI.js/pull/3"
+    },
+    {
+      "repo": "Hexagon/croner",
+      "group": "npm test@2027-01-01",
+      "pullRequest": "https://github.com/ToukoUrsin/croner/pull/1"
+    },
+    {
+      "repo": "dateutil/dateutil",
+      "group": "tests.test_parser@2027-01-01",
+      "pullRequest": "https://github.com/ToukoUrsin/dateutil/pull/1"
+    },
+    {
+      "repo": "salesforce/tough-cookie",
+      "group": "lib/__tests__/ietf.spec.ts@2028-02-29",
+      "pullRequest": "https://github.com/ToukoUrsin/tough-cookie/pull/1"
+    }
+  ],
+  "refused": [
+    {
+      "repo": "workalendar/workalendar",
+      "group": "workalendar.tests.test_asia.SingaporeTest@2038-01-19",
+      "rule": "a suite",
+      "reason": "2 test(s) fail at 2031-01-01T12:00:00.000Z: workalendar.tests.test_asia.SingaporeTest::test_deepavali_current_year, workalendar.tests.test_asia.SingaporeTest::…"
+    }
+  ],
+  "sonarFixed": [],
+  "process": {
+    "stops": 37,
+    "crashes": 11,
+    "kills": 15,
+    "resumes": 109,
+    "repeatedSteps": 52,
+    "repeatedUnits": 5,
+    "reusedUnits": 42
+  },
+  "model": {
+    "calls": 38,
+    "inputTokens": 26086,
+    "outputTokens": 2771,
+    "costUsd": 0
+  },
+  "unreadableRecords": 0
+}

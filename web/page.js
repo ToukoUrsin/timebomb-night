@@ -154,9 +154,10 @@ function links(item, opened) {
 
 function bombRow(r, item, opened) {
   var file = String(item.group).split('@')[0];
-  var checked = item.kind === 'dismissed' ? ' · checked at ' + item.dismissed.dates.map(day).join(', ') : '';
+  var when = item.kind === 'dismissed' ? 'checked at ' + item.dismissed.dates.map(day).join(', ')
+    : 'first fails ' + longDate(item.firstFailingDate) + ' · ' + plural(item.daysOfWarning, 'day') + ' of warning';
   return '<li class="bomb ' + item.kind + '"><div class="what clip line" title="' + esc(item.repo + ' ' + file) + '"><b>' + esc(item.repo) + '</b> <span class="muted">' + esc(file) + '</span></div>' +
-    '<div class="when muted">first fails ' + esc(longDate(item.firstFailingDate)) + ' · ' + esc(plural(item.daysOfWarning, 'day')) + ' of warning' + esc(checked) + '</div>' +
+    '<div class="when muted">' + esc(when) + '</div>' +
     '<div class="status">' + status(r, item, opened) + '</div>' + links(item, opened) + '</li>';
 }
 

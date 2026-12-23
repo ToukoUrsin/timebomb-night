@@ -2,17 +2,13 @@
 // Plain JavaScript so the morning report (src/report.ts) and the page (web/page.js) count and order alike.
 import { dismissedFiles, isDismissedGroup } from './dismissed.js';
 
-var DAY = 24 * 3600000;
 /** The order of the time bombs list: merged fixes, other fixes, refusals, the rest found, then the dismissed. */
 var ORDER = ['merged', 'fixed', 'refused', 'found', 'dismissed'];
 
 function same(a, b) { return a.repo === b.repo && a.group === b.group; }
 function find(list, bomb) { return (list || []).filter(function (x) { return same(x, bomb); })[0]; }
 function isClockSensitive(reason) { return /^clock-sensitive/.test(reason || ''); }
-/** The dismissed failures per repo, file and reason; a record cut short (no date or commands) is left out. */
-function dismissedOf(r) {
-  return dismissedFiles((r.dismissed || []).filter(function (d) { return d && d.repo && d.date && d.nodeCommand && d.faketimeCommand; }));
-}
+function dismissedOf(r) { return dismissedFiles(r.dismissed || []); }
 
 /** Fixes whose SonarQube quality gate passed. */
 export function mergedFixes(r) { return (r.fixed || []).filter(function (f) { return f.qualityGate === 'OK'; }); }
@@ -30,17 +26,16 @@ function decidedItem(r, bomb) {
   return refused ? { kind: 'refused', decision: refused } : { kind: 'found' };
 }
 
-function dismissedItem(d, generatedAt) {
-  var from = Date.parse(generatedAt) || Date.now();
-  var days = Math.max(0, Math.floor((Date.parse(d.dates[0]) - from) / DAY));
-  return { kind: 'dismissed', repo: d.repo, group: d.file || 'the suite', firstFailingDate: d.dates[0], daysOfWarning: days, dismissed: d };
+/** A dismissed row: not a bomb, so it has no days of warning (null). */
+function dismissedItem(d) {
+  return { kind: 'dismissed', repo: d.repo, group: d.file || 'the suite', firstFailingDate: d.dates[0], daysOfWarning: null, dismissed: d };
 }
 
 /**
  * Every time bomb and dismissed failure in reading order, each kind nearest date first. An item: its kind
  * ("merged", "fixed", "refused", "found", "dismissed"), repo, group, first failing date, days of warning, the
- * fix or refusal record as `decision`, and the dismissed row (web/dismissed.js) as `dismissed`.
- * @returns {Array<{ kind: string, repo: string, group: string, firstFailingDate: string, daysOfWarning: number, bomb?: any, decision?: any, dismissed?: any }>}
+ * fix or refusal record as `decision`, and the dismissed row (web/dismissed.js) as `dismissed` (days of warning null).
+ * @returns {Array<{ kind: string, repo: string, group: string, firstFailingDate: string, daysOfWarning: number | null, bomb?: any, decision?: any, dismissed?: any }>}
  */
 export function bombList(r) {
   var live = (r.found || []).filter(function (b) { return !isDismissedGroup(r.dismissed, b); });
@@ -48,7 +43,7 @@ export function bombList(r) {
     var item = decidedItem(r, b);
     return { kind: item.kind, repo: b.repo, group: b.group, firstFailingDate: b.firstFailingDate, daysOfWarning: b.daysOfWarning, bomb: b, decision: item.decision };
   });
-  var dismissed = dismissedOf(r).map(function (d) { return dismissedItem(d, r.generatedAt); });
+  var dismissed = dismissedOf(r).map(dismissedItem);
   return found.concat(dismissed).sort(function (a, b) {
     return ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate);
   });
@@ -57,6 +52,11 @@ export function bombList(r) {
 /** The time bomb groups confirmed and not dismissed (a dismissal of their repo and test file covers them). */
 export function confirmedBombs(r) {
   return (r.found || []).filter(function (b) { return !b.unconfirmed && !isDismissedGroup(r.dismissed, b); });
+}
+
+/** The confirmed, not dismissed time bomb group that fails first; undefined when there is none. */
+export function soonestBomb(r) {
+  return confirmedBombs(r).sort(function (a, b) { return Date.parse(a.firstFailingDate) - Date.parse(b.firstFailingDate); })[0];
 }
 
 /** The repos that were not checked in full, each with a one-line reason: not set up, stopped by an error, or a suite that does not run here. */

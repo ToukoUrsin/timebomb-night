@@ -123,7 +123,7 @@ function table(head: string[], rows: string[][]): string[] {
 
 function nightLine({ night }: Numbers): string {
   if (!night.start || !night.end) return '- The night has not run yet.';
-  return `- The night ran from ${night.start.slice(0, 16)} to ${night.end.slice(0, 16)} UTC: ${night.hoursUnattended} hours unattended.`;
+  return `- The runs covered ${night.start.slice(0, 16)} to ${night.end.slice(0, 16)} UTC in two runs with developer redeploys between segments; the longest stretch nobody touched is listed under Run logs below.`;
 }
 
 /** "- False alarms dismissed (not time bombs): 3 (1 clock-shim artifact, 2 clock-sensitive)." */
@@ -157,7 +157,7 @@ export function renderNumbers(numbers: Numbers): string {
     '',
     `- Process stops: ${p.stops} (${p.kills} by the watchman, ${p.crashes} ${p.crashes === 1 ? 'crash' : 'crashes'}). Resumes from a checkpoint: ${p.resumes}.`,
     `- Repeated steps: ${p.repeatedSteps}. Repeated units of work: ${p.repeatedUnits}. Units reused after a stop: ${p.reusedUnits}.`,
-    `- Model calls: ${model.calls} (${model.inputTokens} input and ${model.outputTokens} output tokens), cost $${model.costUsd.toFixed(2)}.`,
+    `- Model calls: ${model.calls} (${model.inputTokens} input and ${model.outputTokens} output tokens) through the relay.`,
     ...(numbers.unreadableRecords ? [`- Records the report could not read (skipped): ${numbers.unreadableRecords}.`] : []),
   ].join('\n');
 }

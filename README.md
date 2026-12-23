@@ -22,10 +22,55 @@ On 1 January 2022, on-premises Microsoft Exchange servers stopped delivering ema
   - coverage on forks failed the gate.
 
   We fixed these with Tirion during the day.
-- **Run 2.** The second run started on 22 Dec at 07:26 UTC. It was redeployed at 08:11 and 08:36 for gate fixes. After that nobody touched it until 23 Dec 06:15 UTC. It merged its first fixes at 08:39 and 08:43 UTC: [ToukoUrsin/PKI.js#2](https://github.com/ToukoUrsin/PKI.js/pull/2) and [ToukoUrsin/PKI.js#3](https://github.com/ToukoUrsin/PKI.js/pull/3). Each passed the SonarQube Cloud pull-request quality gate before it was merged.
+- **Run 2.** The second run started on 22 Dec at 07:26 UTC and ran to 23 Dec 06:15 UTC. I redeployed it four times on 22 Dec (08:11, 08:36, 11:13 and 13:55 UTC) to fix the gate, the report and repo setup; each time it resumed from the ledger. After 13:55 nobody touched it for 16 hours. It merged five fixes, each through the SonarQube Cloud pull-request quality gate, all on our own forks:
+  - [ToukoUrsin/PKI.js#2](https://github.com/ToukoUrsin/PKI.js/pull/2) (08:39): test certificates now valid relative to today instead of expiring on 2027-01-01;
+  - [ToukoUrsin/PKI.js#3](https://github.com/ToukoUrsin/PKI.js/pull/3) (08:43): the NIST PKITS fixtures are checked at their historical validation date;
+  - [ToukoUrsin/croner#1](https://github.com/ToukoUrsin/croner/pull/1) (08:54): the New Year tests no longer depend on the moment they run;
+  - [ToukoUrsin/dateutil#1](https://github.com/ToukoUrsin/dateutil/pull/1) (09:07): the two-digit-year test pins the year it assumes;
+  - [ToukoUrsin/tough-cookie#1](https://github.com/ToukoUrsin/tough-cookie/pull/1) (11:16): a leap-day date test.
 
 <!-- numbers:start -->
-The numbers appear here after the first real night (`npm run numbers`).
+- The runs covered 2026-12-21T13:13 to 2026-12-23T06:15 UTC in two runs with developer redeploys between segments; the longest stretch nobody touched is listed under Run logs below.
+- Repos checked: 39. Repos whose suite cannot run here: 6.
+- Time bombs found: 6, in 5 repos (confirmed under libfaketime or found under it).
+
+| Repo | Group | First failing date | Days of warning | Reproduce under libfaketime |
+| --- | --- | --- | --- | --- |
+| PeculiarVentures/PKI.js | src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01 | 2027-01-01 | 10 | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2027-01-01 00:00:05" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts'` |
+| PeculiarVentures/PKI.js | src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19 | 2030-12-31 | 1470 | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2038-01-19 03:14:10" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/CertificateChainValidationEngine.constraints.spec.ts' 'src/CertificateChainValidationEngine.pkits.spec.ts'` |
+| Hexagon/croner | npm test@2027-01-01 | 2027-01-01 | 10 | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2027-01-01 00:00:05" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test` |
+| dateutil/dateutil | tests.test_parser@2027-01-01 | 2027-01-01 | 10 | found under libfaketime |
+| salesforce/tough-cookie | lib/__tests__/ietf.spec.ts@2028-02-29 | 2027-04-19 | 117 | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2028-02-29 12:00:00" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'lib/__tests__/ietf.spec.ts'` |
+| workalendar/workalendar | workalendar.tests.test_asia.SingaporeTest@2038-01-19 | 2031-01-01 | 1470 | found under libfaketime |
+
+- False alarms dismissed (not time bombs): 4 (2 clock-shim artifacts, 2 clock-sensitive).
+
+| Repo | Test file | Dates checked | Why | libfaketime command |
+| --- | --- | --- | --- | --- |
+| pallets-eco/croniter | src.croniter.tests.test_croniter.CroniterTest | 2026-12-23 | clock-sensitive: fails at any date after today, not a dated bomb | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2026-12-23 07:41:39" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 '/data/work/venvs/pallets-eco_croniter/bin/python' -m pytest -p no:cacheprovider -q --junitxml=../.timebomb-results.xml 'src/croniter/tests/test_croniter.py'` |
+| commenthol/date-holidays | the suite | 2026-12-23 | clock-sensitive: fails at any date after today, not a dated bomb | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2026-12-23 11:36:25" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test` |
+| expressjs/session | test/session.js | 2027-01-01, 2027-03-28, 2028-02-29, 2038-01-19 | failed only under the Node Date offset; passed under libfaketime | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2027-01-01 00:00:05" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npx --no-install mocha --require test/support/env --check-leaks --no-exit --reporter spec test/ --reporter json 'test/session.js'` |
+| PeculiarVentures/x509 | src/parse_options.spec.ts | 2038-01-19 | failed only under the Node Date offset; passed under libfaketime | `LD_PRELOAD="/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1" FAKETIME="@2038-01-19 03:14:10" DONT_FAKE_MONOTONIC="1" FAKETIME_DONT_RESET="1" TZ="UTC" npm test --silent -- --maxWorkers=2 --reporter=json --outputFile=../.timebomb-results.json 'src/parse_options.spec.ts'` |
+
+- Fixes merged with the SonarQube quality gate OK: 5. Fixes refused: 1.
+
+| Repo | Group | Pull request |
+| --- | --- | --- |
+| PeculiarVentures/PKI.js | src/CertificateChainValidationEngine.constraints.spec.ts@2027-01-01 | https://github.com/ToukoUrsin/PKI.js/pull/2 |
+| PeculiarVentures/PKI.js | src/CertificateChainValidationEngine.pkits.spec.ts@2038-01-19 | https://github.com/ToukoUrsin/PKI.js/pull/3 |
+| Hexagon/croner | npm test@2027-01-01 | https://github.com/ToukoUrsin/croner/pull/1 |
+| dateutil/dateutil | tests.test_parser@2027-01-01 | https://github.com/ToukoUrsin/dateutil/pull/1 |
+| salesforce/tough-cookie | lib/__tests__/ietf.spec.ts@2028-02-29 | https://github.com/ToukoUrsin/tough-cookie/pull/1 |
+
+| Repo | Group | Rule | Reason |
+| --- | --- | --- | --- |
+| workalendar/workalendar | workalendar.tests.test_asia.SingaporeTest@2038-01-19 | a suite | 2 test(s) fail at 2031-01-01T12:00:00.000Z: workalendar.tests.test_asia.SingaporeTest::test_deepavali_current_year, workalendar.tests.test_asia.SingaporeTest::… |
+
+- SonarQube issues Tirion fixed during the night (the gate's SonarQube rounds): 0.
+
+- Process stops: 37 (15 by the watchman, 11 crashes). Resumes from a checkpoint: 109.
+- Repeated steps: 52. Repeated units of work: 5. Units reused after a stop: 42.
+- Model calls: 38 (26086 input and 2771 output tokens) through the relay.
 <!-- numbers:end -->
 
 ## How it works
@@ -111,13 +156,14 @@ The log, `events.jsonl` and the morning report are in `.try/runs/`.
 
 The runs:
 
-- `runs/night-1/` is 21-22 Dec 2026. It is one log in three parts:
+- `runs/night-1/night-2026-12-21.log` is night 1, 21-22 Dec 2026, one log in three parts:
   - part 1, 13:13-17:15 UTC, ends when the disk is full;
   - part 2, 18:43-19:46 UTC, ends with the out-of-memory crash;
-  - part 3, 20:46-07:24 UTC.
-- `runs/run-2/` runs from 22 Dec 07:26 UTC to 23 Dec 06:15 UTC.
+  - part 3, 20:47-07:24 UTC, nobody touched it (10.6 hours).
+- `runs/run-2/night-2026-12-22.log` is run 2, 22 Dec 07:26 UTC to 23 Dec 06:15 UTC, with redeploys at 08:11, 08:36, 11:13 and 13:55; from 13:55 to 06:15 nobody touched it (16.3 hours).
+- `runs/events.jsonl`, `runs/morning-report.md` and `runs/report.json` cover both runs. The report was rebuilt from the ledger after run 2 ended (`node src/cli.ts report`).
 
-The stretch of at least 6 hours with nobody touching the crew is the 22-23 Dec run from 08:36 UTC, after the last redeploy. Night 1's 20:46-07:24 segment also ran untouched.
+Every stop is in the logs: the watchman's random SIGKILLs (`by: watchman` in `events.jsonl`), the crashes, and my redeploys.
 
 ## Honest limits
 
