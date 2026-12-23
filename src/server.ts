@@ -19,7 +19,15 @@ const LOG_LINES = 50;
  * The page's scripts: what it shows (page.js), and what it shares with the server: the short form of an error (brief.js),
  * the dismissed failures per file (dismissed.js), and the top section and the order of the time bombs (summary.js).
  */
-const WEB_MODULES = new Set(['/page.js', '/brief.js', '/dismissed.js', '/summary.js']);
+const JS = 'text/javascript; charset=utf-8';
+/** The only files served from web/, by exact request path; the file name never comes from the request. */
+const WEB_FILES = new Map<string, { file: string; type: string }>([
+  ['/', { file: 'index.html', type: 'text/html; charset=utf-8' }],
+  ['/page.js', { file: 'page.js', type: JS }],
+  ['/brief.js', { file: 'brief.js', type: JS }],
+  ['/dismissed.js', { file: 'dismissed.js', type: JS }],
+  ['/summary.js', { file: 'summary.js', type: JS }],
+]);
 /** Sonar's hosted SonarQube MCP Server (JSON-RPC over HTTP); SONAR_MCP_URL overrides it. */
 export const SONAR_MCP_URL = 'https://api.sonarcloud.io/mcp';
 /** The MCP request headers passed on; the session and protocol headers keep one MCP session across requests. */
@@ -179,8 +187,8 @@ async function route(req: IncomingMessage, res: ServerResponse, options: ServerO
   if (path.startsWith('/v1/')) return modelShim(req, res, path, options.env);
   if (path === '/mcp/sonarqube') return sonarMcp(req, res, options.env);
   if (req.method !== 'GET') return send(res, 405, '');
-  if (path === '/') return send(res, 200, readFileSync(join(WEB_DIR, 'index.html'), 'utf8'), 'text/html; charset=utf-8');
-  if (WEB_MODULES.has(path)) return send(res, 200, readFileSync(join(WEB_DIR, path.slice(1)), 'utf8'), 'text/javascript; charset=utf-8');
+  const web = WEB_FILES.get(path);
+  if (web) return send(res, 200, readFileSync(join(WEB_DIR, web.file), 'utf8'), web.type);
   if (path === '/healthz') return send(res, 200, 'ok\n', 'text/plain');
   if (path === '/api/report') return sendJson(res, liveReport(options.root, (options.now ?? (() => new Date()))()));
   if (path === '/api/events') return sendJson(res, eventsSince(options.root, Math.max(0, Number(url.searchParams.get('since')) || 0)));

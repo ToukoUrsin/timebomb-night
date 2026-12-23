@@ -178,6 +178,7 @@ Every stop is in the logs: the watchman's random SIGKILLs (`by: watchman` in `ev
 - **Coverage on forks.** SonarQube Cloud's coverage condition failed on our forks because no coverage was sent. Now test files are classified as tests, and real coverage is collected (c8, jest, coverage.py) when a fix changes source code (`src/coverage.ts`). A gate that fails only on coverage does not start a solve loop.
 - **What the clock cannot reach.** Code that does not read the time through libc can hide a bomb from libfaketime, for example a static binary or a network time source.
 - **Capacity.** One machine with a small shared CPU. Fixes are capped per repo per night (`MAX_FIXES_PER_REPO`, nearest bombs first). The other bombs are reported as found, not fixed.
+- **CI.** GitHub Actions on this account are blocked by a billing lock, so `.github/workflows/sonarcloud.yml` does not run. The SonarQube Cloud analysis of main is run with the same steps (tests with lcov coverage, then `npx @sonar/scan`) from a sandbox.
 - **What went wrong.** Read the "what went wrong" section of each morning report: crashes, timeouts, install failures and refusals. These are known limits of these runs.
 
 ## Safety

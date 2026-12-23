@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
@@ -78,6 +78,31 @@ test('an interruption is a short line for the page, with the full line as its de
     assert.doesNotMatch(page, /<details class="full"[^>]* open>/);
   });
 });
+
+test('only the page and its own scripts are served from web/; traversal and other paths get 404', async () => {
+  await withServer({}, async (base) => {
+    for (const path of ['/', '/page.js', '/brief.js', '/dismissed.js', '/summary.js']) {
+      assert.equal((await fetch(`${base}${path}`)).status, 200, path);
+    }
+    const refused = ['/../package.json', '/%2e%2e/package.json', '/%2E%2E%2Fpackage.json', '/web/../src/server.ts',
+      '/..%2f..%2fetc%2fpasswd', '/%2e%2e%2fsrc%2fserver.ts', '/index.html', '/web/page.js', '/page.js/', '/PAGE.JS', '/page.js%00.html'];
+    for (const path of refused) {
+      // A raw request line, so neither fetch nor URL normalises the path before the server sees it.
+      const status = await rawStatus(base, path);
+      assert.equal(status, 404, path);
+    }
+  });
+});
+
+/** The status of a GET with this exact request target. */
+async function rawStatus(base: string, target: string): Promise<number> {
+  const { port } = new URL(base);
+  const socket = connect(Number(port), '127.0.0.1');
+  socket.end(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+  let answer = '';
+  for await (const chunk of socket) answer += chunk;
+  return Number(answer.split(' ')[1]);
+}
 
 test('the written report.json gives the opening, never the numbers (a stale one cannot hide the ledger); /api/events pages by line', async () => {
   await withServer({}, async (base, root) => {
